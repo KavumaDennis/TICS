@@ -16,16 +16,12 @@ import {
   Pressable,
   View,
   ViewToken,
-  Modal,
   ScrollView,
   ActivityIndicator,
-  Animated,
-  TouchableWithoutFeedback,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import Entypo from '@expo/vector-icons/Entypo';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
 import { useAuthStore } from '@/src/store/useAuthStore';
@@ -38,10 +34,11 @@ import {
 import { JourneyCoordinatorService } from '@/src/services/JourneyCoordinatorService';
 import { countryCodeToName } from '@/src/utils/countryCodes';
 import type { Destination } from '@/src/modules/explore/types';
+import BottomSheet from '@/src/components/ui/BottomSheet';
 
 /* ── Constants ─────────────────────────────────────────────────────────────── */
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CARD_SIZE = (SCREEN_WIDTH - 32 - 12) / 2.3; // fits ~2.3 cards visible
 const CARD_HEIGHT = 150;
 const BORDER_RADIUS = 20;
@@ -62,8 +59,6 @@ export default function PopularDestinations() {
   const [modalVisible, setModalVisible] = useState(false);
   const [items, setItems] = useState<CardItem[]>([]);
   const [coordinating, setCoordinating] = useState(false);
-  const slideAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
-  const insets = useSafeAreaInsets();
   const router = useRouter();
 
   const uid = useAuthStore((s) => s.token);
@@ -131,12 +126,6 @@ export default function PopularDestinations() {
     if (item.kind === 'personalized') {
       setSelectedDest(item.data);
       setModalVisible(true);
-      Animated.spring(slideAnim, {
-        toValue: 0,
-        damping: 20,
-        stiffness: 90,
-        useNativeDriver: true,
-      }).start();
     } else {
       // For fallback destinations, navigate to a generic info
       // or use the old behavior (we keep the old modal fallback simple)
@@ -172,25 +161,12 @@ export default function PopularDestinations() {
       };
       setSelectedDest(scored);
       setModalVisible(true);
-      Animated.spring(slideAnim, {
-        toValue: 0,
-        damping: 20,
-        stiffness: 90,
-        useNativeDriver: true,
-      }).start();
     }
   };
 
   const closeModal = useCallback(() => {
-    Animated.timing(slideAnim, {
-      toValue: SCREEN_HEIGHT,
-      duration: 250,
-      useNativeDriver: true,
-    }).start(() => {
-      setModalVisible(false);
-      setSelectedDest(null);
-    });
-  }, [slideAnim]);
+    setModalVisible(false);
+  }, []);
 
   const hasPersonalized = items.some((item) => item.kind === 'personalized');
   const canCoordinate = Boolean(selectedDest?.countryCode) && !coordinating;
@@ -470,43 +446,21 @@ export default function PopularDestinations() {
         })}
       />
 
-      {/* Destination Info Modal */}
-      <Modal
+      {/* Destination Info Sheet */}
+      <BottomSheet
         visible={modalVisible}
-        transparent
-        animationType="none"
-        onRequestClose={closeModal}
+        onClose={closeModal}
+        maxHeightRatio={0.88}
+        showHeader={false}
+        showCloseButton={false}
+        paddedContent={false}
+        scrollable={false}
+        onClosed={() => setSelectedDest(null)}
       >
-        <View className="flex-1 justify-end">
-          {/* Backdrop */}
-          <TouchableWithoutFeedback onPress={closeModal}>
-            <View className="absolute inset-0 bg-black/60" />
-          </TouchableWithoutFeedback>
-
-          {/* Sheet */}
-          <Animated.View
-            style={{
-              transform: [{ translateY: slideAnim }],
-              maxHeight: SCREEN_HEIGHT * 0.88,
-              paddingBottom: insets.bottom + 8,
-            }}
-            className="bg-[#0a0c18] rounded-t-4xl overflow-hidden"
-          >
-            {/* Handle */}
-            <View className="items-center pt-3 pb-1">
-              <View
-                style={{
-                  width: 40,
-                  height: 4,
-                  borderRadius: 2,
-                  backgroundColor: 'rgba(148,163,184,0.3)',
-                }}
-              />
-            </View>
-
             {selectedDest && (
               <ScrollView
                 className="px-0"
+                style={{ flexShrink: 1 }}
                 showsVerticalScrollIndicator={false}
                 keyboardShouldPersistTaps="handled"
               >
@@ -1112,9 +1066,7 @@ export default function PopularDestinations() {
                 </View>
               </ScrollView>
             )}
-          </Animated.View>
-        </View>
-      </Modal>
+      </BottomSheet>
     </View>
   );
 }

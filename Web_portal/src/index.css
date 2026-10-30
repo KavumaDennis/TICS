@@ -5,34 +5,43 @@
 @layer base {
   html {
     @apply font-sans;
+    -webkit-text-size-adjust: 100%;
   }
 
   body {
-    @apply bg-navy-900 text-ink antialiased;
+    @apply min-h-screen bg-navy-950 text-ink antialiased;
     background-image:
-      radial-gradient(circle at 12% 8%, rgba(59, 130, 246, 0.16), transparent 34%),
-      radial-gradient(circle at 88% 12%, rgba(245, 158, 11, 0.09), transparent 32%),
-      radial-gradient(circle at 50% 100%, rgba(139, 92, 246, 0.07), transparent 45%);
+      radial-gradient(ellipse 70% 40% at 50% -10%, rgba(59, 130, 246, 0.10), transparent 60%),
+      linear-gradient(180deg, #070a14 0%, #05070f 100%);
     background-attachment: fixed;
   }
 
   h1,
   h2,
   h3 {
-    @apply font-display font-normal tracking-tight text-ink;
+    @apply font-sans font-semibold tracking-tight text-ink;
   }
+
+  h1 { font-size: 1.5rem; line-height: 1.25; }
+  h2 { font-size: 1.125rem; line-height: 1.35; }
+  h3 { font-size: 1rem; line-height: 1.4; }
 
   ::selection {
     @apply bg-brand-500/40 text-white;
   }
 
   :focus-visible {
-    @apply outline-none ring-2 ring-brand-500/60 ring-offset-2 ring-offset-navy-900;
+    outline: 2px solid theme('colors.brand.400');
+    outline-offset: 2px;
+  }
+
+  .input-field:focus-visible {
+    outline: none;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+    scrollbar-color: rgba(139, 150, 174, 0.28) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -51,63 +60,87 @@
 
 @layer components {
   /* ── Surfaces ─────────────────────────────────────────────────────────── */
+  /* Content surfaces are solid with a hairline edge. Translucency and blur
+     are reserved for the functional layer (bars, sheets, menus) where they
+     communicate "this floats above your content". */
   .card {
-    @apply rounded-2xl border border-navy-600/50 bg-navy-700/70 p-5 backdrop-blur-sm;
+    @apply rounded-2xl border border-white/[0.07] bg-navy-700 p-5 shadow-card;
   }
 
   .card-hover {
-    @apply card transition-all duration-300 hover:-translate-y-0.5 hover:border-brand-500/40;
+    @apply card transition-colors duration-200 hover:border-white/[0.12] hover:bg-navy-600/70;
   }
 
   .panel {
-    @apply rounded-2xl border border-navy-600/50 bg-navy-700/60 p-6 backdrop-blur-sm;
+    @apply rounded-2xl border border-white/[0.07] bg-navy-700 p-6 shadow-card;
   }
 
   .glass-panel {
-    @apply rounded-2xl border border-navy-600/50 bg-navy-700/70  backdrop-blur-xl;
+    @apply rounded-2xl border border-white/10 bg-navy-800/85 shadow-raised backdrop-blur-xl;
   }
 
   .glass-sidebar {
-    @apply rounded-2xl border border-navy-600/50  bg-navy-700/70  backdrop-blur-xl;
+    @apply border-white/[0.07] bg-navy-800/80 backdrop-blur-xl;
+  }
+
+  .divider {
+    @apply border-t border-white/[0.06];
   }
 
   /* ── Typography helpers ───────────────────────────────────────────────── */
   .micro-label {
-    @apply font-display text-[10px] uppercase tracking-[0.18em] text-ember-300/80;
+    @apply text-2xs font-medium uppercase tracking-[0.1em] text-ink-subtle;
+  }
+
+  /* Instrument readouts: the one place the mono face earns its keep. */
+  .font-data {
+    @apply font-display tabular-nums tracking-wide;
   }
 
   .stat-value {
-    @apply font-display text-3xl leading-none text-ink;
+    @apply text-[28px] font-semibold leading-none tracking-tight text-ink tabular-nums;
   }
 
   .page-title {
-    @apply font-display text-2xl text-ink;
+    @apply text-2xl font-semibold tracking-tight text-ink;
   }
 
   .section-title {
-    @apply font-display text-lg text-ink;
+    @apply text-base font-semibold tracking-tight text-ink;
+  }
+
+  .field-label {
+    @apply mb-1.5 block text-xs font-medium text-ink-muted;
   }
 
   /* ── Buttons ──────────────────────────────────────────────────────────── */
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-full border border-brand-400/20 bg-brand-600 px-5 py-2.5 text-sm font-semibold text-white transition-all duration-200 hover:bg-brand-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 text-sm font-medium text-white shadow-sm transition-colors duration-150 hover:bg-brand-500 active:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-full border border-brand-700/70 bg-navy-600/70 px-5 py-2.5 text-sm font-semibold text-ink backdrop-blur transition-all duration-200 hover:bg-navy-500/70 hover:text-ink-muted active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 text-sm font-medium text-ink transition-colors duration-150 hover:border-white/[0.16] hover:bg-white/[0.08] active:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .btn-ghost {
+    @apply inline-flex min-h-[36px] items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium text-ink-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-glass {
-    @apply inline-flex w-full items-center justify-center gap-2 rounded-full border border-white/10 bg-white/5 px-5 py-2.5 text-sm font-semibold text-ink backdrop-blur transition-all duration-200 hover:bg-white/10 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 text-sm font-medium text-ink transition-colors duration-150 hover:bg-white/[0.08] active:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-danger {
-    @apply inline-flex items-center justify-center gap-2 rounded-full border border-danger-400/40 bg-danger-500/15 px-5 py-2.5 text-sm font-semibold text-danger-400 transition-all duration-200 hover:bg-danger-500 hover:text-white active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-danger-500/30 bg-danger-500/10 px-4 text-sm font-medium text-danger-400 transition-colors duration-150 hover:border-danger-500/50 hover:bg-danger-500/20 active:bg-danger-500/30 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  .icon-btn {
+    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-ink;
   }
 
   /* ── Forms ────────────────────────────────────────────────────────────── */
   .input-field {
-    @apply w-full rounded-2xl border border-white/10 bg-navy-800/70 px-4 py-2.5 text-sm text-ink placeholder:text-ink-subtle transition-all duration-200 focus:border-brand-500/60 focus:outline-none focus:ring-2 focus:ring-brand-500/25;
+    @apply min-h-[40px] w-full rounded-xl border border-white/10 bg-navy-800 px-3.5 py-2.5 text-sm text-ink transition-colors duration-150 placeholder:text-ink-subtle hover:border-white/[0.16] focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25;
   }
 
   select.input-field option {
@@ -116,7 +149,7 @@
 
   /* ── Badges ───────────────────────────────────────────────────────────── */
   .badge {
-    @apply inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-display text-[10px] uppercase tracking-[0.12em];
+    @apply inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-2xs font-medium tracking-[0.04em];
   }
 
   .badge-green {
@@ -132,7 +165,7 @@
   }
 
   .badge-blue {
-    @apply badge border-brand-500/25 bg-brand-500/10 text-brand-400;
+    @apply badge border-brand-500/25 bg-brand-500/10 text-brand-300;
   }
 
   .badge-purple {
@@ -140,19 +173,136 @@
   }
 
   .badge-gray {
-    @apply badge border-white/10 bg-white/5 text-ink-subtle;
+    @apply badge border-white/10 bg-white/[0.05] text-ink-subtle;
   }
 
   /* ── Navigation ───────────────────────────────────────────────────────── */
   .nav-item {
-    @apply flex items-center gap-3 rounded-full px-4 py-2.5 text-sm font-medium text-ink-muted transition-all duration-200 hover:bg-white/5 hover:text-ink;
+    @apply flex min-h-[40px] items-center gap-3 rounded-lg px-3 text-sm font-medium text-ink-muted transition-colors duration-150 hover:bg-white/[0.05] hover:text-ink;
   }
 
   .nav-item-active {
-    @apply bg-brand-500/15 text-brand-300 ring-1 ring-inset ring-brand-500/40;
+    @apply bg-white/[0.07] text-ink shadow-[inset_2px_0_0_0_#60a5fa];
   }
 
   .nav-group-label {
-    @apply px-4 pb-1 pt-5 font-display text-[10px] uppercase tracking-[0.2em] text-ink-subtle/70;
+    @apply px-3 pb-1.5 pt-5 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-subtle/80;
+  }
+
+  /* ── Segmented filter control ─────────────────────────────────────────── */
+  .segmented {
+    @apply inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.07] bg-navy-800/80 p-1;
+  }
+
+  .segmented-item {
+    @apply inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-medium text-ink-muted transition-colors duration-150 hover:text-ink;
+  }
+
+  .segmented-item-active {
+    @apply bg-white/[0.09] text-ink;
+  }
+
+  /* ── Tables ───────────────────────────────────────────────────────────── */
+  .table-shell {
+    @apply overflow-hidden rounded-2xl border border-white/[0.07] bg-navy-700 shadow-card;
+  }
+
+  .data-table {
+    @apply w-full border-collapse text-sm;
+  }
+
+  .data-table thead th {
+    @apply whitespace-nowrap border-b border-white/[0.08] bg-navy-800 px-4 py-2.5 text-left text-2xs font-semibold uppercase tracking-[0.08em] text-ink-subtle;
+  }
+
+  .data-table tbody td {
+    @apply border-b border-white/[0.05] px-4 py-3 align-middle text-ink-muted;
+  }
+
+  .data-table tbody tr {
+    @apply transition-colors duration-100 hover:bg-white/[0.025];
+  }
+
+  .data-table tbody tr:last-child td {
+    @apply border-b-0;
+  }
+
+  /* ── Loading ──────────────────────────────────────────────────────────── */
+  .skeleton {
+    @apply relative overflow-hidden rounded-lg bg-white/[0.055];
+  }
+
+  .skeleton::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background-image: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.055), transparent);
+    animation: skeleton-shimmer 1.6s ease-in-out infinite;
+  }
+
+  /* ── Overlays ─────────────────────────────────────────────────────────── */
+  .modal-backdrop {
+    @apply fixed inset-0 z-50 flex items-end justify-center bg-navy-950/80 backdrop-blur-sm sm:items-center sm:p-6;
+  }
+
+  .modal-panel {
+    @apply max-h-[92vh] w-full overflow-y-auto rounded-t-3xl border border-white/10 bg-navy-800 shadow-float animate-scale-in sm:max-w-lg sm:rounded-2xl;
+  }
+
+  /* ── Keyboard hints ───────────────────────────────────────────────────── */
+  .kbd {
+    @apply inline-flex h-5 min-w-[20px] items-center justify-center rounded-md border border-white/10 bg-white/[0.06] px-1.5 font-sans text-2xs font-medium text-ink-muted;
+  }
+
+  .skip-link {
+    @apply fixed left-3 top-3 z-[100] -translate-y-20 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition-transform focus:translate-y-0;
+  }
+}
+
+@keyframes skeleton-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@layer utilities {
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .btn-primary,
+  .btn-secondary,
+  .btn-ghost,
+  .btn-glass,
+  .btn-danger,
+  .input-field {
+    min-height: 44px;
+  }
+
+  .icon-btn {
+    height: 44px;
+    width: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .skeleton::after {
+    animation: none;
   }
 }

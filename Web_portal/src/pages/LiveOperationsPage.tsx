@@ -1,22 +1,23 @@
-import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
 import {
   Radio,
-  Users,
-  Car,
   Clock,
   MapPin,
   ChevronRight,
-  Loader2,
   CheckCircle,
   Navigation,
   ArrowRight,
+  Car,
 } from 'lucide-react';
 import { collection, query, where, onSnapshot, orderBy, doc, updateDoc } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
 import type { AssignmentDoc } from '../types';
 import PageHeader from '../components/ui/PageHeader';
 import EmptyState from '../components/ui/EmptyState';
+import FilterTabs from '../components/ui/FilterTabs';
+import { CardGridSkeleton } from '../components/ui/Skeleton';
+import { useToast } from '../components/ui/Toast';
 
 function formatETA(iso: string): string {
   try {
@@ -49,7 +50,30 @@ function getStatusBadge(status: string): string {
 
 const ACTIVE_STATUSES = ['assigned', 'en_route', 'arrived', 'ride_started', 'driver_arrived', 'near_destination', 'in_progress'];
 
+const FILTERS = [
+  { value: 'active', label: 'Active' },
+  { value: 'assigned', label: 'Assigned' },
+  { value: 'en_route', label: 'En route' },
+  { value: 'arrived', label: 'Arrived' },
+  { value: 'completed', label: 'Completed' },
+];
+
+function stepIndex(status: string): number {
+  switch (status) {
+    case 'assigned': return 1;
+    case 'en_route':
+    case 'ride_started':
+    case 'in_progress': return 2;
+    case 'arrived':
+    case 'driver_arrived':
+    case 'near_destination': return 3;
+    case 'completed': return 4;
+    default: return 0;
+  }
+}
+
 export default function LiveOperationsPage() {
+  const { toast } = useToast();
   const [assignments, setAssignments] = useState<(AssignmentDoc & { id: string })[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<string>('active');
@@ -77,39 +101,37 @@ export default function LiveOperationsPage() {
     return () => unsub();
   }, [filter]);
 
-  const updateStatus = async (id: string, status: AssignmentDoc['status']) => {
+  const updateStatus = async (id: string, status: AssignmentDoc['status'], travelerName?: string) => {
     try {
       const db = getFirebaseFirestore();
       await updateDoc(doc(db, 'assignments', id), { status });
+      toast({
+        title: 'Status updated',
+        description: `${travelerName || 'The ride'} is now ${status.replace(/_/g, ' ')}.`,
+        tone: 'success',
+      });
     } catch (err) {
       console.error('Failed to update status:', err);
+      toast({ title: 'Could not update status', description: 'Please try again.', tone: 'danger' });
     }
   };
-
-  const filters = [
-    { value: 'active', label: 'Active' },
-    { value: 'assigned', label: 'Assigned' },
-    { value: 'en_route', label: 'En Route' },
-    { value: 'arrived', label: 'Arrived' },
-    { value: 'completed', label: 'Completed' },
-  ];
 
   const filterLabel = filter === 'active' ? 'active pickup' : `${filter.replace('_', ' ')} pickup`;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         icon={Radio}
         eyebrow="Dispatch board"
         title="Live Operations"
         description={
-          assignments.length === 1 && !loading
-            ? `1 ${filterLabel} in progress`
+          filter === 'active'
+            ? `${assignments.length} active pickup${assignments.length === 1 ? '' : 's'} in progress`
             : `${assignments.length} ${filterLabel}${assignments.length === 1 ? '' : 's'}`
         }
         actions={
           <>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-success-500/25 bg-success-500/10 px-2.5 py-1 font-display text-[10px] uppercase tracking-[0.12em] text-success-400">
+            <span className="badge-green">
               <span className="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-success-400" />
               Live
             </span>
@@ -121,37 +143,20 @@ export default function LiveOperationsPage() {
         }
       />
 
-      {/* Filter chips */}
-      <div className="flex flex-wrap gap-2">
-        {filters.map((f) => {
-          const active = filter === f.value;
-          return (
-            <button
-              key={f.value}
-              onClick={() => setFilter(f.value)}
-              aria-pressed={active}
-              className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all ${
-                active
-                  ? 'border-brand-500/40 bg-brand-500/15 text-brand-300'
-                  : 'border-white/10 bg-white/5 text-ink-muted hover:border-white/20 hover:text-ink'
-              }`}
-            >
-              {f.label}
-            </button>
-          );
-        })}
-      </div>
+      <FilterTabs
+        options={FILTERS}
+        value={filter}
+        onChange={setFilter}
+        label="Filter pickups by status"
+      />
 
-      {/* Assignments */}
       {loading ? (
-        <div className="flex items-center justify-center py-16">
-          <Loader2 className="h-7 w-7 animate-spin text-brand-400" />
-        </div>
+        <CardGridSkeleton count={4} columns="xl:grid-cols-2" />
       ) : assignments.length === 0 ? (
         <EmptyState
           icon={Radio}
-          title={`No ${filter} pickups`}
-          description="Assignments will appear here as soon as a driver is dispatched."
+          title={filter === 'active' ? 'No active pickups' : `No ${filter.replace('_', ' ')} pickups`}
+          description="Assignments will appear here as soon as a driver is dispatched. Updates stream in live."
           action={
             <Link to="/dashboard" className="btn-secondary">
               View today's arrivals
@@ -160,28 +165,36 @@ export default function LiveOperationsPage() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           {assignments.map((assignment) => {
             const arrived = assignment.status === 'arrived' || assignment.status === 'driver_arrived';
             const enRoute = ['en_route', 'ride_started', 'near_destination', 'in_progress'].includes(assignment.status);
+            const currentStep = stepIndex(assignment.status);
+
             return (
-              <article key={assignment.id} className="card flex flex-col">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-3">
+              <article key={assignment.id} className="card flex flex-col p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
                     <span
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border ${
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
                         arrived
-                          ? 'border-success-500/25 bg-success-500/10 text-success-400'
+                          ? 'bg-success-500/10 text-success-400'
                           : enRoute
-                            ? 'border-warning-500/25 bg-warning-500/10 text-warning-400'
-                            : 'border-brand-500/25 bg-brand-500/10 text-brand-300'
+                            ? 'bg-warning-500/10 text-warning-400'
+                            : 'bg-brand-500/10 text-brand-300'
                       }`}
                     >
-                      {arrived ? <CheckCircle className="h-5 w-5" /> : enRoute ? <Navigation className="h-5 w-5" /> : <Car className="h-5 w-5" />}
+                      {arrived ? (
+                        <CheckCircle className="h-4 w-4" strokeWidth={1.85} />
+                      ) : enRoute ? (
+                        <Navigation className="h-4 w-4" strokeWidth={1.85} />
+                      ) : (
+                        <Car className="h-4 w-4" strokeWidth={1.85} />
+                      )}
                     </span>
                     <div className="min-w-0">
-                      <h2 className="truncate text-sm font-semibold text-ink">{assignment.travelerName || 'Traveler'}</h2>
-                      <p className="mt-0.5 truncate text-xs text-ink-subtle">
+                      <h2 className="truncate text-[13px] font-semibold text-ink">{assignment.travelerName || 'Traveler'}</h2>
+                      <p className="mt-0.5 truncate text-2xs text-ink-subtle">
                         {assignment.driverName || 'Unassigned'}
                         {assignment.vehicle ? ` · ${assignment.vehicle}` : ''}
                       </p>
@@ -192,69 +205,93 @@ export default function LiveOperationsPage() {
                   </span>
                 </div>
 
-                <div className="mt-4 grid grid-cols-2 gap-3 border-t border-white/[0.06] pt-4">
-                  <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
-                    <p className="micro-label mb-1">Driver</p>
-                    <p className="flex items-center gap-1.5 truncate text-sm text-ink">
-                      <Users className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
-                      {assignment.driverName || '—'}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
-                    <p className="micro-label mb-1">Vehicle</p>
-                    <p className="truncate text-sm text-ink">
-                      {assignment.vehicle || '—'}
-                      {assignment.plateNumber ? ` (${assignment.plateNumber})` : ''}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
-                    <p className="micro-label mb-1">ETA</p>
-                    <p className="flex items-center gap-1.5 truncate text-sm text-ink">
-                      <Clock className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
-                      {assignment.eta ? formatETA(assignment.eta) : '—'}
-                    </p>
-                  </div>
-                  <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
-                    <p className="micro-label mb-1">Pickup</p>
-                    <p className="flex items-center gap-1.5 truncate text-sm text-ink">
-                      <MapPin className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
-                      {assignment.pickupLocation || '—'}
-                    </p>
+                {/* Route */}
+                <div className="mt-3 rounded-xl border border-white/[0.06] bg-navy-900/40 p-3">
+                  <div className="flex gap-3">
+                    <div className="flex flex-col items-center pt-1.5" aria-hidden="true">
+                      <span className="h-2 w-2 shrink-0 rounded-full border border-brand-400 bg-navy-900" />
+                      <span className="my-1 w-px flex-1 bg-white/15" />
+                      <span className="h-2 w-2 shrink-0 rounded-full bg-brand-400" />
+                    </div>
+                    <dl className="min-w-0 flex-1 space-y-2.5">
+                      <div>
+                        <dt className="micro-label mb-0.5">Pickup</dt>
+                        <dd className="truncate text-[13px] text-ink">{assignment.pickupLocation || 'Not recorded'}</dd>
+                      </div>
+                      <div>
+                        <dt className="micro-label mb-0.5">Destination</dt>
+                        <dd className="truncate text-[13px] text-ink">
+                          {assignment.destination || 'Not recorded'}
+                        </dd>
+                      </div>
+                    </dl>
+                    <div className="shrink-0 text-right">
+                      <p className="micro-label mb-1">ETA</p>
+                      <p className="font-data text-lg leading-none text-ink">
+                        {assignment.eta ? formatETA(assignment.eta) : '—'}
+                      </p>
+                      <p className="mt-1 flex items-center justify-end gap-1 text-2xs text-ink-subtle">
+                        <Clock className="h-3 w-3" />
+                        {assignment.eta
+                          ? new Date(assignment.eta).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+                          : 'Not set'}
+                      </p>
+                    </div>
                   </div>
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.06] pt-4">
+                {/* Progress */}
+                <div className="mt-3">
+                  <div className="flex gap-1" aria-hidden="true">
+                    {[1, 2, 3, 4].map((step) => (
+                      <span
+                        key={step}
+                        className={`h-1 flex-1 rounded-full ${
+                          currentStep >= step ? 'bg-brand-500' : 'bg-white/10'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <div className="mt-1.5 flex justify-between text-2xs text-ink-subtle">
+                    <span>Assigned</span>
+                    <span>En route</span>
+                    <span>Arrived</span>
+                    <span>Complete</span>
+                  </div>
+                </div>
+
+                <div className="mt-auto flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.06] pt-3.5">
                   {assignment.status === 'assigned' && (
                     <button
-                      onClick={() => assignment.id && updateStatus(assignment.id, 'en_route')}
-                      className="btn-secondary px-3.5 py-2 text-xs"
+                      onClick={() => assignment.id && updateStatus(assignment.id, 'en_route', assignment.travelerName)}
+                      className="btn-secondary"
                     >
                       Mark en route
                     </button>
                   )}
                   {assignment.status === 'en_route' && (
                     <button
-                      onClick={() => assignment.id && updateStatus(assignment.id, 'arrived')}
-                      className="btn-secondary px-3.5 py-2 text-xs"
+                      onClick={() => assignment.id && updateStatus(assignment.id, 'arrived', assignment.travelerName)}
+                      className="btn-secondary"
                     >
                       Mark arrived
                     </button>
                   )}
-                  {assignment.status === 'arrived' && (
+                  {(assignment.status === 'arrived' || assignment.status === 'driver_arrived') && (
                     <button
-                      onClick={() => assignment.id && updateStatus(assignment.id, 'completed')}
-                      className="btn-primary px-3.5 py-2 text-xs"
+                      onClick={() => assignment.id && updateStatus(assignment.id, 'completed', assignment.travelerName)}
+                      className="btn-primary"
                     >
-                      <CheckCircle className="h-3.5 w-3.5" />
-                      Complete
+                      <CheckCircle className="h-4 w-4" />
+                      Complete ride
                     </button>
                   )}
-                  {assignment.travelerId && (
+                  {assignment.tripId && (
                     <Link
-                      to={`/travelers/${assignment.travelerId}`}
-                      aria-label="Open traveler"
-                      className="rounded-full border border-white/10 bg-white/5 p-2 text-ink-muted transition-colors hover:text-ink"
+                      to={`/travelers/${assignment.tripId || assignment.travelerId}`}
+                      className="btn-ghost"
                     >
+                      Open trip
                       <ChevronRight className="h-4 w-4" />
                     </Link>
                   )}

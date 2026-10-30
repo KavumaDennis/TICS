@@ -149,10 +149,22 @@ export default function TripsScreen() {
                             {
                               text: 'Delete',
                               style: 'destructive',
-                              onPress: () => {
-                                if (uid) {
-                                  useTripStore.getState().deleteCompletedTrips(uid);
-                                  refreshTrips(uid).catch(() => { });
+                              onPress: async () => {
+                                if (!uid) return;
+                                try {
+                                  await useTripStore.getState().deleteCompletedTrips(uid);
+                                  await refreshTrips(uid);
+                                  showDeleteAlert(
+                                    'Trips deleted',
+                                    `${completedTrips.length} completed trip(s) were removed.`,
+                                    [{ text: 'OK', style: 'primary' }],
+                                  );
+                                } catch (e: any) {
+                                  showDeleteAlert(
+                                    'Could not delete trips',
+                                    e?.message ?? 'No trips were deleted. Please try again.',
+                                    [{ text: 'OK', style: 'primary' }],
+                                  );
                                 }
                               },
                             },

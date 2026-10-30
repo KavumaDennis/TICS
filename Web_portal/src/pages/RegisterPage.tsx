@@ -45,7 +45,7 @@ export default function RegisterPage() {
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label htmlFor="register-name" className="mb-1.5 block text-xs font-medium text-ink-muted">
+            <label htmlFor="register-name" className="field-label">
               Full name
             </label>
             <div className="relative">
@@ -63,7 +63,7 @@ export default function RegisterPage() {
           </div>
 
           <div className="sm:col-span-2">
-            <label htmlFor="register-email" className="mb-1.5 block text-xs font-medium text-ink-muted">
+            <label htmlFor="register-email" className="field-label">
               Email address
             </label>
             <div className="relative">
@@ -82,7 +82,7 @@ export default function RegisterPage() {
           </div>
 
           <div className="sm:col-span-2">
-            <label htmlFor="register-password" className="mb-1.5 block text-xs font-medium text-ink-muted">
+            <label htmlFor="register-password" className="field-label">
               Password
             </label>
             <div className="relative">
@@ -110,7 +110,7 @@ export default function RegisterPage() {
           </div>
 
           <div>
-            <label htmlFor="register-country" className="mb-1.5 block text-xs font-medium text-ink-muted">
+            <label htmlFor="register-country" className="field-label">
               Country
             </label>
             <div className="relative">
@@ -128,7 +128,7 @@ export default function RegisterPage() {
           </div>
 
           <div>
-            <label htmlFor="register-lodge" className="mb-1.5 block text-xs font-medium text-ink-muted">
+            <label htmlFor="register-lodge" className="field-label">
               Lodge / organisation <span className="text-ink-subtle">(optional)</span>
             </label>
             <div className="relative">

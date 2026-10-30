@@ -27,6 +27,7 @@ export default function SavedItemsScreen() {
   const uid = useAuthStore((s) => s.token);
   const { items, clearAll } = useSaveStore();
   const [filter, setFilter] = useState<Filter>('all');
+  const [clearing, setClearing] = useState(false);
   const { modal: clearModal, showAlert: showClearAlert } = useAlertModal();
 
   const filtered = useMemo(() => {
@@ -73,6 +74,7 @@ export default function SavedItemsScreen() {
       {/* Clear all button */}
       {items.length > 0 && (
         <Pressable
+          disabled={clearing}
           onPress={() => {
             showClearAlert(
               'Clear all saved items',
@@ -82,9 +84,22 @@ export default function SavedItemsScreen() {
                 {
                   text: 'Clear all',
                   style: 'destructive',
-                  onPress: () => {
-                    if (uid) {
-                      clearAll(uid);
+                  onPress: async () => {
+                    if (!uid || clearing) return;
+                    setClearing(true);
+                    try {
+                      await clearAll(uid);
+                      showClearAlert('Saved items cleared', 'All saved items have been removed.', [
+                        { text: 'OK', style: 'primary' },
+                      ]);
+                    } catch (e: any) {
+                      showClearAlert(
+                        'Could not clear items',
+                        e?.message ?? 'Your saved items were not deleted. Please try again.',
+                        [{ text: 'OK', style: 'primary' }],
+                      );
+                    } finally {
+                      setClearing(false);
                     }
                   },
                 },
@@ -94,7 +109,7 @@ export default function SavedItemsScreen() {
           className="bg-tics-red/20 border border-tics-red/30 rounded-xl px-4 py-3 mx-2 mb-3"
         >
           <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-red text-[13px] text-center">
-            Clear all saved items
+            {clearing ? 'Clearing…' : 'Clear all saved items'}
           </SafeText>
         </Pressable>
       )}

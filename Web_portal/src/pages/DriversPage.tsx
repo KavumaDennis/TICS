@@ -5,11 +5,11 @@ import {
   User,
   Phone,
   Plus,
-  Loader2,
   Trash2,
   ArrowRight,
   Power,
   PowerOff,
+  Search,
 } from 'lucide-react';
 import { collection, onSnapshot, addDoc, deleteDoc, doc, updateDoc, serverTimestamp, query, where } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
@@ -17,6 +17,20 @@ import { useAuthStore } from '../store/authStore';
 import type { DriverDoc } from '../types';
 import PageHeader from '../components/ui/PageHeader';
 import EmptyState from '../components/ui/EmptyState';
+import Modal from '../components/ui/Modal';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
+import SearchField from '../components/ui/SearchField';
+import FilterTabs from '../components/ui/FilterTabs';
+import { CardGridSkeleton } from '../components/ui/Skeleton';
+import { useToast } from '../components/ui/Toast';
+
+const FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'active', label: 'Active' },
+  { key: 'inactive', label: 'Inactive' },
+] as const;
+
+type FilterKey = (typeof FILTERS)[number]['key'];
 
 export default function DriversPage() {
   const [drivers, setDrivers] = useState<(DriverDoc & { id: string })[]>([]);
@@ -27,7 +41,12 @@ export default function DriversPage() {
   const [vehicle, setVehicle] = useState('');
   const [plateNumber, setPlateNumber] = useState('');
   const [saving, setSaving] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<(DriverDoc & { id: string }) | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<FilterKey>('all');
   const { operator } = useAuthStore();
+  const { toast } = useToast();
 
   useEffect(() => {
     if (!operator?.uid) return;
@@ -55,6 +74,7 @@ export default function DriversPage() {
         operatorId: operator?.uid || '',
         createdAt: serverTimestamp(),
       });
+      toast({ title: 'Driver added', description: `${name} is now available for assignment.`, tone: 'success' });
       setName('');
       setPhone('');
       setVehicle('');
@@ -62,6 +82,7 @@ export default function DriversPage() {
       setShowForm(false);
     } catch (err) {
       console.error('Failed to add driver:', err);
+      toast({ title: 'Could not add driver', description: 'Please try again.', tone: 'danger' });
     } finally {
       setSaving(false);
     }
@@ -73,25 +94,51 @@ export default function DriversPage() {
       await updateDoc(doc(db, 'drivers', driver.id), {
         active: !driver.active,
       });
+      toast({
+        title: driver.active ? 'Driver deactivated' : 'Driver activated',
+        description: `${driver.name} is now ${driver.active ? 'unavailable' : 'available'} for assignment.`,
+        tone: 'success',
+      });
     } catch (err) {
       console.error('Failed to toggle driver:', err);
+      toast({ title: 'Could not update driver', description: 'Please try again.', tone: 'danger' });
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm('Are you sure you want to remove this driver?')) return;
+  const handleDelete = async () => {
+    if (!removeTarget) return;
+    setDeleting(true);
     try {
       const db = getFirebaseFirestore();
-      await deleteDoc(doc(db, 'drivers', id));
+      await deleteDoc(doc(db, 'drivers', removeTarget.id));
+      toast({ title: 'Driver removed', description: `${removeTarget.name} was removed from your fleet.`, tone: 'success' });
+      setRemoveTarget(null);
     } catch (err) {
       console.error('Failed to delete driver:', err);
+      toast({ title: 'Could not remove driver', description: 'Please try again.', tone: 'danger' });
+    } finally {
+      setDeleting(false);
     }
   };
 
   const activeCount = useMemo(() => drivers.filter((d) => d.active).length, [drivers]);
+  const inactiveCount = drivers.length - activeCount;
+
+  const counts = { all: drivers.length, active: activeCount, inactive: inactiveCount };
+
+  const visibleDrivers = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return drivers.filter((driver) => {
+      if (filter === 'active' && !driver.active) return false;
+      if (filter === 'inactive' && driver.active) return false;
+      if (!term) return true;
+      return [driver.name, driver.phone, driver.vehicle, driver.plateNumber]
+        .some((value) => value.toLowerCase().includes(term));
+    });
+  }, [drivers, filter, search]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         icon={Car}
         eyebrow="Fleet"
@@ -100,7 +147,7 @@ export default function DriversPage() {
         actions={
           <>
             <span className={activeCount > 0 ? 'badge-green' : 'badge-gray'}>{activeCount} active</span>
-            <button onClick={() => setShowForm(!showForm)} className="btn-primary" aria-expanded={showForm}>
+            <button onClick={() => setShowForm(true)} className="btn-primary">
               <Plus className="h-4 w-4" />
               Add driver
             </button>
@@ -108,86 +155,26 @@ export default function DriversPage() {
         }
       />
 
-      {/* Add Driver Form */}
-      {showForm && (
-        <section className="panel animate-fade-up">
-          <h2 className="section-title mb-1">New driver</h2>
-          <p className="mb-5 text-sm text-ink-muted">Drivers you add become available for assignment right away.</p>
-          <form onSubmit={handleAdd} className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <div>
-              <label htmlFor="driver-name" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                Driver name
-              </label>
-              <input
-                id="driver-name"
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. John Doe"
-                className="input-field"
-                required
-              />
-            </div>
-            <div>
-              <label htmlFor="driver-phone" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                Phone number
-              </label>
-              <input
-                id="driver-phone"
-                type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+256 7xx xxx xxx"
-                className="input-field"
-                required
-              />
-            </div>
-            <div>
-              <label htmlFor="driver-vehicle" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                Vehicle
-              </label>
-              <input
-                id="driver-vehicle"
-                type="text"
-                value={vehicle}
-                onChange={(e) => setVehicle(e.target.value)}
-                placeholder="e.g. Toyota Hiace"
-                className="input-field"
-                required
-              />
-            </div>
-            <div>
-              <label htmlFor="driver-plate" className="mb-1.5 block text-xs font-medium text-ink-muted">
-                Plate number
-              </label>
-              <input
-                id="driver-plate"
-                type="text"
-                value={plateNumber}
-                onChange={(e) => setPlateNumber(e.target.value)}
-                placeholder="e.g. UBK 123 A"
-                className="input-field"
-                required
-              />
-            </div>
-            <div className="flex gap-2 md:col-span-2">
-              <button type="submit" disabled={saving} className="btn-primary">
-                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                {saving ? 'Saving…' : 'Save driver'}
-              </button>
-              <button type="button" onClick={() => setShowForm(false)} className="btn-secondary">
-                Cancel
-              </button>
-            </div>
-          </form>
-        </section>
+      {drivers.length > 0 && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <SearchField
+            value={search}
+            onChange={setSearch}
+            placeholder="Search by name, vehicle or plate"
+            label="Search drivers"
+            className="w-full sm:max-w-sm"
+          />
+          <FilterTabs
+            options={FILTERS.map(({ key, label }) => ({ value: key, label, count: counts[key] }))}
+            value={filter}
+            onChange={setFilter}
+            label="Filter drivers"
+          />
+        </div>
       )}
 
-      {/* Drivers List */}
       {loading ? (
-        <div className="flex items-center justify-center py-16">
-          <Loader2 className="h-7 w-7 animate-spin text-brand-400" />
-        </div>
+        <CardGridSkeleton count={6} />
       ) : drivers.length === 0 ? (
         <EmptyState
           icon={Car}
@@ -199,51 +186,79 @@ export default function DriversPage() {
             </button>
           }
         />
+      ) : visibleDrivers.length === 0 ? (
+        <EmptyState
+          icon={Search}
+          title="No matching drivers"
+          description="Try another search term or filter."
+          action={
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setFilter('all');
+              }}
+              className="btn-secondary"
+            >
+              Clear filters
+            </button>
+          }
+        />
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {drivers.map((driver) => (
-            <article key={driver.id} className={`card flex flex-col ${driver.active ? '' : 'opacity-75'}`}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {visibleDrivers.map((driver) => (
+            <article
+              key={driver.id}
+              className={`card flex flex-col p-4 transition-colors ${driver.active ? '' : 'opacity-80'}`}
+            >
               <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-navy-800/70 text-ink-subtle">
-                    <User className="h-5 w-5" />
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.05] text-ink-muted">
+                    <User className="h-4 w-4" strokeWidth={1.85} />
                   </span>
                   <div className="min-w-0">
-                    <h2 className="truncate text-sm font-semibold text-ink">{driver.name}</h2>
+                    <h2 className="truncate text-[13px] font-semibold text-ink">{driver.name}</h2>
                     <span className={`${driver.active ? 'badge-green' : 'badge-gray'} mt-1`}>
                       {driver.active ? 'Active' : 'Inactive'}
                     </span>
                   </div>
                 </div>
                 <button
-                  onClick={() => handleDelete(driver.id)}
+                  onClick={() => setRemoveTarget(driver)}
                   aria-label={`Remove ${driver.name}`}
-                  className="rounded-full p-2 text-ink-subtle transition-colors hover:bg-danger-500/10 hover:text-danger-400"
+                  title="Remove driver"
+                  className="icon-btn hover:text-danger-400"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="mt-4 space-y-2 border-t border-white/[0.06] pt-4 text-sm">
-                <p className="flex items-center gap-2.5 text-ink-muted">
-                  <Phone className="h-4 w-4 shrink-0 text-ink-subtle" />
-                  <span className="truncate">{driver.phone}</span>
-                </p>
-                <p className="flex items-center gap-2.5 text-ink-muted">
-                  <Car className="h-4 w-4 shrink-0 text-brand-300" />
-                  <span className="truncate">{driver.vehicle}</span>
-                </p>
-                <p className="ml-[26px] font-display text-xs tracking-wider text-ink-subtle">{driver.plateNumber}</p>
-              </div>
+              <dl className="mt-3.5 space-y-2 border-t border-white/[0.06] pt-3.5 text-[13px]">
+                <div className="flex items-center gap-2">
+                  <dt className="sr-only">Phone</dt>
+                  <Phone className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+                  <dd className="truncate text-ink-muted">{driver.phone}</dd>
+                </div>
+                <div className="flex items-center gap-2">
+                  <dt className="sr-only">Vehicle</dt>
+                  <Car className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+                  <dd className="truncate text-ink-muted">{driver.vehicle}</dd>
+                </div>
+                <div className="flex items-center gap-2">
+                  <dt className="sr-only">Plate number</dt>
+                  <span className="w-3.5 shrink-0" aria-hidden="true" />
+                  <dd className="font-data text-xs tracking-wider text-ink-subtle">{driver.plateNumber}</dd>
+                </div>
+              </dl>
 
-              <div className="mt-4 flex items-center gap-2 border-t border-white/[0.06] pt-4">
-                <Link to={`/drivers/${driver.id}`} className="btn-secondary flex-1 px-3 py-2 text-xs">
+              <div className="mt-3.5 flex items-center gap-2 border-t border-white/[0.06] pt-3.5">
+                <Link to={`/drivers/${driver.id}`} className="btn-secondary flex-1">
                   Details
                   <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
                 <button
-                  onClick={() => toggleActive(driver)}
-                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium transition-colors ${
+                  onClick={() => void toggleActive(driver)}
+                  className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
                     driver.active
                       ? 'border-warning-500/25 bg-warning-500/10 text-warning-400 hover:bg-warning-500/20'
                       : 'border-success-500/25 bg-success-500/10 text-success-400 hover:bg-success-500/20'
@@ -257,6 +272,109 @@ export default function DriversPage() {
           ))}
         </div>
       )}
+
+      <Modal
+        open={showForm}
+        onClose={() => {
+          if (!saving) setShowForm(false);
+        }}
+        title="Add a driver"
+        description="Drivers you add become available for assignment right away."
+      >
+        <form onSubmit={handleAdd} className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="driver-name" className="field-label">
+                Driver name
+              </label>
+              <input
+                id="driver-name"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. John Doe"
+                className="input-field"
+                required
+                autoFocus
+              />
+            </div>
+            <div>
+              <label htmlFor="driver-phone" className="field-label">
+                Phone number
+              </label>
+              <input
+                id="driver-phone"
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+256 7xx xxx xxx"
+                className="input-field"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="driver-vehicle" className="field-label">
+                Vehicle
+              </label>
+              <input
+                id="driver-vehicle"
+                type="text"
+                value={vehicle}
+                onChange={(e) => setVehicle(e.target.value)}
+                placeholder="e.g. Toyota Hiace"
+                className="input-field"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="driver-plate" className="field-label">
+                Plate number
+              </label>
+              <input
+                id="driver-plate"
+                type="text"
+                value={plateNumber}
+                onChange={(e) => setPlateNumber(e.target.value)}
+                placeholder="e.g. UBK 123 A"
+                className="input-field"
+                required
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 border-t border-white/[0.06] pt-4">
+            <button type="button" onClick={() => setShowForm(false)} disabled={saving} className="btn-secondary">
+              Cancel
+            </button>
+            <button type="submit" disabled={saving} className="btn-primary">
+              {saving ? (
+                <>
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                  Saving…
+                </>
+              ) : (
+                <>
+                  <Plus className="h-4 w-4" />
+                  Save driver
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={!!removeTarget}
+        title="Remove this driver?"
+        description={
+          removeTarget
+            ? `${removeTarget.name} will be removed from your fleet and will no longer appear in assignment lists. Existing ride records are not affected.`
+            : ''
+        }
+        confirmLabel="Remove driver"
+        busy={deleting}
+        onConfirm={() => void handleDelete()}
+        onClose={() => setRemoveTarget(null)}
+      />
     </div>
   );
 }

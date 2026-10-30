@@ -1,19 +1,13 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import {
   View,
   Pressable,
-  Modal,
-  ScrollView,
   ActivityIndicator,
-  Animated,
-  Dimensions,
-  TouchableWithoutFeedback,
   Alert,
 } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { fetchDestinationInsights, type DestinationInsight } from '@/src/services/DestinationInsightsService';
 import { useAuthStore } from '@/src/store/useAuthStore';
@@ -21,8 +15,7 @@ import { JourneyCoordinatorService } from '@/src/services/JourneyCoordinatorServ
 import type { Destination } from '@/src/modules/explore/types';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { SearchField } from '@/src/components/SearchField';
-
-const { height: SCREEN_HEIGHT } = Dimensions.get('window');
+import BottomSheet from '@/src/components/ui/BottomSheet';
 
 export default function DestinationInsights() {
   const [query, setQuery] = useState('');
@@ -31,30 +24,16 @@ export default function DestinationInsights() {
   const [error, setError] = useState<string | null>(null);
   const [visible, setVisible] = useState(false);
   const [coordinating, setCoordinating] = useState(false);
-  const slideAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const token = useAuthStore((s: any) => s.token);
 
   const openModal = () => {
     setVisible(true);
-    Animated.spring(slideAnim, {
-      toValue: 0,
-      damping: 20,
-      stiffness: 90,
-      useNativeDriver: true,
-    }).start();
   };
 
   const closeModal = useCallback(() => {
-    Animated.timing(slideAnim, {
-      toValue: SCREEN_HEIGHT,
-      duration: 250,
-      useNativeDriver: true,
-    }).start(() => {
-      setVisible(false);
-    });
-  }, [slideAnim]);
+    setVisible(false);
+  }, []);
 
   const handleSearch = async () => {
     const trimmed = query.trim();
@@ -152,38 +131,15 @@ export default function DestinationInsights() {
       </View>
 
       {/* Bottom Sheet Modal */}
-      <Modal
+      <BottomSheet
         visible={visible}
-        transparent
-        animationType="none"
-        onRequestClose={closeModal}
+        onClose={closeModal}
+        maxHeightRatio={0.85}
+        showHeader={false}
+        showCloseButton={false}
+        paddedContent={false}
       >
-        <View className="flex-1 justify-end">
-          {/* Backdrop */}
-          <TouchableWithoutFeedback onPress={closeModal}>
-            <View className="absolute inset-0 bg-black/50" />
-          </TouchableWithoutFeedback>
-
-          {/* Sheet */}
-          <Animated.View
-            style={{
-              transform: [{ translateY: slideAnim }],
-              maxHeight: SCREEN_HEIGHT * 0.85,
-              paddingBottom: insets.bottom + 2,
-              borderRadius: 34,
-            }}
-            className="bg-[#0a0c18] rounded-t-4xl overflow-hidden"
-          >
-            {/* Handle */}
-            <View className="items-center pt-3 pb-1">
-              <View style={{ width: 40, height: 4, borderRadius: 2, backgroundColor: 'rgba(148,163,184,0.3)' }} />
-            </View>
-
-            <ScrollView
-              className="px-2"
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
+        <View className="px-2">
               {/* Close button */}
               <View className="flex-row justify-end mb-2">
                 <Pressable onPress={closeModal} className="p-2">
@@ -320,10 +276,8 @@ export default function DestinationInsights() {
                   </SafeText>
                 </>
               )}
-            </ScrollView>
-          </Animated.View>
         </View>
-      </Modal>
+      </BottomSheet>
     </>
   );
 }

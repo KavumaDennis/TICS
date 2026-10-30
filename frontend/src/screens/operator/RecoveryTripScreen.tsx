@@ -20,9 +20,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
   TextInput,
@@ -31,6 +28,7 @@ import {
 
 import { SafeText } from '@/src/components/responsive/SafeText';
 import PersistentTabBar from '@/src/components/PersistentTabBar';
+import BottomSheet from '@/src/components/ui/BottomSheet';
 import { useTripStore } from '@/src/store/tripStore';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useFlightMonitoringStore } from '@/src/store/flightMonitoringStore';
@@ -605,49 +603,45 @@ export default function RecoveryTripScreen() {
         </Pressable>
       </ScrollView>
 
-      {/* ── Assistance request modal ── */}
-      <Modal visible={assistVisible} transparent animationType="fade" onRequestClose={() => setAssistVisible(false)}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          className="flex-1 bg-black/60 justify-center px-6"
-        >
-          <View className="rounded-3xl border border-tics-amber/30 bg-[#12132b] p-5">
-            <SafeText className="text-tics-text text-[16px] font-bold">Request assistance</SafeText>
-            <SafeText className="text-tics-muted text-[12px] mt-1">
-              Your operator will be notified and can respond directly here.
-            </SafeText>
-            <TextInput
-              value={assistMessage}
-              onChangeText={setAssistMessage}
-              placeholder="Describe what you need (optional)"
-              placeholderTextColor="rgba(148,163,184,0.6)"
-              multiline
-              numberOfLines={3}
-              className="mt-4 rounded-2xl border border-white/10 bg-white/[0.05] px-4 py-3 text-tics-text text-[13px]"
-              style={{ textAlignVertical: 'top' }}
-            />
-            <View className="flex-row gap-3 mt-4">
-              <Pressable
-                onPress={() => setAssistVisible(false)}
-                className="flex-1 rounded-full border border-white/15 bg-white/[0.05] p-3 items-center"
-              >
-                <SafeText className="text-tics-muted text-[13px]">Cancel</SafeText>
-              </Pressable>
-              <Pressable
-                onPress={() => changeStatus('assistance_requested', assistMessage.trim() || undefined)}
-                disabled={busyStatus != null}
-                className="flex-1 rounded-full bg-sky-500/25 border border-sky-500/40 p-3 items-center"
-              >
-                {busyStatus === 'assistance_requested' ? (
-                  <ActivityIndicator size="small" color="#38BDF8" />
-                ) : (
-                  <SafeText className="text-sky-300 text-[13px] font-medium">Send Request</SafeText>
-                )}
-              </Pressable>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      {/* ── Assistance request sheet ── */}
+      <BottomSheet
+        visible={assistVisible}
+        onClose={() => setAssistVisible(false)}
+        title="Request assistance"
+        description="Your operator will be notified and can respond directly here."
+        maxHeightRatio={0.65}
+        actionsLayout="row"
+        actions={[
+          {
+            label: 'Cancel',
+            variant: 'ghost',
+            onPress: () => setAssistVisible(false),
+          },
+          {
+            label: 'Send Request',
+            variant: 'primary',
+            loading: busyStatus === 'assistance_requested',
+            disabled: busyStatus != null,
+            onPress: () => changeStatus('assistance_requested', assistMessage.trim() || undefined),
+          },
+        ]}
+      >
+        <TextInput
+          value={assistMessage}
+          onChangeText={setAssistMessage}
+          placeholder="Describe what you need (optional)"
+          placeholderTextColor="rgba(148,163,184,0.6)"
+          multiline
+          numberOfLines={3}
+          className="rounded-2xl border border-white/10 bg-white/[0.05] px-4 py-3 text-tics-text text-[13px]"
+          style={{ textAlignVertical: 'top', minHeight: 96 }}
+        />
+        {actionError && (
+          <SafeText allowUnlimited className="mt-3 text-tics-red text-[12px]">
+            {actionError}
+          </SafeText>
+        )}
+      </BottomSheet>
 
       <PersistentTabBar />
     </View>

@@ -1,9 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowRight,
-  CalendarDays,
   CheckCircle,
-  Loader2,
   Mail,
   MapPin,
   Send,
@@ -26,6 +24,10 @@ import { useAuthStore } from '../store/authStore';
 import type { TravelRequest } from '../types';
 import PageHeader from '../components/ui/PageHeader';
 import EmptyState from '../components/ui/EmptyState';
+import FilterTabs from '../components/ui/FilterTabs';
+import Modal from '../components/ui/Modal';
+import { CardGridSkeleton } from '../components/ui/Skeleton';
+import { useToast } from '../components/ui/Toast';
 
 const STATUS_BADGE: Record<string, string> = {
   pending: 'badge-yellow',
@@ -48,14 +50,24 @@ function statusLabel(status: string) {
   return status.charAt(0).toUpperCase() + status.slice(1);
 }
 
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="micro-label mb-1">{label}</dt>
+      <dd className="truncate text-[13px] text-ink">{children}</dd>
+    </div>
+  );
+}
+
 export default function TravelRequestsPage() {
   const { operator } = useAuthStore();
+  const { toast } = useToast();
   const [requests, setRequests] = useState<TravelRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [responding, setResponding] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState<FilterKey>('all');
-  const [declineFor, setDeclineFor] = useState<string | null>(null);
+  const [declineTarget, setDeclineTarget] = useState<TravelRequest | null>(null);
   const [declineMessage, setDeclineMessage] = useState('');
 
   useEffect(() => {
@@ -87,7 +99,11 @@ export default function TravelRequestsPage() {
     // Guard against stale UI / double clicks: only a still-pending request may be responded to.
     const current = requests.find((r) => r.id === requestId);
     if (!current || current.status !== 'pending') {
-      setError('This request has already been responded to. Refreshing the list…');
+      toast({
+        title: 'Request already handled',
+        description: 'This request has already been responded to.',
+        tone: 'danger',
+      });
       return;
     }
     setResponding((prev) => ({ ...prev, [requestId]: true }));
@@ -119,10 +135,20 @@ export default function TravelRequestsPage() {
         createdAt: serverTimestamp(),
       }).catch(() => {});
 
-      setDeclineFor(null);
+      toast({
+        title: decision === 'accepted' ? 'Request accepted' : 'Request declined',
+        description: `${current.travelerName || 'The traveler'} has been notified.`,
+        tone: 'success',
+      });
+      setDeclineTarget(null);
       setDeclineMessage('');
     } catch (err: any) {
       setError(err.message || 'Failed to respond to request.');
+      toast({
+        title: 'Could not send response',
+        description: err.message || 'Please try again.',
+        tone: 'danger',
+      });
     } finally {
       setResponding((prev) => { const next = { ...prev }; delete next[requestId]; return next; });
     }
@@ -142,15 +168,16 @@ export default function TravelRequestsPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-24">
-        <Loader2 className="h-7 w-7 animate-spin text-brand-400" />
+      <div className="space-y-5">
+        <PageHeader icon={Mail} eyebrow="Travel desk" title="Travel Requests" />
+        <CardGridSkeleton count={4} columns="xl:grid-cols-2" />
       </div>
     );
   }
 
   if (error && requests.length === 0) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-5">
         <PageHeader icon={Mail} eyebrow="Travel desk" title="Travel Requests" />
         <EmptyState
           icon={XCircle}
@@ -167,7 +194,7 @@ export default function TravelRequestsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         icon={Mail}
         eyebrow="Travel desk"
@@ -181,37 +208,20 @@ export default function TravelRequestsPage() {
       />
 
       {error && (
-        <div className="flex items-center justify-between gap-3 rounded-2xl border border-danger-500/25 bg-danger-500/10 px-4 py-3" role="alert">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-danger-500/25 bg-danger-500/10 px-4 py-3" role="alert">
           <p className="text-sm text-danger-400">{error}</p>
-          <button onClick={() => setError(null)} aria-label="Dismiss error" className="text-danger-400">
+          <button onClick={() => setError(null)} aria-label="Dismiss error" className="text-danger-400 hover:text-danger-300">
             <XCircle className="h-4 w-4" />
           </button>
         </div>
       )}
 
-      {/* Status filter */}
-      <div className="flex flex-wrap items-center gap-2">
-        {FILTERS.map(({ key, label }) => {
-          const active = filter === key;
-          return (
-            <button
-              key={key}
-              onClick={() => setFilter(key)}
-              aria-pressed={active}
-              className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all ${
-                active
-                  ? 'border-brand-500/40 bg-brand-500/15 text-brand-300'
-                  : 'border-white/10 bg-white/5 text-ink-muted hover:border-white/20 hover:text-ink'
-              }`}
-            >
-              {label}
-              <span className={`font-display text-[10px] ${active ? 'text-brand-300/80' : 'text-ink-subtle'}`}>
-                {counts[key]}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      <FilterTabs
+        options={FILTERS.map(({ key, label }) => ({ value: key, label, count: counts[key] }))}
+        value={filter}
+        onChange={setFilter}
+        label="Filter travel requests"
+      />
 
       {visibleRequests.length === 0 ? (
         <EmptyState
@@ -222,27 +232,33 @@ export default function TravelRequestsPage() {
               ? 'When a traveler selects your operator for a trip, their request will land here.'
               : 'Try a different status filter to see other requests.'
           }
+          action={
+            requests.length > 0 ? (
+              <button type="button" onClick={() => setFilter('all')} className="btn-secondary">
+                Show all requests
+              </button>
+            ) : undefined
+          }
         />
       ) : (
-        <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           {visibleRequests.map((req) => {
             const canRespond = req.status === 'pending';
-            const isDeclining = declineFor === req.id;
             const busy = responding[req.id];
 
             return (
-              <article key={req.id} className="card">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-navy-800/70 font-display text-sm text-brand-300">
+              <article key={req.id} className="card flex flex-col p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.05] text-[13px] font-semibold text-ink-muted">
                       {(req.travelerName || 'T').charAt(0).toUpperCase()}
                     </span>
                     <div className="min-w-0">
-                      <h2 className="truncate text-sm font-semibold text-ink">
+                      <h2 className="truncate text-[13px] font-semibold text-ink">
                         {req.travelerName || 'Traveler'}
                       </h2>
-                      <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-ink-subtle">
-                        <MapPin className="h-3.5 w-3.5 shrink-0" />
+                      <p className="mt-0.5 flex items-center gap-1 truncate text-2xs text-ink-subtle">
+                        <MapPin className="h-3 w-3 shrink-0" />
                         {req.destination}
                         <span aria-hidden="true">·</span>
                         {req.travelers} traveler{req.travelers === 1 ? '' : 's'}
@@ -252,68 +268,46 @@ export default function TravelRequestsPage() {
                   <span className={STATUS_BADGE[req.status] ?? 'badge-gray'}>{statusLabel(req.status)}</span>
                 </div>
 
-                <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-                  <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
-                    <p className="micro-label mb-1">Destination</p>
-                    <p className="truncate text-sm text-ink">{req.destination}</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
-                    <p className="micro-label mb-1">Departure</p>
-                    <p className="flex items-center gap-1.5 truncate text-sm text-ink">
-                      <CalendarDays className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
-                      {req.departureDate}
-                    </p>
-                  </div>
-                  {req.returnDate && (
-                    <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
-                      <p className="micro-label mb-1">Return</p>
-                      <p className="truncate text-sm text-ink">{req.returnDate}</p>
-                    </div>
-                  )}
-                  <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
-                    <p className="micro-label mb-1">Trip type</p>
-                    <p className="truncate text-sm capitalize text-ink">{req.tripType}</p>
-                  </div>
-                </div>
+                <dl className="mt-3.5 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-white/[0.06] pt-3.5 sm:grid-cols-4">
+                  <Fact label="Departure">{req.departureDate}</Fact>
+                  <Fact label="Return">{req.returnDate || '—'}</Fact>
+                  <Fact label="Trip type">
+                    <span className="capitalize">{req.tripType}</span>
+                  </Fact>
+                  <Fact label="Budget">
+                    <span className="font-data tabular-nums">
+                      {req.budgetMin != null || req.budgetMax != null
+                        ? `${req.budgetMin ?? '–'}–${req.budgetMax ?? '–'} ${req.currency || ''}`
+                        : '—'}
+                    </span>
+                  </Fact>
+                </dl>
 
-                <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-                  <div>
-                    <p className="micro-label mb-2">Services</p>
-                    <div className="flex flex-wrap gap-2">
-                      {(req.services ?? []).map((svc) => (
-                        <span key={svc} className="badge-gray capitalize">
-                          {svc.replace(/_/g, ' ')}
-                        </span>
-                      ))}
-                      {req.otherServiceDetails && (
-                        <span className="badge-gray">Other: {req.otherServiceDetails}</span>
-                      )}
-                    </div>
-                  </div>
-                  {(req.budgetMin != null || req.budgetMax != null) && (
-                    <div>
-                      <p className="micro-label mb-2">Budget</p>
-                      <p className="font-display text-base text-ink">
-                        {req.budgetMin != null ? req.budgetMin : '–'} –{' '}
-                        {req.budgetMax != null ? req.budgetMax : '–'} {req.currency || ''}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                {req.notes && (
-                  <div className="mt-4 rounded-2xl border border-white/[0.06] bg-navy-800/40 p-3.5">
-                    <p className="micro-label mb-1">Additional notes</p>
-                    <p className="text-sm italic leading-relaxed text-ink-muted">{req.notes}</p>
+                {(req.services ?? []).length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {(req.services ?? []).map((svc) => (
+                      <span key={svc} className="badge-gray capitalize">
+                        {svc.replace(/_/g, ' ')}
+                      </span>
+                    ))}
+                    {req.otherServiceDetails && (
+                      <span className="badge-gray">Other: {req.otherServiceDetails}</span>
+                    )}
                   </div>
                 )}
 
+                {req.notes && (
+                  <p className="mt-3 border-l-2 border-white/10 pl-3 text-xs italic leading-relaxed text-ink-subtle">
+                    “{req.notes}”
+                  </p>
+                )}
+
                 {req.operatorResponse && (
-                  <div className="mt-4 flex items-start gap-3 rounded-2xl border border-white/[0.07] bg-navy-800/40 p-3.5">
-                    <User className="mt-0.5 h-4 w-4 shrink-0 text-ink-subtle" />
-                    <div>
+                  <div className="mt-3 flex items-start gap-2.5 rounded-xl border border-white/[0.06] bg-navy-900/40 p-3">
+                    <User className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+                    <div className="min-w-0">
                       <p className="micro-label mb-1">Your response</p>
-                      <p className="text-sm text-ink">
+                      <p className="text-[13px] text-ink">
                         {req.operatorResponse.decision === 'accepted' ? 'Accepted' : 'Declined'}
                         {req.operatorResponse.message ? ` — ${req.operatorResponse.message}` : ''}
                       </p>
@@ -322,63 +316,31 @@ export default function TravelRequestsPage() {
                 )}
 
                 {canRespond && (
-                  <div className="mt-4 border-t border-white/[0.06] pt-4">
-                    {isDeclining ? (
-                      <div className="space-y-3">
-                        <label htmlFor={`decline-${req.id}`} className="micro-label block">
-                          Reason for declining <span className="normal-case tracking-normal">(optional)</span>
-                        </label>
-                        <textarea
-                          id={`decline-${req.id}`}
-                          value={declineMessage}
-                          onChange={(e) => setDeclineMessage(e.target.value)}
-                          rows={2}
-                          placeholder="Let the traveler know why this request can't be met…"
-                          className="input-field resize-none"
-                          autoFocus
-                        />
-                        <div className="flex justify-end gap-2">
-                          <button
-                            onClick={() => { setDeclineFor(null); setDeclineMessage(''); }}
-                            className="btn-secondary"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            onClick={() => handleRespond(req.id, 'declined', declineMessage)}
-                            disabled={busy}
-                            className="btn-danger"
-                          >
-                            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                            Send decline
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
-                        <button
-                          onClick={() => { setDeclineFor(req.id); setDeclineMessage(''); }}
-                          disabled={busy}
-                          className="btn-secondary text-danger-400 hover:text-danger-400"
-                        >
-                          <XCircle className="h-4 w-4" />
-                          Decline
-                        </button>
-                        <button
-                          onClick={() => handleRespond(req.id, 'accepted')}
-                          disabled={busy}
-                          className="btn-primary"
-                        >
-                          {busy ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            <CheckCircle className="h-4 w-4" />
-                          )}
-                          Accept request
-                          <ArrowRight className="h-4 w-4" />
-                        </button>
-                      </div>
-                    )}
+                  <div className="mt-auto flex flex-col gap-2 border-t border-white/[0.06] pt-3.5 sm:flex-row sm:justify-end">
+                    <button
+                      onClick={() => {
+                        setDeclineTarget(req);
+                        setDeclineMessage('');
+                      }}
+                      disabled={busy}
+                      className="btn-secondary text-danger-400 hover:text-danger-300"
+                    >
+                      <XCircle className="h-4 w-4" />
+                      Decline
+                    </button>
+                    <button
+                      onClick={() => handleRespond(req.id, 'accepted')}
+                      disabled={busy}
+                      className="btn-primary"
+                    >
+                      {busy ? (
+                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                      ) : (
+                        <CheckCircle className="h-4 w-4" />
+                      )}
+                      Accept request
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
                   </div>
                 )}
               </article>
@@ -386,6 +348,58 @@ export default function TravelRequestsPage() {
           })}
         </div>
       )}
+
+      <Modal
+        open={!!declineTarget}
+        onClose={() => {
+          if (!declineTarget || !responding[declineTarget.id]) setDeclineTarget(null);
+        }}
+        title="Decline this request?"
+        description={
+          declineTarget
+            ? `This notifies ${declineTarget.travelerName || 'the traveler'} that you can't take the trip to ${declineTarget.destination}.`
+            : undefined
+        }
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setDeclineTarget(null)}
+              disabled={!!declineTarget && !!responding[declineTarget.id]}
+              className="btn-secondary"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => declineTarget && handleRespond(declineTarget.id, 'declined', declineMessage)}
+              disabled={!declineTarget || !!responding[declineTarget.id]}
+              className="btn-danger"
+            >
+              {declineTarget && responding[declineTarget.id] ? (
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-danger-400 border-t-transparent" />
+              ) : (
+                <Send className="h-4 w-4" />
+              )}
+              Send decline
+            </button>
+          </>
+        }
+      >
+        <label htmlFor="decline-reason" className="field-label">
+          Reason <span className="font-normal text-ink-subtle">(optional)</span>
+        </label>
+        <textarea
+          id="decline-reason"
+          value={declineMessage}
+          onChange={(e) => setDeclineMessage(e.target.value)}
+          rows={3}
+          placeholder="Let the traveler know why this request can't be met…"
+          className="input-field resize-none"
+          autoFocus
+        />
+      </Modal>
     </div>
   );
 }

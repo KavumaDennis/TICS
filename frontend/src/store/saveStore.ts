@@ -59,6 +59,7 @@ type SaveState = {
 };
 
 let unsub: Unsubscribe | null = null;
+let listenerUid: string | null = null;
 
 export const useSaveStore = create<SaveState>((set, get) => ({
   items: [],
@@ -67,6 +68,7 @@ export const useSaveStore = create<SaveState>((set, get) => ({
 
   startListener: (uid) => {
     get().stopListener();
+    listenerUid = uid;
     set({ loading: true, error: null });
 
     const db = getFirebaseFirestore();
@@ -100,6 +102,7 @@ export const useSaveStore = create<SaveState>((set, get) => ({
   stopListener: () => {
     unsub?.();
     unsub = null;
+    listenerUid = null;
     set({ items: [], loading: false, error: null });
   },
 
@@ -115,6 +118,7 @@ export const useSaveStore = create<SaveState>((set, get) => ({
       set({ items: [], loading: false });
     } catch (e: any) {
       set({ loading: false, error: e?.message ?? 'Failed to clear saved items' });
+      throw e;
     }
   },
 
@@ -138,8 +142,7 @@ export const useSaveStore = create<SaveState>((set, get) => ({
     } catch (e: any) {
       // Revert on failure — restart listener to get actual state
       set({ error: e?.message ?? 'Failed to unsave item.' });
-      const uid = get().items[0]?.uid;
-      if (uid) get().startListener(uid);
+      if (listenerUid) get().startListener(listenerUid);
       throw e;
     }
   },

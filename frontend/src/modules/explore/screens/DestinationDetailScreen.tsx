@@ -30,6 +30,7 @@ import {
   resolveDestinationImage,
 } from '@/src/modules/explore/utils';
 import type { Destination } from '@/src/modules/explore/types';
+import { useAlertModal } from '@/src/components/AlertModal';
 // import { Text } from '@/src/components/responsive/Text';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -71,6 +72,7 @@ export function DestinationDetailScreen({
   } = useDestinationDetail(destinationId);
 
   const analytics = useExploreAnalytics();
+  const { modal: alertModal, showAlert } = useAlertModal();
   const scrollRef = useRef<ScrollView>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [showFullDescription, setShowFullDescription] = useState(false);
@@ -90,12 +92,17 @@ export function DestinationDetailScreen({
 
   const handleSaveToggle = useCallback(async () => {
     if (!destination) return;
-    if (isSaved) {
-      await unsaveDestination();
-    } else {
-      await saveDestination();
+    const success = isSaved
+      ? await unsaveDestination()
+      : await saveDestination();
+    if (!success) {
+      showAlert(
+        'Could not update saved places',
+        'Your saved places were not changed. Sign in and try again.',
+        [{ text: 'OK', style: 'primary' }],
+      );
     }
-  }, [destination, isSaved, saveDestination, unsaveDestination]);
+  }, [destination, isSaved, saveDestination, unsaveDestination, showAlert]);
 
   if (loading && !destination) {
     return (
@@ -519,6 +526,7 @@ export function DestinationDetailScreen({
           <Text className="text-base font-sharetech text-tics-text">Coordinate My Journey</Text>
         </TouchableOpacity>
       </View>
+      {alertModal}
     </View>
   );
 }

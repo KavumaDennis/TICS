@@ -25,6 +25,11 @@ import type { AIRecommendation, DiscoverySection } from '@/src/modules/explore/s
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import { SearchField } from '@/src/components/SearchField';
+import { useSaveStore } from '@/src/store/saveStore';
+import { useTripStore } from '@/src/store/tripStore';
+import { useAuthStore } from '@/src/store/useAuthStore';
+import { useAlertModal } from '@/src/components/AlertModal';
+import BottomSheet from '@/src/components/ui/BottomSheet';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 
@@ -51,8 +56,8 @@ interface Props { userLocation?: { lat: number; lng: number }; }
 
 /* ── Feed Recommendation Card ──────────────────────────────────────────────── */
 
-function RecCard({ rec, section, onPress, onSave, onDismiss }: {
-  rec: AIRecommendation; section: DiscoverySection;
+function RecCard({ rec, section, saved, onPress, onSave, onDismiss }: {
+  rec: AIRecommendation; section: DiscoverySection; saved: boolean;
   onPress: () => void; onSave: () => void; onDismiss: () => void;
 }) {
   return (
@@ -92,7 +97,9 @@ function RecCard({ rec, section, onPress, onSave, onDismiss }: {
             {rec.relevanceScore ? <SafeText className="text-gray-400 text-[10px] font-sharetech">{rec.relevanceScore}% match</SafeText> : null}
             <View className="flex-1" />
             <TouchableOpacity onPress={onDismiss} className="p-1 bg-tics-amber/30 rounded-full"><Ionicons name="close" size={14} color="#64748b" /></TouchableOpacity>
-            <TouchableOpacity onPress={onSave} className="p-1 bg-tics-amber/30 rounded-full"><Ionicons name="bookmark-outline" size={14} color="#94a3b8" /></TouchableOpacity>
+            <TouchableOpacity onPress={onSave} className="p-1 bg-tics-amber/30 rounded-full">
+              <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={14} color={saved ? '#1e56cd' : '#94a3b8'} />
+            </TouchableOpacity>
             <TouchableOpacity onPress={onPress} className="p-1 bg-tics-amber/30 rounded-full"><Ionicons name="arrow-forward" size={14} color="#3B82F6" /></TouchableOpacity>
           </View>
         </View>
@@ -103,6 +110,14 @@ function RecCard({ rec, section, onPress, onSave, onDismiss }: {
 
 /* ── Main Screen ───────────────────────────────────────────────────────────── */
 
+function resolveDiscoveryItemId(item: any): string {
+  const raw = item?.id ?? item?.destinationId ?? item?.eventId ?? item?.name ?? item?.title ?? '';
+  return String(raw)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+}
+
 export default function AIDiscoveryScreen({ userLocation }: Props) {
   const router = useRouter();
   const params = useLocalSearchParams();
@@ -111,6 +126,13 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
   const [query, setQuery] = useState(initialPrompt || '');
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const [dismissedError, setDismissedError] = useState(false);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [detailItem, setDetailItem] = useState<any | null>(null);
+
+  const uid = useAuthStore((s) => s.token);
+  const saveItemToLibrary = useSaveStore((s) => s.save);
+  const savedItems = useSaveStore((s) => s.items);
+  const { modal: alertModal, showAlert } = useAlertModal();
 
   // Interactive AI search
   const {
@@ -177,13 +199,93 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
     else if (rec.coordinates) router.push('/explore/nearby');
   }, [trackInteraction, router]);
 
-  const handleFeedSave = useCallback((rec: AIRecommendation, section: DiscoverySection) => {
-    trackInteraction('discovery_saved', rec, section.type);
-  }, [trackInteraction]);
+  const handleFeedSave = useCallback(async (rec: AIRecommendation, section: DiscoverySection) => {
+    if (!uid) {
+      showAlert('Sign in required', 'Sign in to save discoveries for later.', [
+        { text: 'OK', style: 'primary' },
+      ]);
+      return;
+    }
+    try {
+      await saveItemToLibrary({
+        itemId: rec.id,
+        itemType: 'recommendation',
+        tripId: useTripStore.getState().activeTripId ?? 'explore',
+        data: {
+          title: rec.title,
+          message: rec.description,
+          kind: 'discovery',
+          category: rec.category,
+          destinationId: rec.destinationId ?? null,
+          eventId: rec.eventId ?? null,
+          coordinates: rec.coordinates ?? null,
+        },
+      });
+      trackInteraction('discovery_saved', rec, section.type);
+    } catch (e: any) {
+      showAlert(
+        'Could not save',
+        e?.message ?? 'Your saved items were not updated. Please try again.',
+        [{ text: 'OK', style: 'primary' }],
+      );
+    }
+  }, [uid, saveItemToLibrary, trackInteraction, showAlert]);
 
   const handleFeedDismiss = useCallback((rec: AIRecommendation, section: DiscoverySection) => {
     trackInteraction('discovery_dismissed', rec, section.type);
   }, [trackInteraction]);
+
+  /* ── Save / details handlers (AI search results) ─────────────────────────── */
+
+  const isItemSaved = useCallback(
+    (item: any) => {
+      const itemId = resolveDiscoveryItemId(item);
+      return !!itemId && savedItems.some((saved) => saved.itemId === itemId);
+    },
+    [savedItems],
+  );
+
+  const handleSaveDiscovery = useCallback(
+    async (item: any) => {
+      const itemId = resolveDiscoveryItemId(item);
+      if (!itemId) {
+        showAlert('Cannot save', 'This result is missing an identifier.', [{ text: 'OK', style: 'primary' }]);
+        return;
+      }
+      if (!uid) {
+        showAlert('Sign in required', 'Sign in to save discoveries for later.', [
+          { text: 'OK', style: 'primary' },
+        ]);
+        return;
+      }
+      setSavingId(itemId);
+      try {
+        await saveItemToLibrary({
+          itemId,
+          itemType: 'recommendation',
+          tripId: useTripStore.getState().activeTripId ?? 'explore',
+          data: {
+            title: item.name || item.title || 'Discovery',
+            message: item.description ?? '',
+            kind: 'discovery',
+            category: item.category ?? null,
+            imageUrl:
+              item.images?.[0]?.urls?.regular ?? item.images?.[0]?.url ?? item.image ?? null,
+            coordinates: item.coordinates ?? null,
+          },
+        });
+      } catch (e: any) {
+        showAlert(
+          'Could not save',
+          e?.message ?? 'Your saved items were not updated. Please try again.',
+          [{ text: 'OK', style: 'primary' }],
+        );
+      } finally {
+        setSavingId(null);
+      }
+    },
+    [uid, saveItemToLibrary, showAlert],
+  );
 
   /* ── Render: AI search loading ───────────────────────────────────────────── */
 
@@ -334,6 +436,7 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
             {items.map((item: any, i: number) => (
               <Pressable
                 key={item.id || i}
+                onPress={() => setDetailItem(item)}
                 className="rounded-2xl border border-white/[0.06] bg-white/[0.04] overflow-hidden active:opacity-80"
               >
                 {renderItemContent(item, i)}
@@ -430,11 +533,26 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
           </View>
 
           <View className="flex-row gap-2 mt-4">
-            <Pressable className="flex-1 rounded-full bg-tics-blue/20 border border-tics-blue/30 py-2.5 items-center active:opacity-70">
+            <Pressable
+              onPress={() => setDetailItem(item)}
+              className="flex-1 rounded-full bg-tics-blue/20 border border-tics-blue/30 py-2.5 items-center active:opacity-70"
+            >
               <SafeText className="text-tics-blue text-xs font-semibold font-sharetech">Details</SafeText>
             </Pressable>
-            <Pressable className="flex-1 rounded-full bg-tics-amber/20 border border-tics-amber/30 py-2.5 items-center active:opacity-70">
-              <SafeText className="text-tics-amber text-xs font-semibold font-sharetech">Save</SafeText>
+            <Pressable
+              onPress={() => handleSaveDiscovery(item)}
+              disabled={isItemSaved(item) || savingId === resolveDiscoveryItemId(item)}
+              className={`flex-1 rounded-full bg-tics-amber/20 border border-tics-amber/30 py-2.5 items-center active:opacity-70 ${
+                isItemSaved(item) || savingId === resolveDiscoveryItemId(item) ? 'opacity-60' : ''
+              }`}
+            >
+              {savingId === resolveDiscoveryItemId(item) ? (
+                <ActivityIndicator size="small" color="#1e56cd" />
+              ) : (
+                <SafeText className="text-tics-amber text-xs font-semibold font-sharetech">
+                  {isItemSaved(item) ? 'Saved' : 'Save'}
+                </SafeText>
+              )}
             </Pressable>
           </View>
         </View>
@@ -483,6 +601,7 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
             <SafeText className="text-gray-400 text-xs mb-3 font-sharetech">{section.subtitle}</SafeText>
             {section.recommendations.map((rec) => (
               <RecCard key={rec.id} rec={rec} section={section}
+                saved={savedItems.some((s) => s.itemId === rec.id)}
                 onPress={() => handleFeedPress(rec, section)}
                 onSave={() => handleFeedSave(rec, section)}
                 onDismiss={() => handleFeedDismiss(rec, section)} />
@@ -595,6 +714,65 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
           returnKeyType="send"
         />
       </View>
+
+      {/* Discovery details sheet */}
+      <BottomSheet
+        visible={!!detailItem}
+        onClose={() => setDetailItem(null)}
+        title={detailItem?.name || detailItem?.title || 'Discovery'}
+        description={detailItem?.category ? String(detailItem.category) : undefined}
+        maxHeightRatio={0.8}
+        actions={
+          detailItem
+            ? [
+                {
+                  label: isItemSaved(detailItem) ? 'Saved' : 'Save for later',
+                  variant: isItemSaved(detailItem) ? 'secondary' : 'primary',
+                  loading: savingId === resolveDiscoveryItemId(detailItem),
+                  disabled: isItemSaved(detailItem) || savingId === resolveDiscoveryItemId(detailItem),
+                  onPress: () => handleSaveDiscovery(detailItem),
+                },
+                {
+                  label: 'Close',
+                  variant: 'ghost',
+                  onPress: () => setDetailItem(null),
+                },
+              ]
+            : []
+        }
+      >
+        {detailItem?.description ? (
+          <SafeText allowUnlimited className="text-tics-muted text-[13px] leading-6">
+            {detailItem.description}
+          </SafeText>
+        ) : (
+          <SafeText className="text-tics-muted text-[13px]">
+            No further details were returned for this result.
+          </SafeText>
+        )}
+
+        <View className="mt-4 flex-row flex-wrap gap-3">
+          {detailItem?.rating ? (
+            <View className="flex-row items-center gap-1.5">
+              <Ionicons name="star" size={14} color="#F59E0B" />
+              <SafeText className="text-tics-amber text-xs font-sharetech">{detailItem.rating}</SafeText>
+            </View>
+          ) : null}
+          {detailItem?.distance ? (
+            <View className="flex-row items-center gap-1.5">
+              <Ionicons name="location" size={14} color="#94a3b8" />
+              <SafeText className="text-gray-400 text-xs font-sharetech">{detailItem.distance}</SafeText>
+            </View>
+          ) : null}
+          {detailItem?.priceLevel ? (
+            <SafeText className="text-gray-400 text-xs font-sharetech">
+              {'$'.repeat(detailItem.priceLevel)}
+            </SafeText>
+          ) : null}
+        </View>
+      </BottomSheet>
+
+      {alertModal}
     </KeyboardAvoidingView>
   );
 }

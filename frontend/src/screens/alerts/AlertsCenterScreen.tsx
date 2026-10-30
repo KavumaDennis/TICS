@@ -72,6 +72,7 @@ export default function AlertsCenterScreen() {
   const insets = useSafeAreaInsets();
   const [tab, setTab] = useState<TabKey>('all');
   const [refreshing, setRefreshing] = useState(false);
+  const [markingRead, setMarkingRead] = useState(false);
   const uid = useAuthStore((s) => s.token);
 
   const { modal: alertModal, showAlert: showRefreshAlert } = useAlertModal();
@@ -143,6 +144,22 @@ export default function AlertsCenterScreen() {
       }
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function handleMarkAllRead() {
+    if (!trip || markingRead) return;
+    setMarkingRead(true);
+    try {
+      await useAlertStore.getState().markAllRead(trip.id);
+    } catch (e: any) {
+      showRefreshAlert(
+        'Could not mark alerts read',
+        e?.message ?? 'Your alerts were not updated. Please try again.',
+        [{ text: 'OK', style: 'primary' }],
+      );
+    } finally {
+      setMarkingRead(false);
     }
   }
 
@@ -220,7 +237,7 @@ export default function AlertsCenterScreen() {
           </Pressable>
           <Pressable
             onPress={() => showOptionsAlert('Alerts', 'Actions', [
-              { text: 'Mark all read', style: 'primary', onPress: () => { if (trip) useAlertStore.getState().markAllRead(trip.id); } },
+              { text: 'Mark all read', style: 'primary', onPress: handleMarkAllRead },
               { text: 'Clear tab filter', onPress: () => setTab('all') },
               { text: 'Cancel', style: 'cancel' },
             ])}
@@ -276,11 +293,14 @@ export default function AlertsCenterScreen() {
           {filtered.length ? `${filtered.length} in view` : 'No alerts in this view'}
         </SafeText>
         <Pressable
-          onPress={() => trip ? useAlertStore.getState().markAllRead(trip.id).catch(() => { }) : undefined}
+          onPress={handleMarkAllRead}
+          disabled={markingRead}
           className="p-2 z-10 flex-row items-center justify-between gap-1 bg-tics-amber/25 border border-tics-amber/10 rounded-full px-4 py-3"
         >
           <Ionicons name="checkmark-done" size={17} color="#f8fafc" />
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[12px] text-white">Mark all read</SafeText>
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[12px] text-white">
+            {markingRead ? 'Marking…' : 'Mark all read'}
+          </SafeText>
         </Pressable>
       </View>
 

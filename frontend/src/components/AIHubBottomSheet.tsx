@@ -6,24 +6,13 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useMemo, useState, useCallback, useEffect } from 'react';
-import { View, Text, ScrollView, Pressable, ActivityIndicator } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Animated, {
-  useSharedValue,
-  useAnimatedStyle,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
+import React, { useCallback, useEffect } from 'react';
+import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { useAIHub } from '@/src/hooks/useAIHub';
 import { useAIHubStore } from '@/src/store/aiHubStore';
-
-/* ── Constants ─────────────────────────────────────────────────────────────── */
-
-const SPRING_CONFIG = { damping: 15, stiffness: 150, mass: 0.5 };
+import BottomSheet from '@/src/components/ui/BottomSheet';
 
 /* ── Sub-Components ────────────────────────────────────────────────────────── */
 
@@ -156,102 +145,28 @@ function ActivityChip({ label, time }: { label: string; time: string }) {
 /* ── Main Sheet Component ──────────────────────────────────────────────────── */
 
 export default function AIHubBottomSheet() {
-  const insets = useSafeAreaInsets();
   const open = useAIHubStore((s) => s.open);
   const setOpen = useAIHubStore((s) => s.setOpen);
   const { data, actions, loading, refresh } = useAIHub();
 
-  // Animated height — starts hidden
-  const translateY = useSharedValue(800);
-  const backdropOpacity = useSharedValue(0);
-
   useEffect(() => {
-    if (open) {
-      translateY.value = withSpring(0, SPRING_CONFIG);
-      backdropOpacity.value = withTiming(1, { duration: 200 });
-      // Refresh data when opening
-      refresh();
-    } else {
-      translateY.value = withSpring(800, { ...SPRING_CONFIG, mass: 0.6 });
-      backdropOpacity.value = withTiming(0, { duration: 150 });
-    }
-  }, [open]);
-
-  const sheetStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
-  }));
-
-  const backdropStyle = useAnimatedStyle(() => ({
-    opacity: backdropOpacity.value,
-  }));
+    // Refresh data whenever the sheet opens.
+    if (open) refresh();
+  }, [open, refresh]);
 
   const handleClose = useCallback(() => {
     setOpen(false);
   }, [setOpen]);
 
   return (
-    <View
-      style={{
-        display: open ? 'flex' : 'none',
-        position: 'absolute',
-        inset: 0,
-        zIndex: 9999,
-        justifyContent: 'flex-end',
-      }}
-      pointerEvents="box-none"
+    <BottomSheet
+      visible={open}
+      onClose={handleClose}
+      title="TICS AI"
+      description="Choose how you'd like AI to help"
+      maxHeightRatio={0.6}
+      contentContainerStyle={{ gap: 20 }}
     >
-      {/* Backdrop */}
-      <Animated.View
-        style={[
-          { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.6)' },
-          backdropStyle,
-        ]}
-      >
-        <Pressable style={{ flex: 1 }} onPress={handleClose} />
-      </Animated.View>
-
-      {/* Sheet */}
-      <Animated.View
-        style={[
-          sheetStyle,
-          {
-            maxHeight: '60%',
-            overflow: 'hidden',
-             borderTopLeftRadius: 28,
-            borderTopRightRadius: 28,
-          },
-        ]}
-        className="bg-gray-900 border-t border-r border-l border-tics-amber/10"
-      >
-        {/* Drag Handle */}
-        <View className="items-center pt-3 pb-1">
-          <View className="w-10 h-1 rounded-full bg-white/30" />
-        </View>
-
-        {/* Content */}
-        <ScrollView
-          contentContainerStyle={{
-            paddingHorizontal: 20,
-            paddingBottom: Math.max(insets.bottom + 20, 24),
-            gap: 20,
-          }}
-          showsVerticalScrollIndicator={false}
-        >
-          {/* Header */}
-          <View className="flex-row items-center justify-between">
-            <View>
-              <SafeText className='text-tics-amber' style={{ fontFamily: 'ShareTech_400Regular', fontSize: 22 }}>
-                TICS AI
-              </SafeText>
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 12 }}>
-                Choose how you'd like AI to help
-              </SafeText>
-            </View>
-            <Pressable onPress={handleClose} className="w-10 h-10 items-center justify-center rounded-full bg-white/[0.06]">
-              <Ionicons name="close" size={20} color="rgba(255,255,255,0.7)" />
-            </Pressable>
-          </View>
-
           {/* Action Cards */}
           <View className="flex-row gap-3">
             <ActionCard
@@ -276,7 +191,7 @@ export default function AIHubBottomSheet() {
           {data.insights.length > 0 && (
             <View>
               <SafeText className='text-tics-amber' style={{ fontFamily: 'ShareTech_400Regular', fontSize: 13, marginBottom: 10 }}>
-                Today's Insights
+                {"Today's Insights"}
               </SafeText>
               <View className="gap-2">
                 {data.insights.map((insight, i) => (
@@ -338,8 +253,6 @@ export default function AIHubBottomSheet() {
               <ActivityIndicator size="small" color="#3B82F6" />
             </View>
           )}
-        </ScrollView>
-      </Animated.View>
-    </View>
+    </BottomSheet>
   );
 }

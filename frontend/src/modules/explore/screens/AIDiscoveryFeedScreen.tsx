@@ -10,11 +10,15 @@ import { SafeText } from '@/src/components/responsive/SafeText';
 import { useAIDiscoveryFeed } from '@/src/modules/explore/hooks/useAIDiscoveryFeed';
 import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import type { AIRecommendation, DiscoverySection } from '@/src/modules/explore/services/ai-discovery/types';
+import { useSaveStore } from '@/src/store/saveStore';
+import { useTripStore } from '@/src/store/tripStore';
+import { useAuthStore } from '@/src/store/useAuthStore';
+import { useAlertModal } from '@/src/components/AlertModal';
 
 interface Props { userLocation?: { lat: number; lng: number }; }
 
-function RecCard({ rec, section, onPress, onSave, onDismiss }: {
-  rec: AIRecommendation; section: DiscoverySection;
+function RecCard({ rec, section, saved, onPress, onSave, onDismiss }: {
+  rec: AIRecommendation; section: DiscoverySection; saved: boolean;
   onPress: () => void; onSave: () => void; onDismiss: () => void;
 }) {
   return (
@@ -54,7 +58,9 @@ function RecCard({ rec, section, onPress, onSave, onDismiss }: {
             {rec.relevanceScore ? <SafeText className="text-gray-400 text-[10px] font-sharetech">{rec.relevanceScore}% match</SafeText> : null}
             <View className="flex-1" />
             <TouchableOpacity onPress={onDismiss} className="p-1 bg-tics-amber/30 rounded-full"><Ionicons name="close" size={14} color="#64748b" /></TouchableOpacity>
-            <TouchableOpacity onPress={onSave} className="p-1 bg-tics-amber/30 rounded-full"><Ionicons name="bookmark-outline" size={14} color="#94a3b8" /></TouchableOpacity>
+            <TouchableOpacity onPress={onSave} className="p-1 bg-tics-amber/30 rounded-full">
+              <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={14} color={saved ? '#1e56cd' : '#94a3b8'} />
+            </TouchableOpacity>
             <TouchableOpacity onPress={onPress} className="p-1 bg-tics-amber/30 rounded-full"><Ionicons name="arrow-forward" size={14} color="#3B82F6" /></TouchableOpacity>
           </View>
         </View>
@@ -66,6 +72,10 @@ function RecCard({ rec, section, onPress, onSave, onDismiss }: {
 export function AIDiscoveryFeedScreen({ userLocation }: Props) {
   const router = useRouter();
   const { feed, loading, refreshing, error, refresh, trackInteraction } = useAIDiscoveryFeed({ location: userLocation });
+  const uid = useAuthStore((s) => s.token);
+  const saveItemToLibrary = useSaveStore((s) => s.save);
+  const savedItems = useSaveStore((s) => s.items);
+  const { modal: alertModal, showAlert } = useAlertModal();
 
   const handlePress = useCallback((rec: AIRecommendation, section: DiscoverySection) => {
     trackInteraction('discovery_clicked', rec, section.type);
@@ -74,9 +84,37 @@ export function AIDiscoveryFeedScreen({ userLocation }: Props) {
     else if (rec.coordinates) router.push('/explore/nearby');
   }, [trackInteraction, router]);
 
-  const handleSave = useCallback((rec: AIRecommendation, section: DiscoverySection) => {
-    trackInteraction('discovery_saved', rec, section.type);
-  }, [trackInteraction]);
+  const handleSave = useCallback(async (rec: AIRecommendation, section: DiscoverySection) => {
+    if (!uid) {
+      showAlert('Sign in required', 'Sign in to save discoveries for later.', [
+        { text: 'OK', style: 'primary' },
+      ]);
+      return;
+    }
+    try {
+      await saveItemToLibrary({
+        itemId: rec.id,
+        itemType: 'recommendation',
+        tripId: useTripStore.getState().activeTripId ?? 'explore',
+        data: {
+          title: rec.title,
+          message: rec.description,
+          kind: 'discovery',
+          category: rec.category,
+          destinationId: rec.destinationId ?? null,
+          eventId: rec.eventId ?? null,
+          coordinates: rec.coordinates ?? null,
+        },
+      });
+      trackInteraction('discovery_saved', rec, section.type);
+    } catch (e: any) {
+      showAlert(
+        'Could not save',
+        e?.message ?? 'Your saved items were not updated. Please try again.',
+        [{ text: 'OK', style: 'primary' }],
+      );
+    }
+  }, [uid, saveItemToLibrary, trackInteraction, showAlert]);
 
   const handleDismiss = useCallback((rec: AIRecommendation, section: DiscoverySection) => {
     trackInteraction('discovery_dismissed', rec, section.type);
@@ -134,6 +172,7 @@ export function AIDiscoveryFeedScreen({ userLocation }: Props) {
             <SafeText className="text-gray-400 text-xs mb-3 font-sharetech">{section.subtitle}</SafeText>
             {section.recommendations.map((rec) => (
               <RecCard key={rec.id} rec={rec} section={section}
+                saved={savedItems.some((s) => s.itemId === rec.id)}
                 onPress={() => handlePress(rec, section)}
                 onSave={() => handleSave(rec, section)}
                 onDismiss={() => handleDismiss(rec, section)} />
@@ -147,6 +186,7 @@ export function AIDiscoveryFeedScreen({ userLocation }: Props) {
           </SafeText>
         </View>
       </ScrollView>
+      {alertModal}
     </View>
   );
 }

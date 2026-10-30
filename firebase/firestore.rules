@@ -51,7 +51,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly([
           'email','name','phone','devicePushTokens','premium',
           'travel_behavior','averageRating','totalRatings',
-          'role','lodgeName','country',
+          'role','lodgeName','country','notificationPreferences',
           'createdAt','updatedAt'
         ])
         && request.resource.data.email is string;
@@ -63,7 +63,7 @@ service cloud.firestore {
           'role','lodgeName','logoUrl','description',
           'location','country','contactPhone','contactEmail',
           'availableDrivers','website','languages',
-          'recentlyViewed',
+          'recentlyViewed','notificationPreferences',
           'updatedAt'
         ])
         && !('premium' in request.resource.data.diff(resource.data).affectedKeys());
@@ -79,7 +79,18 @@ service cloud.firestore {
 
       match /ratings/{ratingId} {
         allow read: if isOwner(userId);
-        allow write: if false;
+        // Traveller-owned rating of an operator. The app_rating doc is written
+        // only by Cloud Functions, so clients cannot touch it.
+        allow create: if isOwner(userId)
+          && ratingId != 'app_rating'
+          && request.resource.data.travelerId == userId
+          && request.resource.data.keys().hasOnly([
+            'operatorId', 'travelerId', 'rating', 'createdAt'
+          ])
+          && request.resource.data.rating is number
+          && request.resource.data.rating >= 1
+          && request.resource.data.rating <= 5;
+        allow update, delete: if false;
       }
 
       match /recommendationCache/{cacheId} {
@@ -158,7 +169,10 @@ service cloud.firestore {
 
       match /recommendations/{recId} {
         allow read: if ownsTrip(tripId) || isOperator();
-        allow write: if false;
+        allow create, update: if false;
+        // Trip owner may dismiss their own recommendations; generation stays
+        // server-only.
+        allow delete: if ownsTrip(tripId);
       }
 
       /* ── Trip Weather ────────────────────────────────────────────── */
@@ -217,7 +231,11 @@ service cloud.firestore {
         && resource.data.userId == request.auth.uid
       ) || isOperator();
 
-      allow write: if false;
+      // Travellers may dismiss their own recommendations (e.g. "Clear
+      // completed"); generation and updates stay server-only.
+      allow create, update: if false;
+      allow delete: if isSignedIn()
+        && resource.data.userId == request.auth.uid;
     }
 
     /* ── Transport Options ──────────────────────────────────────────── */

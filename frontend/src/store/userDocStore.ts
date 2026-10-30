@@ -7,6 +7,13 @@ export type UserDoc = {
   uid: string;
   email?: string;
   name?: string | null;
+  phone?: string | null;
+  photoURL?: string | null;
+  notificationPreferences?: {
+    tripUpdates?: boolean;
+    disruptionAlerts?: boolean;
+    emailDigest?: boolean;
+  };
   travel_behavior?: {
     rating?: number;
     flights?: number;

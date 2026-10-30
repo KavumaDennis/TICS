@@ -15,6 +15,7 @@ import {
 
 import { tripsCollection } from '@/src/firebase/collections';
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
+import { isTripActive } from '@/src/utils/tripStatus';
 
 export type AirportData = {
   airportCode: string;
@@ -234,7 +235,8 @@ export const useTripStore = create<TripState>((set, get) => ({
     try {
       const db = getFirebaseFirestore();
       // Fetch ALL trips for this user, then filter completed client-side
-      // because trips may be time-completed without explicit status field
+      // using the same status engine as the Trips screen so "Delete all"
+      // removes exactly the trips shown under Completed.
       const q = query(
         tripsCollection(),
         where('userId', '==', userId),
@@ -242,10 +244,8 @@ export const useTripStore = create<TripState>((set, get) => ({
       const snap = await getDocs(q);
       const batch: Promise<void>[] = [];
       snap.docs.forEach((d) => {
-        const data = d.data();
-        // Check if trip is completed: explicit status or canceled
-        const isCompleted = data.status === 'completed' || data.status === 'canceled';
-        if (isCompleted) {
+        const trip = mapTripDoc(d.id, d.data());
+        if (!isTripActive(trip)) {
           batch.push(deleteDoc(doc(db, 'trips', d.id)));
         }
       });
@@ -253,6 +253,7 @@ export const useTripStore = create<TripState>((set, get) => ({
       set({ loading: false });
     } catch (e: any) {
       set({ loading: false, error: e?.message ?? 'Failed to delete completed trips' });
+      throw e;
     }
   },
 }));

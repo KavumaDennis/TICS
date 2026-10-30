@@ -12,7 +12,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { doc, getDoc, setDoc, serverTimestamp, collection } from 'firebase/firestore';
+import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 
 import PersistentTabBar from '@/src/components/PersistentTabBar';
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
@@ -148,45 +148,43 @@ export default function OperatorDetailsScreen() {
     setSubmittingRating(true);
     try {
       const db = getFirebaseFirestore();
-      
-      // Update average rating
+
+      // One rating per traveler per operator — stored under the traveler's
+      // own users/{uid}/ratings subcollection so Firestore rules allow it.
+      const ratingRef = doc(db, 'users', uid, 'ratings', operator.id);
+      const existing = await getDoc(ratingRef);
+      if (existing.exists()) {
+        setRatingSubmitted(true);
+        Alert.alert('Already rated', 'You have already rated this operator.');
+        return;
+      }
+
       const currentTotal = operator.totalRatings || 0;
       const currentAvg = operator.averageRating || operator.rating || 0;
       const newTotal = currentTotal + 1;
       const newAvg = ((currentAvg * currentTotal) + rating) / newTotal;
-      
-      // Try to update in both collections for maximum compatibility
-      const opRef = doc(db, 'operators', operator.id);
-      const userRef = doc(db, 'users', operator.id);
-      
-      // Try operators collection first with merge to preserve existing fields
-      try {
-        await setDoc(opRef, {
-          averageRating: newAvg,
-          totalRatings: newTotal,
-          updatedAt: serverTimestamp(),
-        }, { merge: true });
-      } catch (e) {
-        console.log('Failed to write to operators collection, trying users:', e);
-        // Fallback to users collection
-        try {
-          await setDoc(userRef, {
-            averageRating: newAvg,
-            totalRatings: newTotal,
-            updatedAt: serverTimestamp(),
-          }, { merge: true });
-        } catch (e2) {
-          console.log('Failed to write to users collection as well:', e2);
-          // Last resort: write to a ratings subcollection
-          const ratingRef = doc(collection(db, 'operators', operator.id, 'ratings'), uid || 'anonymous');
-          await setDoc(ratingRef, { rating, createdAt: serverTimestamp() });
-        }
-      }
-      
+
+      await setDoc(ratingRef, {
+        operatorId: operator.id,
+        travelerId: uid,
+        rating,
+        createdAt: serverTimestamp(),
+      });
+
+      await setDoc(doc(db, 'operators', operator.id), {
+        averageRating: newAvg,
+        totalRatings: newTotal,
+        updatedAt: serverTimestamp(),
+      }, { merge: true });
+
+      setOperator((prev) => prev
+        ? { ...prev, averageRating: newAvg, totalRatings: newTotal }
+        : prev);
       setRatingSubmitted(true);
       Alert.alert('Thank You!', 'Your rating has been submitted.');
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Failed to submit rating');
+      setUserRating(0);
+      Alert.alert('Rating not saved', e?.message || 'Failed to submit rating. Please try again.');
     } finally {
       setSubmittingRating(false);
     }

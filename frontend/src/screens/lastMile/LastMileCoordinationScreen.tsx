@@ -228,7 +228,9 @@ export default function LastMileCoordinationScreen() {
           setDriverNotes(data.driverNotes || '');
         }
       })
-      .catch(() => { });
+      .catch((prefsError) => {
+        console.warn('[LastMile] Could not load saved pickup preferences:', prefsError);
+      });
   }, [trip?.id, uid]);
 
   // ── Handle ride request ─────────────────────────────────────────────
@@ -255,7 +257,7 @@ export default function LastMileCoordinationScreen() {
 
     setSubmittingRequest(true);
     try {
-      const requestId = await createRideRequest(
+      await createRideRequest(
         uid,
         activeOperator.operatorId,
         trip.id,
@@ -269,21 +271,30 @@ export default function LastMileCoordinationScreen() {
         user?.name || user?.email || undefined,
       );
 
-      // Also save as pickup preferences for the driver
+      // Also save as pickup preferences for the driver.
+      // Rules only allow tripId/travelerId/locations/notes/updatedAt, so the
+      // request link stays implicit through tripId.
       const db = getFirebaseFirestore();
-      await setDoc(doc(db, 'tripPickupPreferences', trip.id), {
-        tripId: trip.id,
-        travelerId: uid,
-        pickupLocation: pickupLocation.trim(),
-        dropoffLocation: dropoffLocation.trim(),
-        driverNotes: driverNotes.trim(),
-        rideRequestId: requestId,
-        updatedAt: serverTimestamp(),
-      }).catch(() => { });
+      let prefsSaved = true;
+      try {
+        await setDoc(doc(db, 'tripPickupPreferences', trip.id), {
+          tripId: trip.id,
+          travelerId: uid,
+          pickupLocation: pickupLocation.trim(),
+          dropoffLocation: dropoffLocation.trim(),
+          driverNotes: driverNotes.trim(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (prefsError: any) {
+        prefsSaved = false;
+        console.warn('[LastMile] Pickup preferences not saved:', prefsError);
+      }
 
       Alert.alert(
         'Ride Requested',
-        `Your ride request has been sent to ${activeOperator.operatorName || 'your operator'}. They will review and assign a driver shortly.`,
+        prefsSaved
+          ? `Your ride request has been sent to ${activeOperator.operatorName || 'your operator'}. They will review and assign a driver shortly.`
+          : `Your ride request was sent to ${activeOperator.operatorName || 'your operator'}, but your pickup preferences could not be saved. They will still see your pickup location in the request.`,
       );
     } catch (e: any) {
       Alert.alert('Request Failed', e?.message || 'Failed to submit ride request. Please try again.');

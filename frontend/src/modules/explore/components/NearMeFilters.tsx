@@ -10,14 +10,13 @@
 import React, { memo, useCallback, useState } from 'react';
 import {
   View,
-  Text,
   TouchableOpacity,
   ScrollView,
-  Modal,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { NearbyFilters, NearbySortOption } from '@/src/modules/explore/types/nearme';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import BottomSheet from '@/src/components/ui/BottomSheet';
 
 /* ── Props ──────────────────────────────────────────────────────────────────── */
 
@@ -68,6 +67,7 @@ const ToggleFilter = memo(({ label, icon, value, onToggle }: ToggleFilterProps) 
     </View>
   </TouchableOpacity>
 ));
+ToggleFilter.displayName = 'ToggleFilter';
 
 /* ── Slider Filter ──────────────────────────────────────────────────────────── */
 
@@ -110,6 +110,7 @@ const SliderFilter = memo(({ label, icon, value, options, unit, onChange }: Slid
     </ScrollView>
   </View>
 ));
+SliderFilter.displayName = 'SliderFilter';
 
 /* ── Component ──────────────────────────────────────────────────────────────── */
 
@@ -155,29 +156,22 @@ function NearMeFiltersComponent({
   }, []);
 
   return (
-    <Modal
+    <BottomSheet
       visible={isVisible}
-      animationType="slide"
-      presentationStyle="pageSheet"
-      onRequestClose={onClose}
-    >
-      <View className="flex-1 bg-[#0a0b1e] p-1">
-        {/* Header */}
-        <View className="flex-row items-center justify-between bg-tics-amber/35 border border-tics-amber/20 p-2 rounded-full">
-          <TouchableOpacity onPress={onClose} className='bg-tics-amber/35 border border-tics-amber/20 p-3 px-4 rounded-full'>
-            <SafeText className="text-tics-text text-[16px] font-sharetech">Cancel</SafeText>
-          </TouchableOpacity>
-          <SafeText className="text-white text-[17px] font-sharetech">Filters & Sort</SafeText>
-          <TouchableOpacity onPress={handleApply} className='bg-tics-amber/35 border border-tics-amber/20 p-3 px-4 rounded-full'>
-            <SafeText className="text-tics-text text-[16px] font-sharetech">Apply</SafeText>
-          </TouchableOpacity>
-        </View>
-
-        <ScrollView
-          className="flex-1 px-2 pt-2"
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingBottom: 20 }}
+      onClose={onClose}
+      title="Filters & Sort"
+      maxHeightRatio={0.92}
+      footer={
+        <TouchableOpacity
+          className="mt-1 rounded-full border border-tics-amber/20 bg-tics-amber/35 py-4 items-center mb-2.5"
+          onPress={handleReset}
         >
+          <SafeText className="text-tics-text text-[14px] font-sharetech">Reset All Filters</SafeText>
+        </TouchableOpacity>
+      }
+      actions={[{ label: 'Apply filters', onPress: handleApply, variant: 'primary' }]}
+    >
+      <View>
           {/* Sort */}
           <SafeText className="text-white text-[16px] font-sharetech mb-3">Sort By</SafeText>
           <View className="flex-row flex-wrap gap-2 mb-6">
@@ -257,17 +251,8 @@ function NearMeFiltersComponent({
             value={localFilters.accessible}
             onToggle={() => toggleFilter('accessible')}
           />
-
-          {/* Reset */}
-          <TouchableOpacity
-            className="mt-6 py-6 rounded-full bg-tics-amber/35 border border-tics-amber/20 items-center"
-            onPress={handleReset}
-          >
-            <SafeText className="text-tics-text text-[14px] font-sharetech">Reset All Filters</SafeText>
-          </TouchableOpacity>
-        </ScrollView>
       </View>
-    </Modal>
+    </BottomSheet>
   );
 }
 

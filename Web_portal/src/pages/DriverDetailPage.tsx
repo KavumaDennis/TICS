@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Car, User, Phone, Clock, CheckCircle, XCircle,
-  Loader2, MapPin, Star,
+  MapPin, Star,
 } from 'lucide-react';
 import { doc, collection, query, where, onSnapshot } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
@@ -11,6 +11,7 @@ import PageHeader from '../components/ui/PageHeader';
 import StatCard from '../components/ui/StatCard';
 import SectionHeader from '../components/ui/SectionHeader';
 import EmptyState from '../components/ui/EmptyState';
+import { Skeleton } from '../components/ui/Skeleton';
 
 export default function DriverDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -38,7 +39,25 @@ export default function DriverDetailPage() {
   }, [id]);
 
   if (loading) {
-    return <div className="flex items-center justify-center py-24"><Loader2 className="h-7 w-7 animate-spin text-brand-400" /></div>;
+    return (
+      <div className="space-y-6" aria-busy="true" aria-label="Loading driver">
+        <Skeleton className="h-4 w-16" />
+        <div className="space-y-3">
+          <Skeleton className="h-8 w-56" />
+          <Skeleton className="h-4 w-72 max-w-full" />
+        </div>
+        <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-28 rounded-2xl" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {[0, 1].map((i) => (
+            <Skeleton key={i} className="h-44 rounded-2xl" />
+          ))}
+        </div>
+      </div>
+    );
   }
 
   if (!driver) {

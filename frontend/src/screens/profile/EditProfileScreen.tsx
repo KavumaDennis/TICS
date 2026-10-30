@@ -82,6 +82,7 @@ export default function EditProfileScreen() {
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [photoURL, setPhotoURL] = useState<string | null>(null);
+  const [pickedUri, setPickedUri] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
 
@@ -110,65 +111,78 @@ export default function EditProfileScreen() {
 
     if (result.canceled || !result.assets?.[0]) return;
 
+    const uri = result.assets[0].uri;
+    if (!uri) {
+      Alert.alert('Error', 'Could not read image data.');
+      return;
+    }
+
+    // Hold the local image until Save so cancelling the screen never
+    // leaves an orphaned file in Firebase Storage.
+    setPickedUri(uri);
+  }
+
+  async function uploadPickedPhoto(): Promise<string> {
+    if (!pickedUri || !user) return photoURL ?? '';
     setUploading(true);
     try {
-      const asset = result.assets[0];
-      const uri = asset.uri;
-
-      if (!uri) {
-        Alert.alert('Error', 'Could not read image data.');
-        return;
-      }
-
-      // Upload to Firebase Storage
       const storage = getFirebaseStorage();
-      const response = await fetch(uri);
+      const response = await fetch(pickedUri);
       const blob = await response.blob();
-      
-      const storageRef = ref(storage, `profile_photos/${user!.uid}/${Date.now()}.jpg`);
+      const storageRef = ref(storage, `profile_photos/${user.uid}/${Date.now()}.jpg`);
       await uploadBytes(storageRef, blob);
-      const downloadURL = await getDownloadURL(storageRef);
-
-      setPhotoURL(downloadURL);
-    } catch (e: any) {
-      console.error('[EditProfile] Upload error:', e);
-      Alert.alert('Upload Error', e?.message ?? 'Failed to upload image. Check your Firebase Storage rules and try again.');
+      return await getDownloadURL(storageRef);
     } finally {
       setUploading(false);
     }
   }
 
   async function onSave() {
-    if (!user) return;
+    if (!user || saving) return;
+
+    const trimmedName = name.trim();
+    const trimmedPhone = phone.trim();
+    const phoneDigits = trimmedPhone.replace(/[^\d]/g, '');
+    if (trimmedPhone && (phoneDigits.length < 7 || phoneDigits.length > 15)) {
+      Alert.alert('Check phone number', 'Enter a valid phone number (7–15 digits), or leave the field blank.');
+      return;
+    }
+
     setSaving(true);
     try {
-      const db = getFirebaseFirestore();
-      const trimmedName = name.trim();
-      const trimmedPhone = phone.trim();
+      let nextPhotoURL = photoURL;
+      if (pickedUri) {
+        try {
+          nextPhotoURL = await uploadPickedPhoto();
+        } catch (uploadError: any) {
+          console.error('[EditProfile] Upload error:', uploadError);
+          Alert.alert(
+            'Photo upload failed',
+            `${uploadError?.message ?? 'Could not upload your photo.'} Your other profile changes were not saved either — please try again.`,
+          );
+          return;
+        }
+      }
 
+      const db = getFirebaseFirestore();
       const updateData: Record<string, any> = {
         updatedAt: serverTimestamp(),
+        phone: trimmedPhone || null,
       };
 
-      // Only include fields that have values
-      if (trimmedName) {
-        updateData.name = trimmedName;
-      }
-      if (trimmedPhone) {
-        updateData.phone = trimmedPhone;
+      if (nextPhotoURL !== ((userDoc as any)?.photoURL ?? null)) {
+        updateData.photoURL = nextPhotoURL || null;
       }
 
-      // Only update photoURL if it changed
-      if (photoURL !== (userDoc as any)?.photoURL) {
-        updateData.photoURL = photoURL || null;
-      }
-
-      // Single Firestore write with all allowed fields
       await updateDoc(doc(db, 'users', user.uid), updateData);
 
-      // Also update the in-memory auth store so the dashboard reflects immediately
-      if (trimmedName) {
-        await updateProfileName(trimmedName);
+      // Name lives in both Firestore and the auth store; updateProfileName
+      // writes Firestore too, so it is the only writer for this field.
+      if (trimmedName !== (user?.name ?? '')) {
+        const ok = await updateProfileName(trimmedName);
+        if (!ok) {
+          throw new Error('Your phone and photo were saved, but your display name could not be updated.');
+        }
       }
 
       Alert.alert('Saved', 'Your profile has been updated.');
@@ -213,11 +227,11 @@ export default function EditProfileScreen() {
 
         {/* Avatar — tappable to change */}
         <View className='mt-5' style={{ alignItems: 'center', marginBottom: 28 }}>
-          <Pressable onPress={pickImage} disabled={uploading} style={{ alignItems: 'center' }}>
-            {photoURL ? (
+          <Pressable onPress={pickImage} disabled={uploading || saving} style={{ alignItems: 'center' }}>
+            {pickedUri || photoURL ? (
               <View style={{ width: 80, height: 80, borderRadius: 40, overflow: 'hidden', borderWidth: 2, borderColor: 'rgba(59,130,246,0.4)' }}>
                 <View style={{ width: 80, height: 80, overflow: 'hidden' }}>
-                  <Image source={{ uri: photoURL }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                  <Image source={{ uri: pickedUri ?? photoURL ?? undefined }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
                 </View>
               </View>
             ) : (

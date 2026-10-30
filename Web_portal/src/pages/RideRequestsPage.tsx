@@ -3,14 +3,11 @@ import { Link } from 'react-router-dom';
 import {
   Car,
   Clock,
-  MapPin,
   Navigation,
-  Loader2,
   UserCheck,
-  XCircle,
   ArrowRight,
-  CheckCircle2,
-  AlertTriangle,
+  ChevronDown,
+  MapPin,
 } from 'lucide-react';
 import { collection, query, where, onSnapshot, doc, updateDoc, addDoc, serverTimestamp, orderBy } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
@@ -18,6 +15,9 @@ import { useAuthStore } from '../store/authStore';
 import type { DriverDoc } from '../types';
 import PageHeader from '../components/ui/PageHeader';
 import EmptyState from '../components/ui/EmptyState';
+import Modal from '../components/ui/Modal';
+import { CardGridSkeleton } from '../components/ui/Skeleton';
+import { useToast } from '../components/ui/Toast';
 
 interface RideRequest {
   id: string;
@@ -34,20 +34,14 @@ interface RideRequest {
   createdAt: any;
 }
 
-interface Feedback {
-  type: 'success' | 'error';
-  message: string;
-}
-
 export default function RideRequestsPage() {
   const { operator } = useAuthStore();
+  const { toast } = useToast();
   const [requests, setRequests] = useState<RideRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [drivers, setDrivers] = useState<(DriverDoc & { id: string })[]>([]);
-  const [showAssignModal, setShowAssignModal] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState<RideRequest | null>(null);
   const [assigning, setAssigning] = useState(false);
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
 
   useEffect(() => {
     if (!operator?.uid) return;
@@ -87,13 +81,13 @@ export default function RideRequestsPage() {
 
   const handleAssignDriver = async (driverId: string) => {
     if (!selectedRequest || !operator) {
-      setFeedback({ type: 'error', message: 'Something went wrong. Close the dialog and try again.' });
+      toast({ title: 'Something went wrong', description: 'Close the dialog and try again.', tone: 'danger' });
       return;
     }
 
     const driver = drivers.find(d => d.id === driverId);
     if (!driver) {
-      setFeedback({ type: 'error', message: 'That driver is no longer available. Refresh and try again.' });
+      toast({ title: 'Driver unavailable', description: 'That driver is no longer available. Refresh and try again.', tone: 'danger' });
       return;
     }
 
@@ -135,14 +129,18 @@ export default function RideRequestsPage() {
         updatedAt: serverTimestamp(),
       });
 
-      setFeedback({ type: 'success', message: `${driver.name} assigned to ${selectedRequest.travelerName || 'the traveler'}.` });
-      setShowAssignModal(false);
+      toast({
+        title: 'Driver assigned',
+        description: `${driver.name} is on the way to ${selectedRequest.travelerName || 'the traveler'}.`,
+        tone: 'success',
+      });
       setSelectedRequest(null);
     } catch (err: any) {
       console.error('Failed to assign driver:', err);
-      setFeedback({
-        type: 'error',
-        message: err.message || 'Failed to assign driver. Please try again.',
+      toast({
+        title: 'Could not assign driver',
+        description: err.message || 'Please try again.',
+        tone: 'danger',
       });
     } finally {
       setAssigning(false);
@@ -159,7 +157,7 @@ export default function RideRequestsPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         icon={Navigation}
         eyebrow="Dispatch"
@@ -172,91 +170,79 @@ export default function RideRequestsPage() {
         }
       />
 
-      {feedback && (
-        <div
-          className={`flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 ${
-            feedback.type === 'success'
-              ? 'border-success-500/25 bg-success-500/10'
-              : 'border-danger-500/25 bg-danger-500/10'
-          }`}
-          role={feedback.type === 'error' ? 'alert' : 'status'}
-        >
-          <p className={`flex items-center gap-2 text-sm ${feedback.type === 'success' ? 'text-success-400' : 'text-danger-400'}`}>
-            {feedback.type === 'success' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
-            ) : (
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-            )}
-            {feedback.message}
-          </p>
-          <button
-            onClick={() => setFeedback(null)}
-            aria-label="Dismiss message"
-            className={feedback.type === 'success' ? 'text-success-400' : 'text-danger-400'}
-          >
-            <XCircle className="h-4 w-4" />
-          </button>
-        </div>
-      )}
-
       {loading ? (
-        <div className="flex items-center justify-center py-16">
-          <Loader2 className="h-7 w-7 animate-spin text-brand-400" />
-        </div>
+        <CardGridSkeleton count={4} columns="lg:grid-cols-2" />
       ) : requests.length === 0 ? (
         <EmptyState
           icon={Car}
           title="No pending ride requests"
-          description="When travelers request a ride, their request will appear here ready for dispatch."
+          description="When travelers request a ride, their request will appear here ready for dispatch. This page updates in real time."
         />
       ) : (
-        <div className="space-y-3">
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           {requests.map((req) => (
-            <article key={req.id} className="card">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex min-w-0 items-start gap-3">
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-warning-500/25 bg-warning-500/10 text-warning-400">
-                    <Clock className="h-5 w-5" />
+            <article key={req.id} className="card flex flex-col p-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-warning-500/10 text-warning-400">
+                    <Clock className="h-4 w-4" strokeWidth={1.85} />
                   </span>
                   <div className="min-w-0">
-                    <h2 className="truncate text-sm font-semibold text-ink">{req.travelerName || 'Traveler'}</h2>
-                    <p className="mt-0.5 font-display text-[11px] text-ink-subtle">ID {req.travelerId.slice(0, 8)}</p>
-                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-ink-muted">
-                      <span className="flex items-center gap-1.5">
-                        <MapPin className="h-3.5 w-3.5 text-warning-400" />
-                        {req.pickupLocation}
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <Navigation className="h-3.5 w-3.5 text-accent-400" />
-                        {req.destination}
-                      </span>
-                      <span className="flex items-center gap-1.5 text-ink-subtle">
-                        <Clock className="h-3.5 w-3.5" />
-                        {formatTime(req.createdAt)}
-                      </span>
-                    </div>
-                    {req.notes && (
-                      <p className="mt-2 border-l-2 border-white/10 pl-3 text-sm italic text-ink-subtle">
-                        “{req.notes}”
-                      </p>
-                    )}
+                    <h2 className="truncate text-[13px] font-semibold text-ink">{req.travelerName || 'Traveler'}</h2>
+                    <p className="font-data text-[10px] text-ink-subtle">ID {req.travelerId.slice(0, 8)}</p>
                   </div>
                 </div>
                 <span className="badge-yellow shrink-0">Pending</span>
               </div>
 
-              <div className="mt-4 flex flex-col gap-2 border-t border-white/[0.06] pt-4 sm:flex-row sm:justify-end">
+              <div className="mt-3.5 rounded-xl border border-white/[0.06] bg-navy-900/40 p-3">
+                <div className="flex gap-3">
+                  <div className="flex flex-col items-center pt-1.5" aria-hidden="true">
+                    <span className="h-2 w-2 shrink-0 rounded-full border border-brand-400 bg-navy-900" />
+                    <span className="my-1 w-px flex-1 bg-white/15" />
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-brand-400" />
+                  </div>
+                  <dl className="min-w-0 flex-1 space-y-3">
+                    <div>
+                      <dt className="micro-label mb-0.5">Pickup</dt>
+                      <dd className="truncate text-[13px] text-ink">{req.pickupLocation || 'Not provided'}</dd>
+                    </div>
+                    <div>
+                      <dt className="micro-label mb-0.5">Drop-off</dt>
+                      <dd className="truncate text-[13px] text-ink">{req.destination || 'Not provided'}</dd>
+                    </div>
+                  </dl>
+                </div>
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-ink-subtle">
+                <span className="flex items-center gap-1.5">
+                  <Clock className="h-3 w-3" />
+                  Requested {formatTime(req.createdAt)}
+                </span>
+                {req.tripId && (
+                  <Link
+                    to={`/travelers/${req.tripId}`}
+                    className="flex items-center gap-1.5 transition-colors hover:text-ink-muted"
+                  >
+                    <MapPin className="h-3 w-3" />
+                    Trip #{req.tripId.slice(-6)}
+                  </Link>
+                )}
+              </div>
+
+              {req.notes && (
+                <p className="mt-2.5 border-l-2 border-white/10 pl-3 text-xs italic leading-relaxed text-ink-subtle">
+                  “{req.notes}”
+                </p>
+              )}
+
+              <div className="mt-auto flex flex-col gap-2 border-t border-white/[0.06] pt-3.5 sm:flex-row sm:justify-end">
                 <Link to={`/travelers/${req.tripId}`} className="btn-secondary">
                   View trip
                   <ArrowRight className="h-4 w-4" />
                 </Link>
-                <button
-                  onClick={() => {
-                    setSelectedRequest(req);
-                    setShowAssignModal(true);
-                  }}
-                  className="btn-primary"
-                >
+                <button onClick={() => setSelectedRequest(req)} className="btn-primary">
                   <UserCheck className="h-4 w-4" />
                   Assign driver
                 </button>
@@ -266,86 +252,68 @@ export default function RideRequestsPage() {
         </div>
       )}
 
-      {/* Assign Driver Modal */}
-      {showAssignModal && selectedRequest && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Assign driver"
-          onClick={() => { if (!assigning) { setShowAssignModal(false); setSelectedRequest(null); } }}
-        >
-          <div
-            className="w-full max-w-md rounded-4xl border border-white/[0.08] bg-navy-700 p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-1 flex items-center justify-between gap-3">
-              <h3 className="font-display text-lg text-ink">Assign driver</h3>
+      <Modal
+        open={!!selectedRequest}
+        onClose={() => {
+          if (!assigning) setSelectedRequest(null);
+        }}
+        title="Assign driver"
+        description={selectedRequest ? `Choose a driver for ${selectedRequest.travelerName || 'this traveler'}.` : undefined}
+      >
+        {selectedRequest && (
+          <div className="mb-4 rounded-xl border border-white/[0.06] bg-navy-900/40 p-3 text-[13px]">
+            <div className="flex items-center gap-2 text-ink">
+              <Navigation className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+              <span className="truncate">
+                {selectedRequest.pickupLocation || 'Pickup'} → {selectedRequest.destination || 'Destination'}
+              </span>
+            </div>
+            <p className="mt-1.5 flex items-center gap-1.5 text-2xs text-ink-subtle">
+              <Clock className="h-3 w-3" />
+              Requested {formatTime(selectedRequest.createdAt)}
+            </p>
+          </div>
+        )}
+
+        {drivers.length === 0 ? (
+          <div className="rounded-xl border border-white/[0.07] bg-navy-900/40 p-5 text-center">
+            <p className="text-sm text-ink-muted">No active drivers available.</p>
+            <Link to="/drivers" className="btn-secondary mt-3">
+              Add a driver
+            </Link>
+          </div>
+        ) : (
+          <div className="max-h-72 space-y-1.5 overflow-y-auto" aria-busy={assigning}>
+            {drivers.map((driver) => (
               <button
-                onClick={() => { setShowAssignModal(false); setSelectedRequest(null); }}
-                aria-label="Close"
+                key={driver.id}
+                onClick={() => void handleAssignDriver(driver.id)}
                 disabled={assigning}
-                className="rounded-full p-1.5 text-ink-subtle transition-colors hover:bg-white/5 hover:text-ink disabled:opacity-50"
+                className="flex w-full items-center gap-3 rounded-xl border border-white/[0.07] bg-navy-900/40 p-3 text-left transition-colors hover:border-brand-500/35 hover:bg-navy-900 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <XCircle className="h-5 w-5" />
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.05] text-ink-muted">
+                  <Car className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-medium text-ink">{driver.name}</span>
+                  <span className="block truncate text-2xs text-ink-subtle">
+                    {driver.vehicle}
+                    {driver.plateNumber ? ` · ${driver.plateNumber}` : ''}
+                    {driver.phone ? ` · ${driver.phone}` : ''}
+                  </span>
+                </span>
+                <ChevronDown className="h-4 w-4 -rotate-90 shrink-0 text-ink-subtle" />
               </button>
-            </div>
-
-            <div className="mb-4 rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3.5 text-sm">
-              <p className="text-ink-muted">
-                Traveler: <span className="font-medium text-ink">{selectedRequest.travelerName || 'Traveler'}</span>
-              </p>
-              <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-subtle">
-                <Navigation className="h-3.5 w-3.5" />
-                {selectedRequest.pickupLocation} → {selectedRequest.destination}
-              </p>
-            </div>
-
-            {drivers.length === 0 ? (
-              <div className="rounded-2xl border border-white/[0.07] bg-navy-800/50 p-5 text-center">
-                <p className="text-sm text-ink-muted">No active drivers available.</p>
-                <Link to="/drivers" className="mt-3 inline-flex text-sm font-medium text-brand-300 hover:text-brand-400">
-                  Add drivers first
-                </Link>
+            ))}
+            {assigning && (
+              <div className="flex items-center justify-center gap-2 py-3 text-sm text-brand-300" role="status">
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-brand-400 border-t-transparent" />
+                Assigning driver…
               </div>
-            ) : (
-              <>
-                <div className="max-h-60 space-y-2 overflow-y-auto pr-1">
-                  {drivers.map((driver) => (
-                    <button
-                      key={driver.id}
-                      onClick={() => handleAssignDriver(driver.id)}
-                      disabled={assigning}
-                      className="w-full rounded-2xl border border-white/[0.07] bg-navy-800/50 p-3 text-left transition-all hover:border-brand-500/35 hover:bg-navy-800 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <div className="flex items-center gap-3">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-500/10 text-brand-300">
-                          <Car className="h-5 w-5" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-ink">{driver.name}</span>
-                          <span className="block truncate text-xs text-ink-subtle">
-                            {driver.vehicle}
-                            {driver.plateNumber ? ` (${driver.plateNumber})` : ''}
-                          </span>
-                          {driver.phone && <span className="block truncate text-xs text-ink-subtle">{driver.phone}</span>}
-                        </span>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-
-                {assigning && (
-                  <div className="flex items-center justify-center gap-2 py-3 text-sm text-brand-300">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Assigning driver…
-                  </div>
-                )}
-              </>
             )}
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

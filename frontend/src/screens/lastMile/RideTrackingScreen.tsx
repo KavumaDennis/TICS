@@ -120,6 +120,7 @@ export default function RideTrackingScreen() {
   const [isOffline, setIsOffline] = useState(false);
   const [progress, setProgress] = useState(0);
   const [showInfoOverlay, setShowInfoOverlay] = useState(true);
+  const [cancelling, setCancelling] = useState(false);
 
   const mapRef = useRef<any>(null);
   const locationSubRef = useRef<boolean>(false);
@@ -275,7 +276,9 @@ export default function RideTrackingScreen() {
           prevLocRef.current = loc;
 
           if (d <= ARRIVAL_THRESHOLD_METERS && rideStep === 'tracking' && assignmentId) {
-            markNearDestination(assignmentId).catch(() => { });
+            markNearDestination(assignmentId).catch((err) => {
+              console.warn('[RideTracking] Could not sync near-destination status:', err);
+            });
             setRideStep('near_destination');
           }
         }
@@ -362,17 +365,31 @@ export default function RideTrackingScreen() {
           text: 'Yes, Cancel',
           style: 'destructive',
           onPress: async () => {
-            try {
-              if (assignmentId) {
-                await completeRide(assignmentId, { latitude: 0, longitude: 0 }, 0, 0);
-              }
+            if (!assignmentId) {
               router.back();
-            } catch { }
+              return;
+            }
+            setCancelling(true);
+            try {
+              const coords = currentLoc
+                ? { latitude: currentLoc.latitude, longitude: currentLoc.longitude }
+                : { latitude: 0, longitude: 0 };
+              await completeRide(assignmentId, coords, 0, 0, 'cancelled');
+              router.back();
+            } catch (e: any) {
+              Alert.alert(
+                'Ride not cancelled',
+                e?.message ?? 'We could not cancel this ride. Please check your connection and try again.',
+                [{ text: 'OK' }],
+              );
+            } finally {
+              setCancelling(false);
+            }
           },
         },
       ],
     );
-  }, [assignmentId, router]);
+  }, [assignmentId, currentLoc, router]);
 
   const handleEmergency = useCallback(() => {
     Alert.alert(
@@ -551,7 +568,7 @@ export default function RideTrackingScreen() {
           <Pressable onPress={handleChangeDestination} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(139,92,246,0.85)', alignItems: 'center', justifyContent: 'center', shadowColor: '#8B5CF6', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
             <Ionicons name="location-outline" size={20} color="#fff" />
           </Pressable>
-          <Pressable onPress={handleCancelRide} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(239,68,68,0.85)', alignItems: 'center', justifyContent: 'center', shadowColor: '#EF4444', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
+          <Pressable onPress={handleCancelRide} disabled={cancelling} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(239,68,68,0.85)', alignItems: 'center', justifyContent: 'center', opacity: cancelling ? 0.5 : 1, shadowColor: '#EF4444', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
             <Ionicons name="close" size={20} color="#fff" />
           </Pressable>
         </View>
@@ -562,7 +579,7 @@ export default function RideTrackingScreen() {
           <Pressable onPress={handleChangeDestination} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(139,92,246,0.85)', alignItems: 'center', justifyContent: 'center', shadowColor: '#8B5CF6', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
             <Ionicons name="swap-horizontal" size={20} color="#fff" />
           </Pressable>
-          <Pressable onPress={handleCancelRide} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(239,68,68,0.85)', alignItems: 'center', justifyContent: 'center', shadowColor: '#EF4444', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
+          <Pressable onPress={handleCancelRide} disabled={cancelling} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(239,68,68,0.85)', alignItems: 'center', justifyContent: 'center', opacity: cancelling ? 0.5 : 1, shadowColor: '#EF4444', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
             <Ionicons name="close" size={20} color="#fff" />
           </Pressable>
         </View>
@@ -646,9 +663,13 @@ export default function RideTrackingScreen() {
                 <Ionicons name="swap-horizontal" size={20} color="#A78BFA" />
                 <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 11 }}>Change Dest</SafeText>
               </Pressable>
-              <Pressable onPress={handleCancelRide} style={{ flex: 1, borderRadius: 16, backgroundColor: 'rgba(239,68,68,0.15)', padding: 14, alignItems: 'center', gap: 4 }}>
-                <Ionicons name="close-circle" size={20} color="#EF4444" />
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#EF4444', fontSize: 11 }}>Cancel</SafeText>
+              <Pressable onPress={handleCancelRide} disabled={cancelling} style={{ flex: 1, borderRadius: 16, backgroundColor: 'rgba(239,68,68,0.15)', padding: 14, alignItems: 'center', gap: 4, opacity: cancelling ? 0.5 : 1 }}>
+                {cancelling ? (
+                  <ActivityIndicator size="small" color="#EF4444" />
+                ) : (
+                  <Ionicons name="close-circle" size={20} color="#EF4444" />
+                )}
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#EF4444', fontSize: 11 }}>{cancelling ? 'Cancelling…' : 'Cancel'}</SafeText>
               </Pressable>
               <Pressable onPress={handleEmergency} style={{ flex: 1, borderRadius: 16, backgroundColor: 'rgba(239,68,68,0.25)', padding: 14, alignItems: 'center', gap: 4, borderWidth: 1, borderColor: 'rgba(239,68,68,0.3)' }}>
                 <Ionicons name="warning" size={20} color="#EF4444" />

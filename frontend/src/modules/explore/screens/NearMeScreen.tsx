@@ -42,6 +42,7 @@ import { SafeText } from '@/src/components/responsive/SafeText';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { ExploreService } from '@/src/modules/explore/services';
 import { useSavedPlaces } from '@/src/modules/explore/hooks/useSavedPlaces';
+import { useAlertModal } from '@/src/components/AlertModal';
 
 /* ── Props ──────────────────────────────────────────────────────────────────── */
 
@@ -155,11 +156,17 @@ export function NearMeScreen({
   const user = useAuthStore((s: any) => s.user);
   const userId = user?.uid ?? '';
   const { isSaved, toggleSave } = useSavedPlaces();
+  const { modal: alertModal, showAlert } = useAlertModal();
 
   const handleSave = useCallback(async (place: NearbyPlace) => {
+    if (!userId) {
+      showAlert('Sign in required', 'Sign in to save places for later.', [
+        { text: 'OK', style: 'primary' },
+      ]);
+      return;
+    }
     trackSavePlace(place);
-    if (!userId) return;
-    await toggleSave({
+    const success = await toggleSave({
       id: place.placeId,
       name: place.name,
       country: '',
@@ -169,7 +176,14 @@ export function NearMeScreen({
       rating: place.rating || 0,
       coordinates: place.coordinates,
     } as any);
-  }, [trackSavePlace, userId, toggleSave]);
+    if (!success) {
+      showAlert(
+        'Could not save place',
+        'Your saved places were not updated. Please try again.',
+        [{ text: 'OK', style: 'primary' }],
+      );
+    }
+  }, [trackSavePlace, userId, toggleSave, showAlert]);
 
   const handleShare = useCallback((place: NearbyPlace) => {
     trackSharePlace(place);
@@ -425,7 +439,7 @@ export function NearMeScreen({
             <View className="bg-yellow-500/20 px-4 py-2 flex-row items-center gap-2">
               <Ionicons name="cloud-offline-outline" size={16} color="#FBBF24" />
               <SafeText className="text-yellow-400 text-[12px] flex-1 font-sharetech">
-                You're offline. Showing cached results.
+                {"You're offline. Showing cached results."}
               </SafeText>
             </View>
           )}
@@ -580,6 +594,7 @@ export function NearMeScreen({
         onApplySort={setSortBy}
         onReset={resetFilters}
       />
+      {alertModal}
     </View>
   );
 }

@@ -169,7 +169,7 @@ export default function OperatorProfilePage() {
             <div className="space-y-4">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div>
-                  <label htmlFor="profile-company" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  <label htmlFor="profile-company" className="field-label">
                     Company / lodge name
                   </label>
                   <input
@@ -182,7 +182,7 @@ export default function OperatorProfilePage() {
                   />
                 </div>
                 <div>
-                  <label htmlFor="profile-name" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  <label htmlFor="profile-name" className="field-label">
                     Contact person
                   </label>
                   <input
@@ -197,7 +197,7 @@ export default function OperatorProfilePage() {
               </div>
 
               <div>
-                <label htmlFor="profile-description" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                <label htmlFor="profile-description" className="field-label">
                   Description
                 </label>
                 <textarea
@@ -211,7 +211,7 @@ export default function OperatorProfilePage() {
               </div>
 
               <div>
-                <label htmlFor="profile-logo" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                <label htmlFor="profile-logo" className="field-label">
                   Logo URL
                 </label>
                 <div className="relative">
@@ -236,7 +236,7 @@ export default function OperatorProfilePage() {
             </div>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
-                <label htmlFor="profile-location" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                <label htmlFor="profile-location" className="field-label">
                   Location / city
                 </label>
                 <input
@@ -249,7 +249,7 @@ export default function OperatorProfilePage() {
                 />
               </div>
               <div>
-                <label htmlFor="profile-country" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                <label htmlFor="profile-country" className="field-label">
                   Country
                 </label>
                 <input
@@ -271,7 +271,7 @@ export default function OperatorProfilePage() {
             </div>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
-                <label htmlFor="profile-phone" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                <label htmlFor="profile-phone" className="field-label">
                   Contact phone
                 </label>
                 <input
@@ -284,7 +284,7 @@ export default function OperatorProfilePage() {
                 />
               </div>
               <div>
-                <label htmlFor="profile-email" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                <label htmlFor="profile-email" className="field-label">
                   Contact email
                 </label>
                 <input
@@ -297,7 +297,7 @@ export default function OperatorProfilePage() {
                 />
               </div>
               <div>
-                <label htmlFor="profile-drivers" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                <label htmlFor="profile-drivers" className="field-label">
                   Available drivers
                 </label>
                 <input
@@ -322,7 +322,7 @@ export default function OperatorProfilePage() {
 
         {/* Live preview */}
         <aside className="xl:sticky xl:top-6 xl:self-start">
-          <div className="panel">
+          <div className="card">
             <p className="micro-label mb-4">Traveler preview</p>
             <div className="flex flex-col items-center text-center">
               {form.logoUrl ? (

@@ -3,13 +3,13 @@ import type { ReactNode } from 'react';
 
 type Tone = 'brand' | 'accent' | 'success' | 'warning' | 'danger' | 'neutral';
 
-const TONES: Record<Tone, { tile: string; value: string }> = {
-  brand: { tile: 'border-brand-500/25 bg-brand-500/10 text-brand-300', value: 'text-ink' },
-  accent: { tile: 'border-accent-500/25 bg-accent-500/10 text-accent-400', value: 'text-ink' },
-  success: { tile: 'border-success-500/25 bg-success-500/10 text-success-400', value: 'text-success-400' },
-  warning: { tile: 'border-warning-500/25 bg-warning-500/10 text-warning-400', value: 'text-warning-400' },
-  danger: { tile: 'border-danger-500/25 bg-danger-500/10 text-danger-400', value: 'text-danger-400' },
-  neutral: { tile: 'border-white/10 bg-white/5 text-ink-muted', value: 'text-ink' },
+const TONES: Record<Tone, { value: string; icon: string }> = {
+  brand: { value: 'text-ink', icon: 'text-brand-300' },
+  accent: { value: 'text-ink', icon: 'text-accent-400' },
+  success: { value: 'text-success-400', icon: 'text-success-400' },
+  warning: { value: 'text-warning-400', icon: 'text-warning-400' },
+  danger: { value: 'text-danger-400', icon: 'text-danger-400' },
+  neutral: { value: 'text-ink', icon: 'text-ink-muted' },
 };
 
 interface StatCardProps {
@@ -31,13 +31,9 @@ export default function StatCard({ label, value, icon: Icon, tone = 'brand', hin
           <p className="micro-label truncate">{label}</p>
           <p className={`stat-value mt-2.5 ${styles.value}`}>{value}</p>
         </div>
-        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border ${styles.tile}`}>
-          <Icon className="h-5 w-5" />
-        </span>
+        <Icon className={`mt-0.5 h-[18px] w-[18px] shrink-0 ${styles.icon}`} strokeWidth={1.75} />
       </div>
-      {(hint || footer) && (
-        <div className="text-xs text-ink-subtle">{footer ?? hint}</div>
-      )}
+      {(hint || footer) && <div className="text-xs text-ink-subtle">{footer ?? hint}</div>}
     </div>
   );
 }

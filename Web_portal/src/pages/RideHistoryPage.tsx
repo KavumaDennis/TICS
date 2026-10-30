@@ -3,10 +3,13 @@ import {
   Car,
   MapPin,
   User,
-  Loader2,
   CheckCircle,
   XCircle,
   History,
+  Search,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
 } from 'lucide-react';
 import {
   collection,
@@ -19,6 +22,9 @@ import { getFirebaseFirestore } from '../lib/firebase';
 import { useAuthStore } from '../store/authStore';
 import PageHeader from '../components/ui/PageHeader';
 import EmptyState from '../components/ui/EmptyState';
+import SearchField from '../components/ui/SearchField';
+import FilterTabs from '../components/ui/FilterTabs';
+import { TableSkeleton } from '../components/ui/Skeleton';
 
 interface RideDoc {
   id: string;
@@ -76,6 +82,15 @@ function formatDuration(seconds?: number | null): string {
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
 
+function timestampOf(ride: RideDoc): number {
+  const value = ride.completedAt || ride.createdAt;
+  try {
+    return value?.toMillis ? value.toMillis() : new Date(value).getTime();
+  } catch {
+    return 0;
+  }
+}
+
 const FILTERS = [
   { key: 'all', label: 'All rides' },
   { key: 'completed', label: 'Completed' },
@@ -83,6 +98,40 @@ const FILTERS = [
 ] as const;
 
 type FilterKey = (typeof FILTERS)[number]['key'];
+type SortKey = 'date' | 'driver' | 'distance';
+
+function SortHeader({
+  label,
+  sortKey,
+  activeKey,
+  ascending,
+  onSort,
+  className = '',
+}: {
+  label: string;
+  sortKey: SortKey;
+  activeKey: SortKey;
+  ascending: boolean;
+  onSort: (key: SortKey) => void;
+  className?: string;
+}) {
+  const active = sortKey === activeKey;
+  const Icon = active ? (ascending ? ArrowUp : ArrowDown) : ArrowUpDown;
+  return (
+    <th scope="col" className={className}>
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        className={`inline-flex items-center gap-1 uppercase tracking-[0.08em] transition-colors hover:text-ink-muted ${
+          active ? 'text-ink-muted' : ''
+        }`}
+      >
+        {label}
+        <Icon className="h-3 w-3" />
+      </button>
+    </th>
+  );
+}
 
 export default function RideHistoryPage() {
   const { operator } = useAuthStore();
@@ -90,6 +139,9 @@ export default function RideHistoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [search, setSearch] = useState('');
+  const [sortKey, setSortKey] = useState<SortKey>('date');
+  const [sortAsc, setSortAsc] = useState(false);
 
   useEffect(() => {
     if (!operator?.uid) return;
@@ -121,10 +173,43 @@ export default function RideHistoryPage() {
 
   const completed = useMemo(() => rides.filter((r) => r.status === 'completed'), [rides]);
   const cancelled = useMemo(() => rides.filter((r) => r.status === 'cancelled'), [rides]);
-  const visible = filter === 'all' ? rides : rides.filter((r) => r.status === filter);
+
+  const visible = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    const filtered = rides.filter((ride) => {
+      if (filter !== 'all' && ride.status !== filter) return false;
+      if (!term) return true;
+      return [
+        ride.driverName,
+        ride.travelerName,
+        ride.vehicle,
+        ride.plateNumber,
+        ride.destination,
+        ride.tripId,
+      ]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(term));
+    });
+
+    return filtered.slice().sort((a, b) => {
+      let result = 0;
+      if (sortKey === 'date') result = timestampOf(a) - timestampOf(b);
+      else if (sortKey === 'driver') result = (a.driverName || '').localeCompare(b.driverName || '');
+      else result = (a.distanceMeters || 0) - (b.distanceMeters || 0);
+      return sortAsc ? result : -result;
+    });
+  }, [rides, filter, search, sortKey, sortAsc]);
+
+  const toggleSort = (key: SortKey) => {
+    if (key === sortKey) setSortAsc((current) => !current);
+    else {
+      setSortKey(key);
+      setSortAsc(key === 'driver');
+    }
+  };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         icon={History}
         eyebrow="Records"
@@ -139,19 +224,12 @@ export default function RideHistoryPage() {
       />
 
       {loading ? (
-        <div className="flex items-center justify-center py-16">
-          <Loader2 className="h-7 w-7 animate-spin text-brand-400" />
-        </div>
+        <TableSkeleton rows={7} />
       ) : error ? (
         <EmptyState
           icon={XCircle}
           title="Ride history could not be loaded"
           description={error}
-          action={
-            <button onClick={() => window.location.reload()} className="btn-primary">
-              Try again
-            </button>
-          }
         />
       ) : rides.length === 0 ? (
         <EmptyState
@@ -161,99 +239,114 @@ export default function RideHistoryPage() {
         />
       ) : (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            {FILTERS.map(({ key, label }) => {
-              const active = filter === key;
-              return (
-                <button
-                  key={key}
-                  onClick={() => setFilter(key)}
-                  aria-pressed={active}
-                  className={`rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all ${
-                    active
-                      ? 'border-brand-500/40 bg-brand-500/15 text-brand-300'
-                      : 'border-white/10 bg-white/5 text-ink-muted hover:border-white/20 hover:text-ink'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <SearchField
+              value={search}
+              onChange={setSearch}
+              placeholder="Search driver, traveler, destination or trip"
+              label="Search ride history"
+              className="w-full lg:max-w-sm"
+            />
+            <FilterTabs
+              options={FILTERS.map(({ key, label }) => ({
+                value: key,
+                label,
+                count: key === 'all' ? rides.length : key === 'completed' ? completed.length : cancelled.length,
+              }))}
+              value={filter}
+              onChange={setFilter}
+              label="Filter rides"
+            />
           </div>
 
           {visible.length === 0 ? (
             <EmptyState
-              icon={History}
-              title="Nothing in this filter"
-              description="Try a different status to see other recorded rides."
+              icon={Search}
+              title="No rides match this view"
+              description="Try a different status or search term."
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setFilter('all');
+                  }}
+                  className="btn-secondary"
+                >
+                  Clear filters
+                </button>
+              }
             />
           ) : (
-            <div className="card overflow-hidden p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[900px] border-collapse text-left">
+            <>
+              <div className="table-shell hidden lg:block">
+                <table className="data-table">
                   <thead>
-                    <tr className="border-b border-white/[0.07] bg-navy-800/40">
-                      <th className="px-4 py-3 font-display text-[10px] uppercase tracking-[0.14em] text-ink-subtle">Driver</th>
-                      <th className="px-4 py-3 font-display text-[10px] uppercase tracking-[0.14em] text-ink-subtle">Vehicle</th>
-                      <th className="px-4 py-3 font-display text-[10px] uppercase tracking-[0.14em] text-ink-subtle">Trip</th>
-                      <th className="px-4 py-3 font-display text-[10px] uppercase tracking-[0.14em] text-ink-subtle">Destination</th>
-                      <th className="px-4 py-3 font-display text-[10px] uppercase tracking-[0.14em] text-ink-subtle">Distance</th>
-                      <th className="px-4 py-3 font-display text-[10px] uppercase tracking-[0.14em] text-ink-subtle">Duration</th>
-                      <th className="px-4 py-3 font-display text-[10px] uppercase tracking-[0.14em] text-ink-subtle">Status</th>
-                      <th className="px-4 py-3 font-display text-[10px] uppercase tracking-[0.14em] text-ink-subtle">Completed</th>
+                    <tr>
+                      <SortHeader label="Driver" sortKey="driver" activeKey={sortKey} ascending={sortAsc} onSort={toggleSort} />
+                      <th scope="col">Vehicle</th>
+                      <th scope="col">Destination</th>
+                      <SortHeader label="Distance" sortKey="distance" activeKey={sortKey} ascending={sortAsc} onSort={toggleSort} />
+                      <th scope="col">Duration</th>
+                      <th scope="col">Status</th>
+                      <SortHeader label="Completed" sortKey="date" activeKey={sortKey} ascending={sortAsc} onSort={toggleSort} />
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-white/[0.05]">
+                  <tbody>
                     {visible.map((ride) => (
-                      <tr key={ride.id} className="transition-colors hover:bg-white/[0.02]">
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-3">
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-500/10 text-brand-300">
-                              <User className="h-4 w-4" />
+                      <tr key={ride.id}>
+                        <td>
+                          <div className="flex items-center gap-2.5">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.05] text-ink-subtle">
+                              <User className="h-4 w-4" strokeWidth={1.85} />
                             </span>
                             <div className="min-w-0">
-                              <p className="truncate text-sm font-medium text-ink">{ride.driverName || 'Driver'}</p>
-                              <p className="truncate text-xs text-ink-subtle">{ride.travelerName || 'Traveler'}</p>
+                              <p className="truncate text-[13px] font-medium text-ink">{ride.driverName || 'Driver'}</p>
+                              <p className="truncate text-2xs text-ink-subtle">
+                                {ride.travelerName || 'Traveler'}
+                                {ride.tripId ? ` · #${ride.tripId.slice(-6)}` : ''}
+                              </p>
                             </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3">
+                        <td>
                           {ride.vehicle ? (
-                            <div className="flex items-center gap-2 text-sm text-ink-muted">
-                              <Car className="h-4 w-4 shrink-0 text-brand-300" />
-                              <span className="truncate">{ride.vehicle}</span>
+                            <div className="min-w-0">
+                              <p className="flex items-center gap-1.5 truncate text-xs text-ink-muted">
+                                <Car className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+                                {ride.vehicle}
+                              </p>
+                              {ride.plateNumber && (
+                                <p className="mt-0.5 font-data text-[10px] tracking-wider text-ink-subtle">
+                                  {ride.plateNumber}
+                                </p>
+                              )}
                             </div>
                           ) : (
-                            <span className="text-sm text-ink-subtle">—</span>
-                          )}
-                          {ride.plateNumber && (
-                            <p className="mt-0.5 font-display text-[11px] text-ink-subtle">{ride.plateNumber}</p>
+                            <span className="text-xs text-ink-subtle">—</span>
                           )}
                         </td>
-                        <td className="px-4 py-3">
-                          {ride.tripId ? (
-                            <span className="font-display text-xs text-ink-muted">#{ride.tripId.slice(-6)}</span>
-                          ) : (
-                            <span className="text-sm text-ink-subtle">—</span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-2 text-sm text-ink-muted">
+                        <td>
+                          <span className="flex items-center gap-1.5 text-xs">
                             <MapPin className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
-                            <span className="truncate">{ride.destination || '—'}</span>
-                          </div>
+                            <span className="max-w-[200px] truncate">{ride.destination || '—'}</span>
+                          </span>
                         </td>
-                        <td className="px-4 py-3 text-sm text-ink-muted">{formatDistance(ride.distanceMeters)}</td>
-                        <td className="px-4 py-3 text-sm text-ink-muted">{formatDuration(ride.durationSeconds)}</td>
-                        <td className="px-4 py-3">
+                        <td className="font-data text-xs tabular-nums">{formatDistance(ride.distanceMeters)}</td>
+                        <td className="font-data text-xs tabular-nums">{formatDuration(ride.durationSeconds)}</td>
+                        <td>
                           <span className={ride.status === 'completed' ? 'badge-green' : 'badge-red'}>
                             {ride.status === 'completed' ? 'Completed' : 'Cancelled'}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-sm text-ink-muted">
+                        <td>
                           <div className="flex flex-col gap-0.5">
-                            <span>{formatTime(ride.completedAt || ride.createdAt)}</span>
-                            <span className="text-xs text-ink-subtle">{formatDate(ride.completedAt || ride.createdAt)}</span>
+                            <span className="text-xs tabular-nums text-ink-muted">
+                              {formatTime(ride.completedAt || ride.createdAt)}
+                            </span>
+                            <span className="text-2xs text-ink-subtle">
+                              {formatDate(ride.completedAt || ride.createdAt)}
+                            </span>
                           </div>
                         </td>
                       </tr>
@@ -261,7 +354,51 @@ export default function RideHistoryPage() {
                   </tbody>
                 </table>
               </div>
-            </div>
+
+              <div className="space-y-2.5 lg:hidden">
+                {visible.map((ride) => (
+                  <article key={ride.id} className="card p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.05] text-ink-subtle">
+                          <User className="h-4 w-4" strokeWidth={1.85} />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-[13px] font-medium text-ink">{ride.driverName || 'Driver'}</p>
+                          <p className="truncate text-2xs text-ink-subtle">
+                            {ride.travelerName || 'Traveler'}
+                            {ride.tripId ? ` · #${ride.tripId.slice(-6)}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                      <span className={ride.status === 'completed' ? 'badge-green' : 'badge-red'}>
+                        {ride.status === 'completed' ? 'Completed' : 'Cancelled'}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-1.5 text-[13px] text-ink-muted">
+                      <MapPin className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+                      <span className="truncate">{ride.destination || 'No destination recorded'}</span>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-white/[0.06] pt-3 text-2xs text-ink-subtle">
+                      {ride.vehicle && (
+                        <span className="flex items-center gap-1.5">
+                          <Car className="h-3 w-3" />
+                          {ride.vehicle}
+                          {ride.plateNumber ? ` · ${ride.plateNumber}` : ''}
+                        </span>
+                      )}
+                      <span className="font-data tabular-nums">{formatDistance(ride.distanceMeters)}</span>
+                      <span className="font-data tabular-nums">{formatDuration(ride.durationSeconds)}</span>
+                      <span className="ml-auto tabular-nums">
+                        {formatTime(ride.completedAt || ride.createdAt)} · {formatDate(ride.completedAt || ride.createdAt)}
+                      </span>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
           )}
         </>
       )}

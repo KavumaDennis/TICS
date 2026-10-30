@@ -9,7 +9,6 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   ScrollView,
   Share,
@@ -29,8 +28,9 @@ import { useTripStatus } from '@/src/hooks/useTripStatus';
 import { useAlertModal } from '@/src/components/AlertModal';
 import { generateShareUpdate, refreshTripMonitoring } from '@/src/firebase/callables';
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
-import { collection, getDocs, writeBatch } from 'firebase/firestore';
+import { collection, getDocs, query, where, writeBatch } from 'firebase/firestore';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import BottomSheet from '@/src/components/ui/BottomSheet';
 
 /* ── Kind metadata ──────────────────────────────────────────────────────────── */
 
@@ -187,7 +187,13 @@ export default function SmartRecommendationsScreen() {
         tripId: rec.tripId,
         data: { title: rec.title, message: rec.message, kind: rec.kind, category: rec.category },
       });
-    } catch { /* swallow */ }
+    } catch (e: any) {
+      showAlertModal(
+        'Could not save',
+        e?.message ?? 'Your saved items were not updated. Please try again.',
+        [{ text: 'OK', style: 'primary' }],
+      );
+    }
   }
 
   async function handleAskAIDestinationTips(rec: Recommendation) {
@@ -203,12 +209,11 @@ export default function SmartRecommendationsScreen() {
       const db = getFirebaseFirestore();
       const batch = writeBatch(db);
 
-      // Clear recommendations for this trip from flat collection
-      const recSnap = await getDocs(collection(db, 'recommendations'));
-      recSnap.docs.forEach((d) => {
-        const data = d.data();
-        if (data.tripId === trip.id) batch.delete(d.ref);
-      });
+      // Clear recommendations for this trip from flat collection (trip-scoped query)
+      const recSnap = await getDocs(
+        query(collection(db, 'recommendations'), where('tripId', '==', trip.id)),
+      );
+      recSnap.docs.forEach((d) => batch.delete(d.ref));
 
       // Clear from trip subcollection
       const tripRecSnap = await getDocs(collection(db, 'trips', trip.id, 'recommendations'));
@@ -466,54 +471,42 @@ export default function SmartRecommendationsScreen() {
         )}
       </ScrollView>
 
-      {/* Options Modal */}
-      <Modal transparent visible={showOptions} animationType="fade">
-        <View className="flex-1 bg-black/60 items-center justify-center px-2">
-          <View className="w-full bg-tics-bg2 rounded-4xl p-6 border border-tics-navy2/30">
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-xl text-tics-red mb-2">
-              Recommendations
-            </SafeText>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-gray-500 mb-6">
-              Actions
-            </SafeText>
-
-            {isCompletedOrCancelled && (
-              <Pressable
-                onPress={() => {
-                  setShowOptions(false);
-                  handleClearCompleted();
-                }}
-                className="bg-tics-red rounded-xl py-4 mb-3"
-              >
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-center font-semibold text-black">
-                  Clear completed trip recommendations
-                </SafeText>
-              </Pressable>
-            )}
-
-            <Pressable
-              onPress={() => {
-                setShowOptions(false);
-                handleRefresh();
-              }}
-              className="bg-tics-amber/35 border border-tics-amber/20 rounded-full py-6 mb-3"
-            >
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-center text-tics-text font-semibold">
-                Refresh monitoring
-              </SafeText>
-            </Pressable>
-
-            <Pressable
-              onPress={() => setShowOptions(false)}
-              className="py-6 bg-tics-red rounded-full border border-tics-red/20"
-            >
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-center text-black">
-                Cancel
-              </SafeText>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+      {/* Options Sheet */}
+      <BottomSheet
+        visible={showOptions}
+        onClose={() => setShowOptions(false)}
+        title="Recommendations"
+        description="Actions"
+        maxHeightRatio={0.6}
+        actions={[
+          ...(isCompletedOrCancelled
+            ? [
+                {
+                  label: 'Clear completed trip recommendations',
+                  variant: 'destructive' as const,
+                  onPress: () => {
+                    setShowOptions(false);
+                    handleClearCompleted();
+                  },
+                },
+              ]
+            : []),
+          {
+            label: 'Refresh monitoring',
+            variant: 'primary',
+            onPress: () => {
+              setShowOptions(false);
+              handleRefresh();
+            },
+          },
+          {
+            label: 'Cancel',
+            variant: 'ghost',
+            onPress: () => setShowOptions(false),
+          },
+        ]}
+      />
+      {alertModal}
     </View>
   );
 }

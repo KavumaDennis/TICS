@@ -5,15 +5,14 @@ import {
   MapPin,
   Car,
   Navigation,
-  RefreshCw,
   UserCheck,
-  XCircle,
   Clock,
   MessageCircle,
   Eye,
   UserX,
   Search,
-  Loader2,
+  ArrowUpDown,
+  ChevronDown,
 } from 'lucide-react';
 import { collection, query, where, onSnapshot, doc, getDoc, getDocs, updateDoc, addDoc, serverTimestamp } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
@@ -21,6 +20,12 @@ import { useAuthStore } from '../store/authStore';
 import type { AssignmentDoc } from '../types';
 import PageHeader from '../components/ui/PageHeader';
 import EmptyState from '../components/ui/EmptyState';
+import SearchField from '../components/ui/SearchField';
+import FilterTabs from '../components/ui/FilterTabs';
+import Modal from '../components/ui/Modal';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
+import { TableSkeleton } from '../components/ui/Skeleton';
+import { useToast } from '../components/ui/Toast';
 
 interface TravelerWithStatus {
   id: string;
@@ -68,15 +73,18 @@ function rideStatusBadge(status?: string) {
 
 export default function TravelerManagementPage() {
   const { operator } = useAuthStore();
+  const { toast } = useToast();
   const [travelers, setTravelers] = useState<TravelerWithStatus[]>([]);
   const [loading, setLoading] = useState(true);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<TravelerWithStatus | null>(null);
   const [drivers, setDrivers] = useState<Array<{ id: string; name: string; phone?: string; vehicle: string; plateNumber: string; active: boolean }>>([]);
-  const [showAssignModal, setShowAssignModal] = useState(false);
   const [assigningTraveler, setAssigningTraveler] = useState<TravelerWithStatus | null>(null);
   const [assigning, setAssigning] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [sortKey, setSortKey] = useState<'name' | 'status'>('name');
+  const [sortAsc, setSortAsc] = useState(true);
 
   useEffect(() => {
     if (!operator?.uid) return;
@@ -171,24 +179,31 @@ export default function TravelerManagementPage() {
     };
   }, [operator?.uid]);
 
-  const handleRemoveAssignment = async (traveler: TravelerWithStatus) => {
-    if (!traveler.assignmentId) return;
-    setRemoving(traveler.id);
+  const handleRemoveAssignment = async () => {
+    if (!removeTarget?.assignmentId) return;
+    setRemoving(true);
     try {
       const db = getFirebaseFirestore();
-      await updateDoc(doc(db, 'assignments', traveler.assignmentId), {
+      await updateDoc(doc(db, 'assignments', removeTarget.assignmentId), {
         status: 'cancelled',
         updatedAt: serverTimestamp(),
       });
       // Also deactivate the traveler-operator relationship
-      await updateDoc(doc(db, 'travelerOperators', traveler.id), {
+      await updateDoc(doc(db, 'travelerOperators', removeTarget.id), {
         active: false,
         updatedAt: serverTimestamp(),
       });
+      toast({
+        title: 'Assignment removed',
+        description: `${removeTarget.travelerName} was released from ${removeTarget.currentDriver}.`,
+        tone: 'success',
+      });
+      setRemoveTarget(null);
     } catch (err) {
       console.error('Failed to remove assignment:', err);
+      toast({ title: 'Could not remove assignment', description: 'Please try again.', tone: 'danger' });
     } finally {
-      setRemoving(null);
+      setRemoving(false);
     }
   };
 
@@ -233,10 +248,15 @@ export default function TravelerManagementPage() {
         });
       }
 
-      setShowAssignModal(false);
+      toast({
+        title: traveler.assignmentId ? 'Driver reassigned' : 'Driver assigned',
+        description: `${driver.name} is now assigned to ${traveler.travelerName}.`,
+        tone: 'success',
+      });
       setAssigningTraveler(null);
     } catch (err) {
       console.error('Failed to assign driver:', err);
+      toast({ title: 'Could not assign driver', description: 'Please try again.', tone: 'danger' });
     } finally {
       setAssigning(false);
     }
@@ -253,7 +273,7 @@ export default function TravelerManagementPage() {
 
   const visibleTravelers = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return travelers.filter((t) => {
+    const filtered = travelers.filter((t) => {
       if (filter === 'online' && !t.online) return false;
       if (filter === 'unassigned' && t.currentDriver) return false;
       if (!term) return true;
@@ -261,10 +281,73 @@ export default function TravelerManagementPage() {
         .filter(Boolean)
         .some((value) => String(value).toLowerCase().includes(term));
     });
-  }, [travelers, filter, search]);
+
+    return filtered.slice().sort((a, b) => {
+      const result =
+        sortKey === 'name'
+          ? (a.travelerName || '').localeCompare(b.travelerName || '')
+          : Number(b.online) - Number(a.online);
+      return sortAsc ? result : -result;
+    });
+  }, [travelers, filter, search, sortKey, sortAsc]);
+
+  const toggleSort = (key: 'name' | 'status') => {
+    if (sortKey === key) setSortAsc((current) => !current);
+    else {
+      setSortKey(key);
+      setSortAsc(true);
+    }
+  };
+
+  const onlineLabel = (traveler: TravelerWithStatus) => (traveler.online ? 'Online' : 'Offline');
+
+  const rowActions = (traveler: TravelerWithStatus) => (
+    <div className="flex items-center justify-end gap-1">
+      <Link
+        to={`/travelers/${traveler.tripId}`}
+        aria-label={`View trip for ${traveler.travelerName}`}
+        title="View trip"
+        className="icon-btn"
+      >
+        <Eye className="h-4 w-4" />
+      </Link>
+      <button
+        type="button"
+        onClick={() => setAssigningTraveler(traveler)}
+        aria-label={`${traveler.currentDriver ? 'Reassign' : 'Assign'} driver for ${traveler.travelerName}`}
+        title={traveler.currentDriver ? 'Reassign driver' : 'Assign driver'}
+        className="icon-btn"
+      >
+        <UserCheck className="h-4 w-4" />
+      </button>
+      {traveler.driverPhone && (
+        <a
+          href={`https://wa.me/${traveler.driverPhone.replace(/[^\d]/g, '')}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={`Message ${traveler.currentDriver || 'driver'} on WhatsApp`}
+          title="Message driver"
+          className="icon-btn hover:text-success-400"
+        >
+          <MessageCircle className="h-4 w-4" />
+        </a>
+      )}
+      {traveler.currentDriver && (
+        <button
+          type="button"
+          onClick={() => setRemoveTarget(traveler)}
+          aria-label={`Remove driver from ${traveler.travelerName}`}
+          title="Remove assignment"
+          className="icon-btn hover:text-danger-400"
+        >
+          <UserX className="h-4 w-4" />
+        </button>
+      )}
+    </div>
+  );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         icon={Users}
         eyebrow="Guest coordination"
@@ -279,45 +362,23 @@ export default function TravelerManagementPage() {
       />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="relative w-full sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search travelers, drivers, destinations"
-            className="input-field pl-11"
-            aria-label="Search travelers"
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {FILTERS.map(({ key, label }) => {
-            const active = filter === key;
-            return (
-              <button
-                key={key}
-                onClick={() => setFilter(key)}
-                aria-pressed={active}
-                className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-all ${
-                  active
-                    ? 'border-brand-500/40 bg-brand-500/15 text-brand-300'
-                    : 'border-white/10 bg-white/5 text-ink-muted hover:border-white/20 hover:text-ink'
-                }`}
-              >
-                {label}
-                <span className={`font-display text-[10px] ${active ? 'text-brand-300/80' : 'text-ink-subtle'}`}>
-                  {counts[key]}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        <SearchField
+          value={search}
+          onChange={setSearch}
+          placeholder="Search travelers, drivers, destinations"
+          label="Search travelers"
+          className="w-full sm:max-w-sm"
+        />
+        <FilterTabs
+          options={FILTERS.map(({ key, label }) => ({ value: key, label, count: counts[key] }))}
+          value={filter}
+          onChange={setFilter}
+          label="Filter travelers"
+        />
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center py-16">
-          <Loader2 className="h-7 w-7 animate-spin text-brand-400" />
-        </div>
+        <TableSkeleton rows={6} />
       ) : travelers.length === 0 ? (
         <EmptyState
           icon={Users}
@@ -329,199 +390,284 @@ export default function TravelerManagementPage() {
           icon={Search}
           title="No matching travelers"
           description="Adjust your search or filter to find the traveler you're looking for."
+          action={
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setFilter('all');
+              }}
+              className="btn-secondary"
+            >
+              Clear filters
+            </button>
+          }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {visibleTravelers.map((traveler) => (
-            <article key={traveler.id} className="card flex flex-col">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-navy-800/70">
-                    <Users className="h-5 w-5 text-ink-subtle" />
-                    <span
-                      className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-navy-700 ${
-                        traveler.online ? 'bg-success-500' : 'bg-ink-subtle/50'
-                      }`}
-                      title={traveler.online ? 'Online' : 'Offline'}
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <h2 className="truncate text-sm font-semibold text-ink">{traveler.travelerName}</h2>
-                    <p className="mt-0.5 truncate font-display text-[11px] text-ink-subtle">
-                      ID {traveler.travelerId.slice(0, 8)}
-                    </p>
-                  </div>
-                </div>
-                {traveler.rideStatus && traveler.rideStatus !== 'none' && (
-                  <span className={`${rideStatusBadge(traveler.rideStatus)} shrink-0`}>
-                    {traveler.rideStatus.replace(/_/g, ' ')}
-                  </span>
-                )}
-              </div>
-
-              <div className="mt-4 space-y-2.5 border-t border-white/[0.06] pt-4 text-sm">
-                <div className="flex items-start gap-2.5">
-                  <Car className="mt-0.5 h-4 w-4 shrink-0 text-brand-300" />
-                  <div className="min-w-0">
-                    <p className="micro-label mb-0.5">Driver</p>
-                    <p className="truncate text-ink-muted">
-                      {traveler.currentDriver || 'Not assigned yet'}
-                    </p>
-                    {traveler.vehicle && (
-                      <p className="truncate text-xs text-ink-subtle">
-                        {traveler.vehicle}
-                        {traveler.plateNumber ? ` · ${traveler.plateNumber}` : ''}
-                      </p>
-                    )}
-                  </div>
-                </div>
-
-                {traveler.destination && (
-                  <div className="flex items-start gap-2.5">
-                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-warning-400" />
-                    <div className="min-w-0">
-                      <p className="micro-label mb-0.5">Destination</p>
-                      <p className="truncate text-ink-muted">{traveler.destination}</p>
-                    </div>
-                  </div>
-                )}
-
-                {traveler.currentLat != null && traveler.currentLng != null && (
-                  <div className="flex items-start gap-2.5">
-                    <Navigation className="mt-0.5 h-4 w-4 shrink-0 text-accent-400" />
-                    <div className="min-w-0">
-                      <p className="micro-label mb-0.5">Last position</p>
-                      <p className="truncate font-display text-xs text-ink-muted">
-                        {traveler.currentLat.toFixed(4)}, {traveler.currentLng.toFixed(4)}
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {traveler.lastUpdate && (
-                  <p className="flex items-center gap-2 text-xs text-ink-subtle">
-                    <Clock className="h-3.5 w-3.5" />
-                    Updated {traveler.lastUpdate}
-                  </p>
-                )}
-              </div>
-
-              <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-4">
-                <Link
-                  to={`/travelers/${traveler.tripId}`}
-                  className="btn-secondary flex-1 px-3 py-2 text-xs"
-                >
-                  <Eye className="h-4 w-4" /> View trip
-                </Link>
-                <button
-                  onClick={() => {
-                    setAssigningTraveler(traveler);
-                    setShowAssignModal(true);
-                  }}
-                  className="btn-primary flex-1 px-3 py-2 text-xs"
-                >
-                  <UserCheck className="h-4 w-4" /> {traveler.currentDriver ? 'Reassign' : 'Assign'}
-                </button>
-                {traveler.currentDriver && (
-                  <button
-                    onClick={() => handleRemoveAssignment(traveler)}
-                    disabled={removing === traveler.id}
-                    aria-label={`Remove driver from ${traveler.travelerName}`}
-                    className="rounded-full border border-danger-500/25 bg-danger-500/10 p-2 text-danger-400 transition-colors hover:bg-danger-500/20 disabled:opacity-50"
-                  >
-                    {removing === traveler.id ? (
-                      <RefreshCw className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <UserX className="h-4 w-4" />
-                    )}
-                  </button>
-                )}
-                {traveler.driverPhone && (
-                  <a
-                    href={`https://wa.me/${traveler.driverPhone.replace(/[^\d]/g, '')}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    aria-label={`Message ${traveler.currentDriver || 'driver'} on WhatsApp`}
-                    className="rounded-full border border-success-500/25 bg-success-500/10 p-2 text-success-400 transition-colors hover:bg-success-500/20"
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                  </a>
-                )}
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
-
-      {/* Assign Driver Modal */}
-      {showAssignModal && assigningTraveler && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-label={assigningTraveler.currentDriver ? 'Reassign driver' : 'Assign driver'}
-          onClick={() => { if (!assigning) { setShowAssignModal(false); setAssigningTraveler(null); } }}
-        >
-          <div
-            className="w-full max-w-md rounded-4xl border border-white/[0.08] bg-navy-700 p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-1 flex items-center justify-between gap-3">
-              <h3 className="font-display text-lg text-ink">
-                {assigningTraveler.currentDriver ? 'Reassign driver' : 'Assign driver'}
-              </h3>
-              <button
-                onClick={() => { setShowAssignModal(false); setAssigningTraveler(null); }}
-                aria-label="Close"
-                disabled={assigning}
-                className="rounded-full p-1.5 text-ink-subtle transition-colors hover:bg-white/5 hover:text-ink disabled:opacity-50"
-              >
-                <XCircle className="h-5 w-5" />
-              </button>
-            </div>
-            <p className="mb-4 text-sm text-ink-muted">
-              Select a driver for <span className="text-ink">{assigningTraveler.travelerName}</span>.
-            </p>
-
-            {assigning ? (
-              <div className="flex items-center justify-center gap-2 py-10">
-                <Loader2 className="h-5 w-5 animate-spin text-brand-400" />
-                <span className="text-sm text-ink-muted">Assigning driver…</span>
-              </div>
-            ) : drivers.length === 0 ? (
-              <div className="rounded-2xl border border-white/[0.07] bg-navy-800/50 p-5 text-center">
-                <p className="text-sm text-ink-muted">No active drivers available.</p>
-                <Link to="/drivers" className="mt-3 inline-flex text-sm font-medium text-brand-300 hover:text-brand-400">
-                  Add drivers first
-                </Link>
-              </div>
-            ) : (
-              <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-                {drivers.map((driver) => (
-                  <button
-                    key={driver.id}
-                    onClick={() => handleAssignDriver(assigningTraveler, driver.id)}
-                    className="w-full rounded-2xl border border-white/[0.07] bg-navy-800/50 p-3 text-left transition-all hover:border-brand-500/35 hover:bg-navy-800"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-500/10 text-brand-300">
-                        <Car className="h-5 w-5" />
+        <>
+          {/* Desktop table */}
+          <div className="table-shell hidden lg:block">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('name')}
+                      className="inline-flex items-center gap-1 uppercase tracking-[0.08em] hover:text-ink-muted"
+                    >
+                      Traveler
+                      <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </th>
+                  <th scope="col">
+                    <button
+                      type="button"
+                      onClick={() => toggleSort('status')}
+                      className="inline-flex items-center gap-1 uppercase tracking-[0.08em] hover:text-ink-muted"
+                    >
+                      Status
+                      <ArrowUpDown className="h-3 w-3" />
+                    </button>
+                  </th>
+                  <th scope="col">Driver</th>
+                  <th scope="col">Destination</th>
+                  <th scope="col">Updated</th>
+                  <th scope="col" className="text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleTravelers.map((traveler) => (
+                  <tr key={traveler.id}>
+                    <td>
+                      <div className="flex items-center gap-2.5">
+                        <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.05]">
+                          <Users className="h-4 w-4 text-ink-subtle" strokeWidth={1.85} />
+                          <span
+                            className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-navy-700 ${
+                              traveler.online ? 'bg-success-400' : 'bg-ink-subtle/50'
+                            }`}
+                            title={onlineLabel(traveler)}
+                          />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-[13px] font-medium text-ink">{traveler.travelerName}</p>
+                          <p className="font-data text-[10px] text-ink-subtle">ID {traveler.travelerId.slice(0, 8)}</p>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-ink">{driver.name}</p>
-                        <p className="truncate text-xs text-ink-subtle">
-                          {driver.vehicle} ({driver.plateNumber})
-                        </p>
-                        {driver.phone && <p className="truncate text-xs text-ink-subtle">{driver.phone}</p>}
-                      </div>
-                    </div>
-                  </button>
+                    </td>
+                    <td>
+                      {traveler.rideStatus && traveler.rideStatus !== 'none' ? (
+                        <span className={rideStatusBadge(traveler.rideStatus)}>
+                          {traveler.rideStatus.replace(/_/g, ' ')}
+                        </span>
+                      ) : (
+                        <span className="badge-gray">No ride</span>
+                      )}
+                    </td>
+                    <td>
+                      {traveler.currentDriver ? (
+                        <div className="min-w-0">
+                          <p className="truncate text-[13px] text-ink">{traveler.currentDriver}</p>
+                          <p className="truncate text-2xs text-ink-subtle">
+                            {traveler.vehicle}
+                            {traveler.plateNumber ? ` · ${traveler.plateNumber}` : ''}
+                          </p>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-ink-subtle">Unassigned</span>
+                      )}
+                    </td>
+                    <td>
+                      {traveler.destination ? (
+                        <span className="flex items-center gap-1.5 text-xs">
+                          <MapPin className="h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+                          <span className="max-w-[180px] truncate">{traveler.destination}</span>
+                        </span>
+                      ) : (
+                        <span className="text-xs text-ink-subtle">—</span>
+                      )}
+                    </td>
+                    <td>
+                      <span className="text-xs tabular-nums text-ink-subtle">
+                        {traveler.lastUpdate || '—'}
+                      </span>
+                    </td>
+                    <td>{rowActions(traveler)}</td>
+                  </tr>
                 ))}
-              </div>
-            )}
+              </tbody>
+            </table>
           </div>
-        </div>
+
+          {/* Mobile cards */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:hidden">
+            {visibleTravelers.map((traveler) => (
+              <article key={traveler.id} className="card flex flex-col p-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.05]">
+                      <Users className="h-4 w-4 text-ink-subtle" strokeWidth={1.85} />
+                      <span
+                        className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-navy-700 ${
+                          traveler.online ? 'bg-success-400' : 'bg-ink-subtle/50'
+                        }`}
+                        title={onlineLabel(traveler)}
+                      />
+                    </span>
+                    <div className="min-w-0">
+                      <h2 className="truncate text-[13px] font-semibold text-ink">{traveler.travelerName}</h2>
+                      <p className="font-data text-[10px] text-ink-subtle">ID {traveler.travelerId.slice(0, 8)}</p>
+                    </div>
+                  </div>
+                  {traveler.rideStatus && traveler.rideStatus !== 'none' && (
+                    <span className={`${rideStatusBadge(traveler.rideStatus)} shrink-0`}>
+                      {traveler.rideStatus.replace(/_/g, ' ')}
+                    </span>
+                  )}
+                </div>
+
+                <dl className="mt-3 space-y-2 border-t border-white/[0.06] pt-3 text-[13px]">
+                  <div className="flex items-start gap-2">
+                    <dt className="sr-only">Driver</dt>
+                    <Car className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+                    <dd className="min-w-0">
+                      <span className="block truncate text-ink-muted">
+                        {traveler.currentDriver || 'Not assigned yet'}
+                      </span>
+                      {traveler.vehicle && (
+                        <span className="block truncate text-2xs text-ink-subtle">
+                          {traveler.vehicle}
+                          {traveler.plateNumber ? ` · ${traveler.plateNumber}` : ''}
+                        </span>
+                      )}
+                    </dd>
+                  </div>
+
+                  {traveler.destination && (
+                    <div className="flex items-start gap-2">
+                      <dt className="sr-only">Destination</dt>
+                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+                      <dd className="min-w-0 truncate">{traveler.destination}</dd>
+                    </div>
+                  )}
+
+                  {traveler.currentLat != null && traveler.currentLng != null && (
+                    <div className="flex items-start gap-2">
+                      <dt className="sr-only">Last position</dt>
+                      <Navigation className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-subtle" />
+                      <dd className="min-w-0 truncate font-data text-xs tabular-nums">
+                        {traveler.currentLat.toFixed(4)}, {traveler.currentLng.toFixed(4)}
+                      </dd>
+                    </div>
+                  )}
+
+                  {traveler.lastUpdate && (
+                    <div className="flex items-center gap-2 text-2xs text-ink-subtle">
+                      <Clock className="h-3 w-3" />
+                      <dd>Updated {traveler.lastUpdate}</dd>
+                    </div>
+                  )}
+                </dl>
+
+                <div className="mt-3 flex items-center gap-2 border-t border-white/[0.06] pt-3">
+                  <Link to={`/travelers/${traveler.tripId}`} className="btn-secondary flex-1">
+                    <Eye className="h-4 w-4" /> Trip
+                  </Link>
+                  <button type="button" onClick={() => setAssigningTraveler(traveler)} className="btn-primary flex-1">
+                    <UserCheck className="h-4 w-4" /> {traveler.currentDriver ? 'Reassign' : 'Assign'}
+                  </button>
+                  {traveler.driverPhone && (
+                    <a
+                      href={`https://wa.me/${traveler.driverPhone.replace(/[^\d]/g, '')}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label={`Message ${traveler.currentDriver || 'driver'} on WhatsApp`}
+                      className="icon-btn border border-white/10 hover:text-success-400"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                    </a>
+                  )}
+                  {traveler.currentDriver && (
+                    <button
+                      type="button"
+                      onClick={() => setRemoveTarget(traveler)}
+                      aria-label={`Remove driver from ${traveler.travelerName}`}
+                      className="icon-btn border border-white/10 hover:text-danger-400"
+                    >
+                      <UserX className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+        </>
       )}
+
+      <Modal
+        open={!!assigningTraveler}
+        onClose={() => {
+          if (!assigning) setAssigningTraveler(null);
+        }}
+        title={assigningTraveler?.currentDriver ? 'Reassign driver' : 'Assign driver'}
+        description={
+          assigningTraveler
+            ? `Choose a driver for ${assigningTraveler.travelerName}.`
+            : undefined
+        }
+      >
+        {assigning ? (
+          <div className="flex items-center justify-center gap-2 py-10" role="status">
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-brand-400 border-t-transparent" />
+            <span className="text-sm text-ink-muted">Assigning driver…</span>
+          </div>
+        ) : drivers.length === 0 ? (
+          <div className="rounded-xl border border-white/[0.07] bg-navy-900/50 p-5 text-center">
+            <p className="text-sm text-ink-muted">No active drivers available.</p>
+            <Link to="/drivers" className="btn-secondary mt-3">
+              Add a driver
+            </Link>
+          </div>
+        ) : (
+          <div className="max-h-80 space-y-1.5 overflow-y-auto">
+            {drivers.map((driver) => (
+              <button
+                key={driver.id}
+                type="button"
+                onClick={() => assigningTraveler && void handleAssignDriver(assigningTraveler, driver.id)}
+                className="flex w-full items-center gap-3 rounded-xl border border-white/[0.07] bg-navy-900/40 p-3 text-left transition-colors hover:border-brand-500/35 hover:bg-navy-900"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/[0.05] text-ink-muted">
+                  <Car className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-medium text-ink">{driver.name}</span>
+                  <span className="block truncate text-2xs text-ink-subtle">
+                    {driver.vehicle} · {driver.plateNumber}
+                    {driver.phone ? ` · ${driver.phone}` : ''}
+                  </span>
+                </span>
+                <ChevronDown className="h-4 w-4 -rotate-90 text-ink-subtle" />
+              </button>
+            ))}
+          </div>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={!!removeTarget}
+        title="Remove this assignment?"
+        description={
+          removeTarget
+            ? `This cancels ${removeTarget.currentDriver}'s active assignment for ${removeTarget.travelerName} and removes the traveler from your operation. They can rejoin when they select your company again.`
+            : ''
+        }
+        confirmLabel="Remove assignment"
+        busy={removing}
+        onConfirm={() => void handleRemoveAssignment()}
+        onClose={() => setRemoveTarget(null)}
+      />
     </div>
   );
 }

@@ -42,6 +42,7 @@ import { SafeText } from '@/src/components/responsive/SafeText';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { ExploreService } from '@/src/modules/explore/services';
 import { useSavedPlaces } from '@/src/modules/explore/hooks/useSavedPlaces';
+import { useAlertModal } from '@/src/components/AlertModal';
 
 interface ExploreHomeScreenProps {
   onNavigateToSearch: (initialQuery?: string) => void;
@@ -179,11 +180,24 @@ export function ExploreHomeScreen({
   const user = useAuthStore((s: any) => s.user);
   const userId = user?.uid ?? '';
   const { isSaved, toggleSave } = useSavedPlaces();
+  const { modal: alertModal, showAlert } = useAlertModal();
 
   const handleSaveDestination = useCallback(async (destination: Destination) => {
-    if (!userId) return;
-    await toggleSave(destination);
-  }, [userId, toggleSave]);
+    if (!userId) {
+      showAlert('Sign in required', 'Sign in to save destinations for later.', [
+        { text: 'OK', style: 'primary' },
+      ]);
+      return;
+    }
+    const success = await toggleSave(destination);
+    if (!success) {
+      showAlert(
+        'Could not save destination',
+        'Your saved places were not updated. Please try again.',
+        [{ text: 'OK', style: 'primary' }],
+      );
+    }
+  }, [userId, toggleSave, showAlert]);
 
   /* ── Loading State ────────────────────────────────────────────────────────── */
 
@@ -604,6 +618,7 @@ export function ExploreHomeScreen({
 
         {/* <View className="h-[100]" /> */}
       </ScrollView>
+      {alertModal}
     </View>
   );
 }

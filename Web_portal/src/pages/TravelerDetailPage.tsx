@@ -25,6 +25,7 @@ import type { TripDoc, AlertDoc, RecommendationDoc, AssignmentDoc } from '../typ
 import PageHeader from '../components/ui/PageHeader';
 import SectionHeader from '../components/ui/SectionHeader';
 import EmptyState from '../components/ui/EmptyState';
+import { Skeleton } from '../components/ui/Skeleton';
 import L from 'leaflet';
 import iconUrl from 'leaflet/dist/images/marker-icon.png';
 import iconRetinaUrl from 'leaflet/dist/images/marker-icon-2x.png';
@@ -199,8 +200,8 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
 
   return (
     <div>
-      <div className="relative overflow-hidden rounded-3xl border border-white/10">
-        <div ref={mapContainerRef} className="h-[320px] w-full" />
+      <div className="relative overflow-hidden rounded-2xl border border-white/10">
+        <div ref={mapContainerRef} className="z-0 h-[320px] w-full" />
         <div className="absolute bottom-3 left-3 z-[1000] rounded-full border border-white/10 bg-navy-900/85 px-3 py-1.5 backdrop-blur">
           <span className="flex items-center gap-1.5 font-display text-[10px] uppercase tracking-[0.14em] text-ink">
             <Navigation className="h-3 w-3 text-brand-400" />
@@ -372,8 +373,35 @@ ${rides.slice(0, 3).map(r => `- ${r.pickupLocation} → ${r.destination} (${r.st
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2 className="w-8 h-8 text-brand-400 animate-spin" />
+      <div className="space-y-6" aria-busy="true" aria-label="Loading traveler">
+        <Skeleton className="h-4 w-16" />
+        <div className="space-y-3">
+          <Skeleton className="h-8 w-72 max-w-full" />
+          <Skeleton className="h-4 w-96 max-w-full" />
+        </div>
+        <div className="grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-white/[0.07] bg-navy-700 sm:grid-cols-2 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="space-y-2 bg-navy-700 p-5">
+              <Skeleton className="h-2.5 w-16" />
+              <Skeleton className="h-4 w-32" />
+              <Skeleton className="h-3 w-24" />
+            </div>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-9 w-28 rounded-full" />
+          ))}
+        </div>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {[0, 1].map((i) => (
+            <div key={i} className="card space-y-3">
+              <Skeleton className="h-4 w-32" />
+              <Skeleton className="h-16 w-full rounded-xl" />
+              <Skeleton className="h-16 w-full rounded-xl" />
+            </div>
+          ))}
+        </div>
       </div>
     );
   }

@@ -13,14 +13,27 @@ import {
   AlertCircle,
   MapPin,
   Phone,
+  Check,
 } from 'lucide-react';
-import { doc, getDoc, getDocs, addDoc, collection, onSnapshot, serverTimestamp, updateDoc, query, where } from 'firebase/firestore';
+import {
+  doc,
+  getDoc,
+  getDocs,
+  addDoc,
+  collection,
+  onSnapshot,
+  serverTimestamp,
+  updateDoc,
+  query,
+  where,
+} from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
 import { useAuthStore } from '../store/authStore';
 import type { TripDoc, DriverDoc } from '../types';
 import PageHeader from '../components/ui/PageHeader';
 import SectionHeader from '../components/ui/SectionHeader';
 import EmptyState from '../components/ui/EmptyState';
+import { Skeleton } from '../components/ui/Skeleton';
 
 const assignSchema = z.object({
   driverId: z.string().min(1, 'Please select a driver'),
@@ -51,7 +64,7 @@ export default function AssignPickupPage() {
   });
 
   const selectedDriverId = watch('driverId');
-  const selectedDriver = drivers.find(d => d.id === selectedDriverId);
+  const selectedDriver = drivers.find((d) => d.id === selectedDriverId);
 
   useEffect(() => {
     if (!tripId) return;
@@ -73,8 +86,8 @@ export default function AssignPickupPage() {
       const unsub = onSnapshot(q, (snap) => {
         setDrivers(
           snap.docs
-            .map(d => ({ ...d.data() as DriverDoc, id: d.id }))
-            .filter(d => d.active)
+            .map((d) => ({ ...(d.data() as DriverDoc), id: d.id }))
+            .filter((d) => d.active)
         );
       });
       return () => unsub();
@@ -160,8 +173,32 @@ export default function AssignPickupPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center py-20">
-        <Loader2 className="w-8 h-8 text-brand-400 animate-spin" />
+      <div className="mx-auto max-w-4xl space-y-6" aria-busy="true" aria-label="Loading trip">
+        <Skeleton className="h-4 w-24" />
+        <div className="space-y-3">
+          <Skeleton className="h-8 w-64" />
+          <Skeleton className="h-4 w-80 max-w-full" />
+        </div>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <div className="space-y-4">
+            <div className="card space-y-3">
+              <Skeleton className="h-4 w-32" />
+              <Skeleton className="h-16 w-full rounded-xl" />
+              <Skeleton className="h-16 w-full rounded-xl" />
+              <Skeleton className="h-16 w-full rounded-xl" />
+            </div>
+            <div className="card space-y-3">
+              <Skeleton className="h-4 w-32" />
+              <Skeleton className="h-10 w-full rounded-xl" />
+              <Skeleton className="h-20 w-full rounded-xl" />
+            </div>
+          </div>
+          <div className="card space-y-3">
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-10 w-full rounded-xl" />
+          </div>
+        </div>
       </div>
     );
   }
@@ -169,13 +206,14 @@ export default function AssignPickupPage() {
   if (success) {
     return (
       <div className="mx-auto max-w-lg py-16">
-        <div className="panel flex flex-col items-center text-center">
+        <div className="card flex flex-col items-center text-center !p-8">
           <span className="flex h-16 w-16 items-center justify-center rounded-3xl border border-success-500/30 bg-success-500/10 text-success-400">
             <CheckCircle className="h-8 w-8" />
           </span>
-          <h2 className="mt-5 font-display text-xl text-ink">Pickup assigned</h2>
-          <p className="mt-2 max-w-sm text-sm text-ink-muted">
-            Driver {selectedDriver?.name} has been assigned to pick up {trip?.title}. The traveler will be notified.
+          <h2 className="mt-5 text-xl font-semibold tracking-tight text-ink">Pickup assigned</h2>
+          <p className="mt-2 max-w-sm text-sm leading-relaxed text-ink-muted">
+            Driver {selectedDriver?.name} has been assigned to pick up {trip?.title}. The traveler will
+            be notified.
           </p>
           <p className="mt-5 flex items-center gap-2 text-xs text-ink-subtle">
             <Loader2 className="h-3.5 w-3.5 animate-spin" /> Taking you to the trip…
@@ -188,14 +226,21 @@ export default function AssignPickupPage() {
   if (!trip) {
     return (
       <div className="space-y-6">
-        <Link to="/dashboard" className="inline-flex items-center gap-2 text-sm text-ink-muted transition-colors hover:text-ink">
-          <ArrowLeft className="w-4 h-4" /> Back
+        <Link
+          to="/dashboard"
+          className="inline-flex items-center gap-2 text-sm text-ink-muted transition-colors hover:text-ink"
+        >
+          <ArrowLeft className="h-4 w-4" /> Back
         </Link>
         <EmptyState
           icon={AlertCircle}
           title="Trip not found"
           description="This trip may have been removed or you no longer have access to it."
-          action={<Link to="/dashboard" className="btn-primary">Back to dashboard</Link>}
+          action={
+            <Link to="/dashboard" className="btn-primary">
+              Back to dashboard
+            </Link>
+          }
         />
       </div>
     );
@@ -203,8 +248,11 @@ export default function AssignPickupPage() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      <Link to={`/travelers/${tripId}`} className="inline-flex items-center gap-2 text-sm text-ink-muted transition-colors hover:text-ink">
-        <ArrowLeft className="w-4 h-4" /> Back to trip
+      <Link
+        to={`/travelers/${tripId}`}
+        className="inline-flex items-center gap-2 text-sm text-ink-muted transition-colors hover:text-ink"
+      >
+        <ArrowLeft className="h-4 w-4" /> Back to trip
       </Link>
 
       <PageHeader
@@ -213,24 +261,35 @@ export default function AssignPickupPage() {
         title="Assign pickup"
         description={`${trip.title} · ${trip.to}`}
         actions={
-          <span className="badge badge-blue">
+          <span className="badge-blue">
             <Clock className="h-3 w-3" />
-            Arrives {new Date(trip.arrivalTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })}
+            Arrives{' '}
+            {new Date(trip.arrivalTime).toLocaleTimeString('en-US', {
+              hour: 'numeric',
+              minute: '2-digit',
+              hour12: true,
+            })}
           </span>
         }
       />
 
       {error && (
-        <div role="alert" className="flex items-start gap-3 rounded-2xl border border-danger-500/20 bg-danger-500/10 p-4">
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-danger-500/20 bg-danger-500/10 p-4"
+        >
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger-400" />
           <p className="text-sm text-danger-300">{error}</p>
         </div>
       )}
 
-      <form onSubmit={handleSubmit(onSubmit)} className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <form
+        onSubmit={handleSubmit(onSubmit)}
+        className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]"
+      >
         <div className="space-y-4">
           {/* Driver Selection */}
-          <div className="panel">
+          <div className="card">
             <SectionHeader title="Select driver" caption={`${drivers.length} available`} />
 
             {drivers.length === 0 ? (
@@ -238,57 +297,79 @@ export default function AssignPickupPage() {
                 icon={User}
                 title="No active drivers"
                 description="Add a driver before assigning an airport pickup."
-                action={<Link to="/drivers" className="btn-secondary">Go to drivers</Link>}
+                action={
+                  <Link to="/drivers" className="btn-secondary">
+                    Go to drivers
+                  </Link>
+                }
               />
             ) : (
-              <div className="max-h-[22rem] space-y-2 overflow-y-auto pr-1">
-                {drivers.map((driver) => {
-                  const isSelected = selectedDriverId === driver.id;
-                  return (
-                    <label
-                      key={driver.id}
-                      className={`flex cursor-pointer items-center gap-3 rounded-2xl border p-3.5 transition-all ${
-                        isSelected
-                          ? 'border-brand-500/50 bg-brand-500/[0.08]'
-                          : 'border-white/[0.06] bg-navy-800/50 hover:border-white/15 hover:bg-navy-700/50'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        value={driver.id}
-                        {...register('driverId')}
-                        className="sr-only"
-                      />
-                      <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${isSelected ? 'bg-brand-500/20 text-brand-300' : 'bg-navy-700 text-ink-subtle'}`}>
-                        <User className="h-5 w-5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-ink">{driver.name}</p>
-                        <p className="truncate text-xs text-ink-subtle">{driver.phone}</p>
-                      </div>
-                      <div className="hidden min-w-0 text-right sm:block">
-                        <p className="truncate text-sm text-ink-muted">{driver.vehicle}</p>
-                        <p className="font-display text-[10px] uppercase tracking-wider text-ink-subtle">{driver.plateNumber}</p>
-                      </div>
-                      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${isSelected ? 'border-brand-400 bg-brand-500 text-white' : 'border-white/15 text-transparent'}`}>
-                        <CheckCircle className="h-4 w-4" />
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
+              <fieldset>
+                <legend className="sr-only">Available drivers</legend>
+                <div className="max-h-[22rem] space-y-2 overflow-y-auto pr-1">
+                  {drivers.map((driver) => {
+                    const isSelected = selectedDriverId === driver.id;
+                    return (
+                      <label
+                        key={driver.id}
+                        className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3.5 transition-colors ${
+                          isSelected
+                            ? 'border-brand-500/50 bg-brand-500/[0.08]'
+                            : 'border-white/[0.06] bg-navy-800/50 hover:border-white/[0.12] hover:bg-navy-600/50'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          value={driver.id}
+                          {...register('driverId')}
+                          className="sr-only"
+                        />
+                        <span
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${
+                            isSelected ? 'bg-brand-500/20 text-brand-300' : 'bg-navy-700 text-ink-subtle'
+                          }`}
+                        >
+                          <User className="h-5 w-5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-ink">{driver.name}</p>
+                          <p className="truncate text-xs tabular-nums text-ink-subtle">{driver.phone}</p>
+                        </div>
+                        <div className="hidden min-w-0 text-right sm:block">
+                          <p className="truncate text-sm text-ink-muted">{driver.vehicle}</p>
+                          <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-ink-subtle">
+                            {driver.plateNumber}
+                          </p>
+                        </div>
+                        <span
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border ${
+                            isSelected
+                              ? 'border-brand-400 bg-brand-500 text-white'
+                              : 'border-white/15 text-transparent'
+                          }`}
+                          aria-hidden="true"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
             )}
             {errors.driverId && (
-              <p className="mt-2 text-xs text-danger-400">{errors.driverId.message}</p>
+              <p className="mt-2 text-xs text-danger-400" role="alert">
+                {errors.driverId.message}
+              </p>
             )}
           </div>
 
           {/* ETA */}
-          <div className="panel">
+          <div className="card">
             <SectionHeader title="Pickup details" />
             <div className="space-y-4">
               <div>
-                <label htmlFor="eta" className="mb-1.5 block text-sm font-medium text-ink-muted">
+                <label htmlFor="eta" className="field-label">
                   Pickup ETA <span className="text-ink-subtle">(when the driver should arrive)</span>
                 </label>
                 <input
@@ -299,12 +380,14 @@ export default function AssignPickupPage() {
                   min={new Date().toISOString().slice(0, 16)}
                 />
                 {errors.eta && (
-                  <p className="mt-1 text-xs text-danger-400">{errors.eta.message}</p>
+                  <p className="mt-1 text-xs text-danger-400" role="alert">
+                    {errors.eta.message}
+                  </p>
                 )}
               </div>
 
               <div>
-                <label htmlFor="notes" className="mb-1.5 block text-sm font-medium text-ink-muted">
+                <label htmlFor="notes" className="field-label">
                   Notes <span className="text-ink-subtle">(optional)</span>
                 </label>
                 <textarea
@@ -320,33 +403,40 @@ export default function AssignPickupPage() {
         </div>
 
         {/* Summary rail */}
-        <aside className="lg:sticky lg:top-6 lg:self-start">
-          <div className="panel space-y-4">
+        <aside className="lg:sticky lg:top-24 lg:self-start">
+          <div className="card space-y-4">
             <SectionHeader title="Summary" />
 
-            <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4">
+            <div className="rounded-xl border border-white/[0.06] bg-navy-800/50 p-4">
               <p className="micro-label">Arrival</p>
               <p className="mt-1.5 flex items-center gap-2 text-sm font-medium text-ink">
-                <MapPin className="h-3.5 w-3.5 text-ink-subtle" /> {trip.to}
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-ink-subtle" /> {trip.to}
               </p>
               <p className="mt-1 text-xs text-ink-subtle">
-                {new Date(trip.arrivalTime).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                {new Date(trip.arrivalTime).toLocaleString('en-US', {
+                  weekday: 'short',
+                  month: 'short',
+                  day: 'numeric',
+                  hour: 'numeric',
+                  minute: '2-digit',
+                })}
               </p>
             </div>
 
             {selectedDriver ? (
-              <div className="rounded-2xl border border-brand-500/20 bg-brand-500/[0.06] p-4">
+              <div className="rounded-xl border border-brand-500/20 bg-brand-500/[0.06] p-4">
                 <p className="micro-label text-brand-300">Driver</p>
                 <p className="mt-1.5 text-sm font-medium text-ink">{selectedDriver.name}</p>
-                <p className="mt-1 flex items-center gap-1.5 text-xs text-ink-muted">
-                  <Phone className="h-3 w-3 text-ink-subtle" /> {selectedDriver.phone}
+                <p className="mt-1 flex items-center gap-1.5 text-xs tabular-nums text-ink-muted">
+                  <Phone className="h-3 w-3 shrink-0 text-ink-subtle" /> {selectedDriver.phone}
                 </p>
                 <p className="mt-0.5 flex items-center gap-1.5 text-xs text-ink-muted">
-                  <Car className="h-3 w-3 text-ink-subtle" /> {selectedDriver.vehicle} ({selectedDriver.plateNumber})
+                  <Car className="h-3 w-3 shrink-0 text-ink-subtle" /> {selectedDriver.vehicle} (
+                  {selectedDriver.plateNumber})
                 </p>
               </div>
             ) : (
-              <p className="rounded-2xl border border-dashed border-white/10 bg-navy-800/30 px-4 py-6 text-center text-sm text-ink-subtle">
+              <p className="rounded-xl border border-dashed border-white/10 bg-navy-800/30 px-4 py-6 text-center text-sm text-ink-subtle">
                 Select a driver to preview the assignment.
               </p>
             )}
