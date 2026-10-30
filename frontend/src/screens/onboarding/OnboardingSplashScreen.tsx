@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { useEffect, useRef, useState } from 'react';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { useAppStore } from '@/src/store/appStore';
 
 const BACKGROUND_IMAGES = [
   require('../../../assets/images/slide1.jpg'),
@@ -22,6 +23,14 @@ const BACKGROUND_IMAGES = [
 export default function OnboardingSplashScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const completeOnboarding = useAppStore((s) => s.completeOnboarding);
+
+  // Onboarding is a first-launch experience: as soon as the user moves past
+  // the splash, remember it so the flow is never replayed on later launches.
+  function startOnboarding() {
+    completeOnboarding().catch(() => {});
+    router.push('/onboarding/intro' as any);
+  }
 
   // Image slider with smooth fade animation
   const [bgIndex, setBgIndex] = useState(0);
@@ -95,7 +104,7 @@ export default function OnboardingSplashScreen() {
       <View className="absolute bottom-0 left-0 right-0">
         <View className="px-2 pb-2">
           <Pressable
-            onPress={() => router.push('/onboarding/intro' as any)}
+            onPress={startOnboarding}
             className="active:opacity-90 border bg-tics-amber/35 border-tics-amber/20 rounded-full p-6"
           >
             <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-center flex-1 text-[16px] text-tics-text">

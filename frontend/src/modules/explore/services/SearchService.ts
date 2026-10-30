@@ -29,6 +29,8 @@ import { DestinationAggregator } from './discovery/DestinationAggregator';
 import { enrichNearbyItems } from './discovery/DestinationImageService';
 import { withTimeoutFallback } from '../utils/withTimeout';
 import { googlePlacesAvailable } from './discovery/providers/config';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
+import { FirestoreExploreRepository } from '@/src/modules/explore/services/firestore/FirestoreExploreRepository';
 
 /* ── Types ──────────────────────────────────────────────────────────────────── */
 
@@ -285,12 +287,45 @@ async function fetchProviderSuggestions(
 /* ── Firestore Search ───────────────────────────────────────────────────────── */
 
 /**
- * Search destinations in Firestore.
- * Uses simple query without composite index requirement.
+ * Search destinations.
+ *
+ * FIRESTORE MODE: ranks the ONE canonical Firestore dataset locally (name,
+ * city, country, region, categories, attractions, description) — no Google
+ * Places and no Nominatim request is issued. `id`/`destinationId` stay the
+ * stable Firestore document id, so a search result opens the correct detail
+ * screen.
  */
 async function searchFirestoreDestinations(
   queryText: string
 ): Promise<SearchResult[]> {
+  if (isExploreFirestoreMode()) {
+    try {
+      const matches = await FirestoreExploreRepository.searchDestinations(
+        queryText,
+        PAGINATION.SEARCH_LIMIT * 3
+      );
+      console.log(`[SearchService] "${queryText}" → ${matches.length} results (Firestore)`);
+      return matches.map((d) => ({
+        id: d.id,
+        type: 'destination' as SearchResultType,
+        name: d.name,
+        description: d.description || d.shortDescription || '',
+        imageUrl: d.coverImage || d.imageUrls?.[0] || d.images?.[0]?.url || '',
+        country: d.country || '',
+        city: d.city || '',
+        coordinates: d.coordinates || { lat: 0, lng: 0 },
+        rating: d.rating || 0,
+        priceLevel: d.estimatedBudget?.max ? 3 : 2,
+        distance: null,
+        destinationId: d.id,
+        metadata: { categories: d.rawCategories || d.categories || [] },
+      }));
+    } catch (err) {
+      console.error('[SearchService] Firestore dataset search error:', err);
+      return [];
+    }
+  }
+
   try {
     const db = getFirebaseFirestore();
     const text = queryText.toLowerCase();
@@ -471,38 +506,64 @@ async function getAutocompleteSuggestions(
   if (input.length < SEARCH_CONFIG.MIN_QUERY_LENGTH) return [];
 
   try {
-    // Get Google Places suggestions when enabled; otherwise use OSM providers.
-    const googleSuggestions = googlePlacesAvailable()
-      ? await fetchGoogleAutocomplete(input, sessionToken)
-      : await fetchProviderSuggestions(input);
+    // ── FIRESTORE MODE: suggestions come from the Firestore dataset only ────
+    // No Google Places autocomplete, no Overpass/Nominatim place search.
+    let suggestions: SearchSuggestion[];
+    if (isExploreFirestoreMode()) {
+      const matches = await FirestoreExploreRepository.getAutocompleteSuggestions(
+        input,
+        PAGINATION.AUTOCOMPLETE_LIMIT
+      );
+      suggestions = [
+        ...matches.map((d) => ({
+          id: `dest_${d.id}`,
+          text: d.name,
+          type: 'destination' as SearchResultType,
+          subtext: [d.city, d.country].filter(Boolean).join(', '),
+          icon: 'destination' as const,
+        })),
+        ...(await searchFirestoreEvents(input)).map((e) => ({
+          id: `evt_${e.id}`,
+          text: e.name,
+          type: 'event' as SearchResultType,
+          subtext: e.description.substring(0, 50),
+          icon: 'event' as const,
+        })),
+      ];
+    } else {
+      // Get Google Places suggestions when enabled; otherwise use OSM providers.
+      const googleSuggestions = googlePlacesAvailable()
+        ? await fetchGoogleAutocomplete(input, sessionToken)
+        : await fetchProviderSuggestions(input);
 
-    // Get Firestore suggestions (destinations and events)
-    const destinations = await searchFirestoreDestinations(input);
-    const events = await searchFirestoreEvents(input);
+      // Get Firestore suggestions (destinations and events)
+      const destinations = await searchFirestoreDestinations(input);
+      const events = await searchFirestoreEvents(input);
 
-    // Convert Firestore results to suggestions
-    const firestoreSuggestions: SearchSuggestion[] = [
-      ...destinations.map((d) => ({
-        id: `dest_${d.id}`,
-        text: d.name,
-        type: 'destination' as SearchResultType,
-        subtext: `${d.city}, ${d.country}`,
-        icon: 'destination',
-      })),
-      ...events.map((e) => ({
-        id: `evt_${e.id}`,
-        text: e.name,
-        type: 'event' as SearchResultType,
-        subtext: e.description.substring(0, 50),
-        icon: 'event',
-      })),
-    ];
+      suggestions = [
+        ...googleSuggestions,
+        ...destinations.map((d) => ({
+          id: `dest_${d.id}`,
+          text: d.name,
+          type: 'destination' as SearchResultType,
+          subtext: `${d.city}, ${d.country}`,
+          icon: 'destination' as const,
+        })),
+        ...events.map((e) => ({
+          id: `evt_${e.id}`,
+          text: e.name,
+          type: 'event' as SearchResultType,
+          subtext: e.description.substring(0, 50),
+          icon: 'event' as const,
+        })),
+      ];
+    }
 
     // Combine and deduplicate
     const seen = new Set<string>();
     const combined: SearchSuggestion[] = [];
 
-    for (const suggestion of [...googleSuggestions, ...firestoreSuggestions]) {
+    for (const suggestion of suggestions) {
       const key = `${suggestion.type}_${suggestion.text.toLowerCase()}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -611,6 +672,23 @@ async function performSearch(
   }
 
   try {
+    // ── FIRESTORE MODE — the Firestore dataset is the search index ──────────
+    // No Google Places, no Overpass, no Nominatim, no third-party image
+    // lookup. Firestore events are still searched (own collection).
+    if (isExploreFirestoreMode()) {
+      const [destinations, events] = await Promise.all([
+        searchFirestoreDestinations(queryText),
+        searchFirestoreEvents(queryText),
+      ]);
+      console.log(
+        `[SearchService] performSearch (Firestore) → ${destinations.length} destinations, ${events.length} events`
+      );
+      return {
+        destinations: rankSearchResults(destinations, queryText),
+        events: rankSearchResults(events, queryText),
+      };
+    }
+
     const [destinations, events, googleResults, providerResults, nominatimResults] = await Promise.all([
       searchFirestoreDestinations(queryText),
       searchFirestoreEvents(queryText),

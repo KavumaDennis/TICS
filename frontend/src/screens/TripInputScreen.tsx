@@ -467,7 +467,10 @@ export default function TripInputScreen() {
       monitoringStatus: 'unknown',
       lastMileStatus: 'pending',
     } as any);
-    if (trip) router.replace('/home');
+    // Land on the trip that was just created instead of Home — replacing to
+    // /home here made the app appear to "reset" after a Coordinate Journey
+    // submit (the delayed back-to-home report).
+    if (trip) router.replace({ pathname: '/trips/[id]', params: { id: trip.id } } as any);
   }
 
   /* ── Field helper ────────────────────────────────────── */

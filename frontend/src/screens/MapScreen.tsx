@@ -19,6 +19,7 @@ if (Platform.OS !== 'web') {
 }
 
 import Card from '@/src/components/Card';
+import { MapErrorBoundary } from '@/src/components/MapErrorBoundary';
 import PersistentTabBar from '@/src/components/PersistentTabBar';
 import { useMobilityStore } from '@/src/store/mobilityStore';
 import { useTripStore } from '@/src/store/tripStore';
@@ -301,41 +302,43 @@ export default function MapScreen() {
               </SafeText>
             </View>
           ) : (
-            <MapView style={{ flex: 1 }} initialRegion={initialRegion}>
-              {/* Ground route markers */}
-              {hasGroundRoute && mobilityOrigin && Marker && (
-                <Marker coordinate={{ latitude: mobilityOrigin.lat, longitude: mobilityOrigin.lng }} title={mobilityOrigin.label} />
-              )}
-              {hasGroundRoute && mobilityDest && Marker && (
-                <Marker coordinate={{ latitude: mobilityDest.lat, longitude: mobilityDest.lng }} title={mobilityDest.label} />
-              )}
+            <MapErrorBoundary>
+              <MapView style={{ flex: 1 }} initialRegion={initialRegion}>
+                {/* Ground route markers */}
+                {hasGroundRoute && mobilityOrigin && Marker && (
+                  <Marker coordinate={{ latitude: mobilityOrigin.lat, longitude: mobilityOrigin.lng }} title={mobilityOrigin.label} />
+                )}
+                {hasGroundRoute && mobilityDest && Marker && (
+                  <Marker coordinate={{ latitude: mobilityDest.lat, longitude: mobilityDest.lng }} title={mobilityDest.label} />
+                )}
 
-              {/* Flight markers */}
-              {hasFlightRoute && !hasGroundRoute && fromCoords && Marker && (
-                <Marker
-                  coordinate={{ latitude: fromCoords.lat, longitude: fromCoords.lng }}
-                  title={trip?.from ?? 'Departure'}
-                  pinColor="#3B82F6"
-                />
-              )}
-              {hasFlightRoute && !hasGroundRoute && toCoords && Marker && (
-                <Marker
-                  coordinate={{ latitude: toCoords.lat, longitude: toCoords.lng }}
-                  title={trip?.to ?? 'Destination'}
-                  pinColor="#22C55E"
-                />
-              )}
+                {/* Flight markers */}
+                {hasFlightRoute && !hasGroundRoute && fromCoords && Marker && (
+                  <Marker
+                    coordinate={{ latitude: fromCoords.lat, longitude: fromCoords.lng }}
+                    title={trip?.from ?? 'Departure'}
+                    pinColor="#3B82F6"
+                  />
+                )}
+                {hasFlightRoute && !hasGroundRoute && toCoords && Marker && (
+                  <Marker
+                    coordinate={{ latitude: toCoords.lat, longitude: toCoords.lng }}
+                    title={trip?.to ?? 'Destination'}
+                    pinColor="#22C55E"
+                  />
+                )}
 
-              {/* Route line */}
-              {allPoints.length > 1 && Polyline && (
-                <Polyline
-                  coordinates={allPoints}
-                  strokeWidth={hasGroundRoute ? 4 : 3}
-                  strokeColor={hasGroundRoute ? '#60a5fa' : '#3B82F6'}
-                  lineDashPattern={hasGroundRoute ? undefined : [10, 6]}
-                />
-              )}
-            </MapView>
+                {/* Route line */}
+                {allPoints.length > 1 && Polyline && (
+                  <Polyline
+                    coordinates={allPoints}
+                    strokeWidth={hasGroundRoute ? 4 : 3}
+                    strokeColor={hasGroundRoute ? '#60a5fa' : '#3B82F6'}
+                    lineDashPattern={hasGroundRoute ? undefined : [10, 6]}
+                  />
+                )}
+              </MapView>
+            </MapErrorBoundary>
           )}
         </View>
       ) : (

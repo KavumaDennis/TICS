@@ -2,11 +2,15 @@ import { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Car, User, Phone, Clock, CheckCircle, XCircle,
-  Loader2, Calendar, MapPin, Star, Shield, TrendingUp,
+  Loader2, MapPin, Star,
 } from 'lucide-react';
 import { doc, collection, query, where, onSnapshot } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
 import type { DriverDoc, AssignmentDoc } from '../types';
+import PageHeader from '../components/ui/PageHeader';
+import StatCard from '../components/ui/StatCard';
+import SectionHeader from '../components/ui/SectionHeader';
+import EmptyState from '../components/ui/EmptyState';
 
 export default function DriverDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -34,18 +38,23 @@ export default function DriverDetailPage() {
   }, [id]);
 
   if (loading) {
-    return <div className="flex items-center justify-center py-20"><Loader2 className="w-8 h-8 text-teal-400 animate-spin" /></div>;
+    return <div className="flex items-center justify-center py-24"><Loader2 className="h-7 w-7 animate-spin text-brand-400" /></div>;
   }
+
   if (!driver) {
-    return <div className="space-y-6">
-      <button onClick={() => navigate(-1)} className="flex items-center gap-2 text-gray-400 hover:text-white"><ArrowLeft className="w-4 h-4" /> Back</button>
-      <div className="card text-center py-16">
-        <Car className="w-12 h-12 mx-auto text-gray-600 mb-4" />
-        <h2 className="text-xl font-semibold text-white mb-2">Driver Not Found</h2>
-        <p className="text-gray-400">The driver does not exist.</p>
-        <Link to="/drivers" className="btn-primary mt-4 inline-flex items-center gap-2">Back to Drivers</Link>
+    return (
+      <div className="space-y-6">
+        <button onClick={() => navigate(-1)} className="inline-flex items-center gap-2 text-sm text-ink-muted transition-colors hover:text-ink">
+          <ArrowLeft className="h-4 w-4" /> Back
+        </button>
+        <EmptyState
+          icon={Car}
+          title="Driver not found"
+          description="This driver may have been removed or the link is no longer valid."
+          action={<Link to="/drivers" className="btn-primary">Back to drivers</Link>}
+        />
       </div>
-    </div>;
+    );
   }
 
   const driverAssignments = assignments.filter(a => a.driverName === driver.name && a.driverPhone === driver.phone);
@@ -56,74 +65,124 @@ export default function DriverDetailPage() {
 
   return (
     <div className="space-y-6">
-      <button onClick={() => navigate(-1)} className="flex items-center gap-2 text-gray-400 hover:text-white">
-        <ArrowLeft className="w-4 h-4" /> Back
+      <button onClick={() => navigate(-1)} className="inline-flex items-center gap-2 text-sm text-ink-muted transition-colors hover:text-ink">
+        <ArrowLeft className="h-4 w-4" /> Back
       </button>
-      <div className="card">
-        <div className="flex flex-col md:flex-row md:items-start justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-full bg-teal-600/20 flex items-center justify-center">
-              <User className="w-8 h-8 text-teal-400" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold text-white">{driver.name}</h1>
-              <div className="flex flex-wrap items-center gap-2 mt-1">
-                <span className={driver.active ? 'badge-green' : 'badge-gray'}>{driver.active ? 'Active' : 'Inactive'}</span>
-                <span className="text-gray-400 text-sm">{driver.vehicle}</span>
-              </div>
-              <p className="text-gray-500 text-sm mt-1">{driver.plateNumber}</p>
-            </div>
-          </div>
-          <div className="flex md:flex-col gap-2">
-            <Link to="/drivers" className="btn-secondary inline-flex items-center gap-2 text-sm">
-              <Car className="w-4 h-4" /> All Drivers
+
+      <PageHeader
+        icon={User}
+        eyebrow="Driver profile"
+        title={driver.name}
+        description={`${driver.vehicle}${driver.plateNumber ? ` · ${driver.plateNumber}` : ''}`}
+        actions={
+          <>
+            <span className={driver.active ? 'badge-green' : 'badge-gray'}>
+              {driver.active ? 'Active' : 'Inactive'}
+            </span>
+            <Link to="/drivers" className="btn-secondary">
+              <Car className="h-4 w-4" /> All drivers
             </Link>
+          </>
+        }
+      />
+
+      <section className="grid grid-cols-2 gap-4 xl:grid-cols-4">
+        <StatCard label="Total rides" value={totalRides} icon={Car} tone="brand" />
+        <StatCard label="Completed" value={completedRides} icon={CheckCircle} tone="success" />
+        <StatCard label="Active rides" value={activeRides.length} icon={Clock} tone="warning" />
+        <StatCard label="Completion rate" value={`${completionRate}%`} icon={Star} tone="accent" />
+      </section>
+
+      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className="card">
+          <SectionHeader title="Performance" caption={`${completedRides} of ${totalRides} rides completed`} />
+          <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-brand-500 to-success-500 transition-all duration-500"
+              style={{ width: `${completionRate}%` }}
+            />
+          </div>
+          <div className="mt-2 flex justify-between font-display text-[10px] uppercase tracking-[0.14em] text-ink-subtle">
+            <span>Completion</span>
+            <span>{completionRate}%</span>
           </div>
         </div>
-      </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="card p-4 text-center"><Car className="w-6 h-6 text-teal-400 mx-auto mb-2" /><p className="text-2xl font-bold text-white">{totalRides}</p><p className="text-xs text-gray-400">Total Rides</p></div>
-        <div className="card p-4 text-center"><CheckCircle className="w-6 h-6 text-green-400 mx-auto mb-2" /><p className="text-2xl font-bold text-white">{completedRides}</p><p className="text-xs text-gray-400">Completed</p></div>
-        <div className="card p-4 text-center"><Clock className="w-6 h-6 text-yellow-400 mx-auto mb-2" /><p className="text-2xl font-bold text-white">{activeRides.length}</p><p className="text-xs text-gray-400">Active Rides</p></div>
-        <div className="card p-4 text-center"><Star className="w-6 h-6 text-purple-400 mx-auto mb-2" /><p className="text-2xl font-bold text-white">{completionRate}%</p><p className="text-xs text-gray-400">Completion Rate</p></div>
-      </div>
-
-      <div className="card">
-        <h2 className="text-lg font-semibold text-white mb-4">Performance Overview</h2>
-        <div className="w-full bg-navy-700 rounded-full h-3 mb-2">
-          <div
-            className="bg-gradient-to-r from-teal-500 to-green-400 h-3 rounded-full transition-all duration-500"
-            style={{ width: `${completionRate}%` }}
-          ></div>
-        </div>
-        <div className="flex justify-between text-xs text-gray-400">
-          <span>Progress</span>
-          <span>{completedRides} of {totalRides} trips completed</span>
-        </div>
-      </div>
-
-      <div className="card"><h2 className="text-lg font-semibold text-white mb-4">Driver Information</h2><div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div><label className="text-xs text-gray-500 uppercase">Phone</label><p className="text-white mt-1"><Phone className="w-4 h-4 text-gray-400 inline" /> {driver.phone}</p></div>
-        <div><label className="text-xs text-gray-500 uppercase">Vehicle</label><p className="text-white mt-1">{driver.vehicle}</p></div>
-        <div><label className="text-xs text-gray-500 uppercase">Plate Number</label><p className="text-white mt-1">{driver.plateNumber}</p></div>
-        <div><label className="text-xs text-gray-500 uppercase">Status</label><p className="text-white mt-1">{driver.active ? 'Active and available' : 'Inactive'}</p></div>
-      </div></div>
-
-      <div className="card"><h2 className="text-lg font-semibold text-white mb-4">Ride History ({totalRides})</h2>
-      {driverAssignments.length === 0 ? <div className="text-center py-8"><Car className="w-8 h-8 mx-auto text-gray-600 mb-2" /><p className="text-gray-500 text-sm">No ride history found</p></div> :
-        <div className="space-y-2">{driverAssignments.slice().reverse().map((a) => (
-          <div key={a.id} className="flex items-center justify-between p-3 rounded-lg bg-navy-700/30 border border-navy-600/30">
-            <div className="flex items-center gap-3">
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center ${a.status === 'completed' ? 'bg-green-500/20' : a.status === 'en_route' ? 'bg-yellow-500/20' : a.status === 'arrived' ? 'bg-blue-500/20' : a.status === 'assigned' ? 'bg-blue-500/20' : 'bg-red-500/20'}`}>
-                {a.status === 'completed' ? <CheckCircle className="w-4 h-4 text-green-400" /> : a.status === 'en_route' ? <MapPin className="w-4 h-4 text-yellow-400" /> : a.status === 'arrived' ? <Clock className="w-4 h-4 text-blue-400" /> : a.status === 'assigned' ? <Clock className="w-4 h-4 text-blue-400" /> : <XCircle className="w-4 h-4 text-red-400" />}
-              </div>
-              <div><p className="text-sm text-white font-medium">{a.travelerName || 'Traveler'}</p><p className="text-xs text-gray-400">{a.pickupLocation || ''} {a.eta ? `· ETA ${new Date(a.eta).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}</p></div>
+        <div className="card">
+          <SectionHeader title="Details" />
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
+              <dt className="micro-label mb-1">Phone</dt>
+              <dd className="flex items-center gap-1.5 text-sm text-ink">
+                <Phone className="h-3.5 w-3.5 text-ink-subtle" />
+                {driver.phone}
+              </dd>
             </div>
-            <span className={`text-xs px-2 py-1 rounded-full ${a.status === 'completed' ? 'badge-green' : a.status === 'assigned' ? 'badge-blue' : a.status === 'en_route' ? 'badge-yellow' : a.status === 'arrived' ? 'badge-blue' : 'badge-red'}`}>{a.status.replace('_', ' ')}</span>
+            <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
+              <dt className="micro-label mb-1">Vehicle</dt>
+              <dd className="truncate text-sm text-ink">{driver.vehicle}</dd>
+            </div>
+            <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
+              <dt className="micro-label mb-1">Plate number</dt>
+              <dd className="font-display text-sm tracking-wider text-ink">{driver.plateNumber}</dd>
+            </div>
+            <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
+              <dt className="micro-label mb-1">Availability</dt>
+              <dd className="text-sm text-ink">{driver.active ? 'Active and available' : 'Inactive'}</dd>
+            </div>
+          </dl>
+        </div>
+      </section>
+
+      <section>
+        <SectionHeader title="Ride history" caption={`${totalRides} record${totalRides === 1 ? '' : 's'}`} />
+        {driverAssignments.length === 0 ? (
+          <EmptyState icon={Car} title="No ride history" description="Rides assigned to this driver will be listed here." />
+        ) : (
+          <div className="card divide-y divide-white/[0.05] p-0">
+            {driverAssignments.slice().reverse().map((a) => (
+              <div key={a.id} className="flex items-center justify-between gap-3 p-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/[0.08] ${
+                    a.status === 'completed'
+                      ? 'bg-success-500/10 text-success-400'
+                      : a.status === 'cancelled'
+                        ? 'bg-danger-500/10 text-danger-400'
+                        : 'bg-brand-500/10 text-brand-300'
+                  }`}>
+                    {a.status === 'completed' ? (
+                      <CheckCircle className="h-4 w-4" />
+                    ) : a.status === 'cancelled' ? (
+                      <XCircle className="h-4 w-4" />
+                    ) : (
+                      <Clock className="h-4 w-4" />
+                    )}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-ink">{a.travelerName || 'Traveler'}</p>
+                    <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-ink-subtle">
+                      <MapPin className="h-3 w-3 shrink-0" />
+                      {a.pickupLocation || 'Pickup not recorded'}
+                      {a.eta ? ` · ETA ${new Date(a.eta).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <span className={`shrink-0 ${
+                  a.status === 'completed'
+                    ? 'badge-green'
+                    : a.status === 'cancelled'
+                      ? 'badge-red'
+                      : a.status === 'assigned'
+                        ? 'badge-blue'
+                        : 'badge-yellow'
+                }`}>
+                  {a.status.replace(/_/g, ' ')}
+                </span>
+              </div>
+            ))}
           </div>
-        ))}</div>}
-      </div>
+        )}
+      </section>
     </div>
   );
 }

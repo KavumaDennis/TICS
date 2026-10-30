@@ -41,6 +41,8 @@ import { googlePlacesAvailable } from './providers/config';
 import { WeekendEscapeIntelligence } from './WeekendEscapeIntelligence';
 import { DestinationCache } from './DestinationCache';
 import { ExploreService } from '@/src/modules/explore/services/ExploreService';
+import { FirestoreExploreRepository } from '@/src/modules/explore/services/firestore/FirestoreExploreRepository';
+import { isExploreFirestoreMode, logExploreSourceConfig } from '@/src/modules/explore/config/exploreConfig';
 import { withTimeoutFallback } from '@/src/modules/explore/utils/withTimeout';
 import { enrichExploreSections, enrichNearbyItems } from './DestinationImageService';
 
@@ -207,6 +209,181 @@ export const DiscoveryOrchestrator = {
   },
 
   /**
+   * 🔥 FIRESTORE-MODE DISCOVERY — the release path.
+   *
+   * Used whenever `EXPLORE_CONFIG.dataSource === 'firestore'`. It replaces the
+   * provider pipeline entirely:
+   *
+   *   ONE Firestore dataset load (cache-first → background refresh)
+   *        ↓
+   *   Trending · Popular · Weekend Escapes · Categories · Nearby
+   *   (all derived locally — no per-section Firestore query)
+   *
+   * Google Places and OpenStreetMap are NEVER contacted: no Overpass, no
+   * Nominatim, no Places API, no provider image lookup. If Firestore itself
+   * fails, FirestoreExploreRepository serves the persisted Firestore dataset —
+   * there is no API fallback and Explore is never empty because an API is down.
+   */
+  async discoverFromFirestore(options: DiscoveryOptions = {}): Promise<DiscoveryResult> {
+    const { location, radiusKm = 100 } = options;
+    const startedAt = Date.now();
+    const providersUsed: string[] = ['firestore'];
+    const firestoreUsed = true;
+
+    logExploreSourceConfig();
+
+    const hasLocation = isValidUserLocation(location?.lat, location?.lng);
+    const validLocation = hasLocation ? location : undefined;
+    const lat = validLocation?.lat;
+    const lng = validLocation?.lng;
+
+    console.log('[DiscoveryOrchestrator] ═══════════════════════════════════════');
+    console.log('[DiscoveryOrchestrator] 🔥 FIRESTORE-FIRST EXPLORE PIPELINE');
+    console.log(
+      `[DiscoveryOrchestrator] Location: ${hasLocation ? `${lat},${lng} (radius ${radiusKm}km)` : 'unavailable — location-independent sections only'}`
+    );
+    console.log('[DiscoveryOrchestrator] Google Places: DISABLED · OpenStreetMap: DISABLED');
+    console.log('[DiscoveryOrchestrator] ═══════════════════════════════════════');
+
+    // ── STEP 1: ONE dataset load ────────────────────────────────────────────
+    const ds = await FirestoreExploreRepository.load();
+    const diagnostics = FirestoreExploreRepository.getDiagnostics();
+    if (diagnostics) {
+      console.log(
+        '[FirestoreExplore]\n' +
+          `Destinations loaded: ${diagnostics.total}\n` +
+          `Destinations with images: ${diagnostics.withImages}\n` +
+          `Destinations missing images: ${diagnostics.missingImages}`
+      );
+      for (const missing of diagnostics.missingImagesList) {
+        console.log(
+          `[FirestoreExplore] Missing image:\ndestination="${missing.name}"\nid="${missing.id}"`
+        );
+      }
+    }
+
+    // Warm the shared in-memory destination cache so the Destination Detail
+    // screen and AI discovery resolve Firestore ids without a new read.
+    if (ds.destinations.length > 0) {
+      DestinationCache.setMany(ds.destinations);
+    }
+
+    // ── STEP 2: derive every section locally from the SAME dataset ──────────
+    const [trending, popular, weekendEscapes, categoriesResult] = await Promise.all([
+      FirestoreExploreRepository.getTrendingDestinations(20).catch(() => [] as Destination[]),
+      FirestoreExploreRepository.getPopularDestinations(20).catch(() => [] as Destination[]),
+      hasLocation
+        ? FirestoreExploreRepository.getWeekendEscapes(
+            { lat: lat as number, lng: lng as number },
+            { minKm: 5, maxKm: 300, limit: 12 }
+          ).catch(() => [] as WeekendEscape[])
+        : Promise.resolve([] as WeekendEscape[]),
+      withTimeoutFallback(
+        CategoryDiscoveryEngine.getCategories(lat ?? 0, lng ?? 0, radiusKm),
+        15_000,
+        'budget:categories',
+        { categories: [] as any, computedAt: Date.now() }
+      ),
+    ]);
+
+    let categories = categoriesResult?.categories ?? [];
+    if (categories.length === 0) {
+      console.warn('[DiscoveryOrchestrator] ⚠ Categories empty — using static default categories');
+      categories = getDefaultCategories();
+    } else {
+      providersUsed.push('category_engine');
+    }
+
+    // ── Nearby: Firestore destinations + LOCAL haversine distance ───────────
+    // nearestWhenEmpty: the dataset is globally sparse, so a user far from
+    // every destination would otherwise see an empty "Around You" section
+    // while Trending/Popular render fine. Fall back to the nearest
+    // destinations (honest distances) instead of rendering nothing.
+    let nearby: NearbyItem[] = [];
+    if (hasLocation) {
+      nearby = await withTimeoutFallback(
+        FirestoreExploreRepository.getNearby(
+          lat as number,
+          lng as number,
+          Math.max(radiusKm, 100),
+          20,
+          { nearestWhenEmpty: true }
+        ),
+        6_000,
+        'budget:nearby',
+        [] as NearbyItem[]
+      ).catch(() => [] as NearbyItem[]);
+      if (nearby.length > 0) providersUsed.push('firestore_nearby');
+    }
+
+    // ── Events: unchanged Ticketmaster pipeline (NOT Google Places / OSM) ───
+    let events: Event[] = [];
+    if (hasLocation) {
+      events = await withTimeoutFallback(
+        EventsProvider.getEvents(lat as number, lng as number, radiusKm),
+        6_000,
+        'budget:events',
+        { events: [] } as any
+      )
+        .then((r: any) => ((r?.events ?? []) as Event[]).slice(0, 20))
+        .catch(() => [] as Event[]);
+      if (events.length > 0) providersUsed.push('events_provider');
+    }
+
+    // ── Journey feed: derived from the Firestore dataset (no provider call) ─
+    const journeyFeed: JourneyFeedItem[] = await withTimeoutFallback(
+      FirestoreExploreRepository.getJourneyFeed(
+        hasLocation ? { lat: lat as number, lng: lng as number } : undefined,
+        12
+      ),
+      5_000,
+      'budget:feed',
+      [] as JourneyFeedItem[]
+    ).catch(() => [] as JourneyFeedItem[]);
+    if (journeyFeed.length > 0) providersUsed.push('firestore_feed');
+    // ── STEP 3: summary + diagnostics ───────────────────────────────────────
+    FirestoreExploreRepository.logSectionCounts({
+      trending: trending.length,
+      popular: popular.length,
+      weekendEscapes: weekendEscapes.length,
+      categories: categories.length,
+    });
+
+    logDiscoveryHealth({
+      locationAvailable: hasLocation,
+      lat,
+      lng,
+      nearbyCount: nearby.length,
+      trendingCount: trending.length,
+      popularCount: popular.length,
+      eventCount: events.length,
+      weekendCount: weekendEscapes.length,
+      feedCount: journeyFeed.length,
+      categoryCount: categories.length,
+      providersUsed,
+      firestoreUsed,
+      duplicateRequestsPrevented: discoveryMetrics.duplicatesPrevented,
+      orchestrationMs: Date.now() - startedAt,
+    });
+
+    console.log(
+      `[DiscoveryOrchestrator] 🔥 FIRESTORE: AUTHORITATIVE SOURCE — ${ds.destinations.length} destinations, served from ${ds.servedFrom}`
+    );
+
+    return {
+      categories,
+      trending,
+      popular,
+      events,
+      nearby,
+      weekendEscapes,
+      journeyFeed,
+      computedAt: Date.now(),
+      providersUsed,
+    };
+  },
+
+  /**
    * Main discovery method - API-first travel pipeline.
    * 
    * Key fixes:
@@ -219,6 +396,14 @@ export const DiscoveryOrchestrator = {
     const { location, radiusKm = 100 } = options;
     const providersUsed: string[] = [];
     let firestoreUsed = false;
+
+    // ── RELEASE SWITCH: Firestore is the authoritative Explore source ───────
+    // When `dataSource === 'firestore'` the provider pipeline below is not run
+    // at all — no Overpass, no Nominatim, no Google Places, no provider image
+    // lookup. Re-enable by setting EXPO_PUBLIC_TICS_EXPLORE_DATA_SOURCE=providers.
+    if (isExploreFirestoreMode()) {
+      return this.discoverFromFirestore(options);
+    }
 
     // ── Guard: valid location check (graceful degradation) ──────────────────
     // Uses the centralized validator: rejects (0,0) null-island sentinels and

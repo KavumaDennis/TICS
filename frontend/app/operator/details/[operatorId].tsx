@@ -1,0 +1,2 @@
+import TravelRequestOperatorDetailsScreen from '@/src/screens/operator/TravelRequestOperatorDetailsScreen';
+export default TravelRequestOperatorDetailsScreen;

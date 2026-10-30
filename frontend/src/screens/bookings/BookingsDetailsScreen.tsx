@@ -132,6 +132,7 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
         user?.name || user?.email || undefined,
       );
       await notifyOperatorAccepted(uid, selectedOp.name, tripId);
+      router.push(`/operator/describe-trip?tripId=${tripId}` as any);
       Alert.alert(
         'Operator Selected',
         `${selectedOp.name} will now manage your rides during this trip.`,
@@ -192,8 +193,9 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
           {operators.map((item) => {
             const isSelected = selectedOp?.id === item.id;
             const displayName = item.lodgeName || item.name;
-            const displayRating = item.averageRating || item.rating;
-            const displayTotalRatings = item.totalRatings;
+            const displayRating = item.averageRating ?? item.rating ?? null;
+            const hasRating = displayRating != null && displayRating > 0;
+            const displayTotalRatings = item.totalRatings ?? 0;
             return (
               <Pressable
                 key={item.id}
@@ -237,11 +239,19 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
                         </SafeText>
                       )}
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <StarRating rating={displayRating} />
-                        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11 }}>
-                          {displayRating?.toFixed(1) || 'N/A'}
-                          {displayTotalRatings != null && displayTotalRatings > 0 ? ` (${displayTotalRatings})` : ''}
-                        </SafeText>
+                        {hasRating ? (
+                          <>
+                            <StarRating rating={displayRating ?? undefined} />
+                            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11 }}>
+                              {displayRating!.toFixed(1)}
+                              {displayTotalRatings > 0 ? ` (${displayTotalRatings})` : ''}
+                            </SafeText>
+                          </>
+                        ) : (
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 11 }}>
+                            New operator · no reviews yet
+                          </SafeText>
+                        )}
                       </View>
                     </View>
                     {item.description ? (

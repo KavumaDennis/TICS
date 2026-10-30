@@ -34,6 +34,8 @@ import {
   ERROR_MESSAGES,
 } from '@/src/modules/explore/constants';
 import { ExploreService } from '@/src/modules/explore/services/ExploreService';
+import { FirestoreExploreRepository } from '@/src/modules/explore/services/firestore/FirestoreExploreRepository';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 
 /* ── API Key ──────────────────────────────────────────────────────────────── */
 
@@ -735,6 +737,111 @@ async function searchNearbyOsm(
   }
 }
 
+/* ── Firestore nearby (this release) ────────────────────────────────────────── */
+
+/**
+ * FIRESTORE NEARBY — the release path for Near Me / "Around You".
+ *
+ * Reads the canonical Firestore dataset through FirestoreExploreRepository,
+ * keeps only destinations with valid coordinates inside the radius, computes
+ * the distance locally (Haversine) and maps each one onto the existing
+ * NearbyPlace shape the Near Me UI already renders.
+ *
+ * Images come from the Firestore destination document (Firebase Storage URL);
+ * places without one keep the TICS fallback asset — no Places/OSM photo lookup.
+ */
+async function searchNearbyFirestore(
+  lat: number,
+  lng: number,
+  radiusMeters: number,
+  category?: NearMeCategory
+): Promise<NearbyPlace[]> {
+  const radiusKm = Math.max(1, Math.round(radiusMeters / 1000));
+  try {
+    // nearestWhenEmpty: when the user is farther than `radiusKm` from every
+    // destination (the dataset is globally sparse), serve the NEAREST
+    // destinations instead of an empty Near Me list — the distance filter in
+    // NearMeEngine then keeps them (it never blanks the whole list).
+    const items = await FirestoreExploreRepository.getNearby(lat, lng, radiusKm, 60, {
+      nearestWhenEmpty: true,
+    });
+    const userLocation: DestinationCoordinates = { lat, lng };
+
+    const places = items.map((item) => {
+      const distance = item.distance ?? calculateDistance(userLocation, item.coordinates);
+      const travelTime = estimateTravelTime(distance);
+      const tags = item.tags || [];
+      const mappedCategory = mapNearMeTagToCategory(tags, item.name);
+      const isOutdoor = ['parks', 'beaches', 'wildlife', 'attractions'].includes(mappedCategory);
+      const where = [item.name, item.description].filter(Boolean);
+
+      return {
+        id: item.destinationId || item.id,
+        placeId: item.destinationId || item.id,
+        name: item.name,
+        description: item.description || '',
+        category: mappedCategory,
+        googleTypes: [],
+        coordinates: item.coordinates,
+        address: '',
+        vicinity: '',
+        distance: Math.round(distance * 100) / 100,
+        travelTime,
+        rating: item.rating || 0,
+        reviewCount: item.reviewCount || 0,
+        priceLevel: item.priceLevel || 1,
+        imageUrl: item.imageUrl || '',
+        photoReferences: [],
+        openingHours: null,
+        businessStatus: 'OPERATIONAL',
+        phone: '',
+        website: '',
+        priceRange: '$',
+        tags: [...tags, ...where].filter(Boolean),
+        isOpen: true,
+        isFree: ['parks', 'beaches'].includes(mappedCategory),
+        isFamilyFriendly: true,
+        isIndoor: !isOutdoor,
+        isOutdoor,
+        isAccessible: ['museums', 'shopping', 'parks'].includes(mappedCategory),
+        popularity: item.rating || 0,
+        seasonScore: 0,
+        weatherScore: 0,
+        personalScore: 0,
+        events: [],
+      } as NearbyPlace;
+    });
+
+    // Category selector must be respected when the dataset can satisfy it —
+    // an over-narrow selector never blanks the screen.
+    if (category && category !== 'all') {
+      const matching = places.filter((p) => p.category === category);
+      if (matching.length > 0) return matching;
+    }
+
+    return places;
+  } catch (err) {
+    console.warn('[NearMeService] Firestore nearby failed:', err);
+    return [];
+  }
+}
+
+/** Map Firestore editorial categories/tags onto the Near Me category unions. */
+function mapNearMeTagToCategory(tags: string[], name: string): NearMeCategory {
+  const hay = `${tags.join(' ')} ${name}`.toLowerCase();
+  if (/beach|coast/.test(hay)) return 'beaches';
+  if (/wildlife|zoo|aquarium|safari/.test(hay)) return 'wildlife';
+  if (/park|nature|forest|garden|mountain|lake/.test(hay)) return 'parks';
+  if (/museum|culture|art|historic|monument/.test(hay)) return 'museums';
+  if (/restaurant|food|dining|cuisine/.test(hay)) return 'restaurants';
+  if (/cafe|coffee|bakery/.test(hay)) return 'cafes';
+  if (/bar|nightlife|club|pub/.test(hay)) return 'entertainment';
+  if (/hotel|resort|lodging|stay/.test(hay)) return 'hotels';
+  if (/shop|market|mall|bazaar/.test(hay)) return 'shopping';
+  if (/cinema|theater|theatre|entertainment|theme_park/.test(hay)) return 'entertainment';
+  return 'attractions';
+}
+
 /* ── Public API ───────────────────────────────────────────────────────────── */
 
 export const NearMeService = {
@@ -758,10 +865,20 @@ export const NearMeService = {
     const radius = options.radius ?? NEARBY_CONFIG.DEFAULT_RADIUS_KM * 1000;
     const userLocation: DestinationCoordinates = { lat, lng };
 
-    console.log('[DEBUG] Step 4: Google Places Nearby Search');
+    console.log('[DEBUG] Step 4: Near Me Search');
     console.log('[DEBUG] Coordinates:', lat, lng);
     console.log('[DEBUG] Radius:', radius);
     console.log('[DEBUG] Category:', options.category);
+
+    // ── FIRESTORE MODE (this release) ───────────────────────────────────────
+    // Near Me / "Around You" View All reads the Firestore destinations that
+    // carry valid coordinates and computes the distance locally. Neither
+    // Google Places nor OpenStreetMap is contacted.
+    if (isExploreFirestoreMode()) {
+      const firestorePlaces = await searchNearbyFirestore(lat, lng, radius, options.category);
+      console.log(`[NearMeService] Firestore nearby: ${firestorePlaces.length} places`);
+      return { places: firestorePlaces, nextPageToken: null, hasMore: false };
+    }
 
     // OSM-first: when Google Places is disabled/unavailable, use OpenStreetMap.
     if (!googlePlacesAvailable()) {
@@ -863,11 +980,76 @@ export const NearMeService = {
 
   /**
    * Get detailed information about a specific place.
+   *
+   * FIRESTORE MODE: the place id IS the Firestore destination id (every Near Me
+   * card in this release comes from the Firestore dataset), so details resolve
+   * from the canonical document. Google Places is never called.
    */
   async getPlaceDetails(
     placeId: string,
     userLocation: DestinationCoordinates
   ): Promise<NearbyPlace | null> {
+    if (isExploreFirestoreMode()) {
+      try {
+        const destination = await FirestoreExploreRepository.getDestinationById(
+          placeId.replace(/^escape_/, '')
+        );
+        if (!destination) return null;
+        const coords: DestinationCoordinates = {
+          lat: destination.coordinates?.lat ?? destination.latitude ?? 0,
+          lng: destination.coordinates?.lng ?? destination.longitude ?? 0,
+        };
+        const distance = calculateDistance(userLocation, coords);
+        const tags = [
+          ...(destination.rawCategories || []),
+          ...(destination.categories || []),
+        ];
+        const mappedCategory = mapNearMeTagToCategory(tags, destination.name);
+        return {
+          id: destination.id,
+          placeId: destination.id,
+          name: destination.name,
+          description: destination.description || '',
+          category: mappedCategory,
+          googleTypes: [],
+          coordinates: coords,
+          address: destination.address || '',
+          vicinity: [destination.city, destination.country].filter(Boolean).join(', '),
+          distance: Math.round(distance * 100) / 100,
+          travelTime: estimateTravelTime(distance),
+          rating: destination.rating || 0,
+          reviewCount: destination.reviewCount || 0,
+          priceLevel: 1,
+          imageUrl:
+            destination.coverImage ||
+            destination.imageUrls?.[0] ||
+            destination.images?.[0]?.url ||
+            '',
+          photoReferences: [],
+          openingHours: null,
+          businessStatus: 'OPERATIONAL',
+          phone: '',
+          website: '',
+          priceRange: '$',
+          tags,
+          isOpen: true,
+          isFree: ['parks', 'beaches'].includes(mappedCategory),
+          isFamilyFriendly: true,
+          isIndoor: false,
+          isOutdoor: true,
+          isAccessible: true,
+          popularity: destination.rating || 0,
+          seasonScore: 0,
+          weatherScore: 0,
+          personalScore: 0,
+          events: [],
+        } as NearbyPlace;
+      } catch (err) {
+        console.warn('[NearMeService] Firestore place details failed:', err);
+        return null;
+      }
+    }
+
     try {
       const detail = await fetchGooglePlaceDetails(placeId);
       if (!detail) return null;
@@ -908,6 +1090,34 @@ export const NearMeService = {
     lat: number,
     lng: number
   ): Promise<ReverseGeocodeResult> {
+    // ── FIRESTORE MODE (this release) ───────────────────────────────────────
+    // The location label is derived from the nearest Firestore destination
+    // instead of a Google Geocoding / Nominatim reverse-geocode request.
+    // nearestWhenEmpty: when no destination is within 200km (sparse global
+    // dataset) the NEAREST destination labels the location rather than
+    // falling back to raw "0.3476, 32.5825" coordinate strings.
+    if (isExploreFirestoreMode()) {
+      try {
+        const nearest = await FirestoreExploreRepository.getNearby(lat, lng, 200, 1, {
+          nearestWhenEmpty: true,
+        });
+        const hit = nearest[0];
+        if (hit) {
+          const destination = await FirestoreExploreRepository.getDestinationById(hit.id);
+          const city = destination?.city || '';
+          const country = destination?.country || '';
+          const countryCode = destination?.countryCode || undefined;
+          if (city || country) {
+            console.log(`[NearMeService] Firestore location label: ${city}, ${country}`);
+            return { city: city || `${lat.toFixed(4)}`, country: country || `${lng.toFixed(4)}`, countryCode };
+          }
+        }
+      } catch (err) {
+        console.warn('[NearMeService] Firestore location info failed:', err);
+      }
+      return { city: `${lat.toFixed(4)}`, country: `${lng.toFixed(4)}` };
+    }
+
     return reverseGeocode(lat, lng);
   },
 

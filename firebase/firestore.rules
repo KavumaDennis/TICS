@@ -520,6 +520,124 @@ service cloud.firestore {
       allow write: if isOperator();
     }
 
+    /* Travel Requests (mobile Describe-Your-Trip workflow) */
+
+    match /travelRequests/{docId} {
+      allow read: if isSignedIn()
+        && (
+          resource.data.travelerId == request.auth.uid
+          || (resource.data.operatorId == request.auth.uid && isOperator())
+        );
+
+      allow create: if isSignedIn()
+        && request.auth.uid == request.resource.data.travelerId
+        && request.resource.data.status == 'pending';
+
+      allow update: if isSignedIn()
+        && (
+          // Traveler: may cancel an open request, or confirm an accepted proposal
+          (request.auth.uid == resource.data.travelerId
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && (
+              (request.resource.data.status == 'cancelled'
+                && resource.data.status in ['pending', 'accepted'])
+              || (request.resource.data.status == 'confirmed'
+                && resource.data.status == 'accepted')
+            ))
+          // Operator: may only respond to a request that is still pending
+          || (request.auth.uid == resource.data.operatorId && isOperator()
+            && resource.data.status == 'pending'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'operatorResponse', 'updatedAt'])
+            && request.resource.data.status in ['accepted', 'declined'])
+        );
+
+      allow delete: if false;
+    }
+
+    /* Ride history (written by traveler app on ride completion, read by operator portal) */
+
+    match /rides/{docId} {
+      allow read: if isSignedIn()
+        && (
+          resource.data.travelerId == request.auth.uid
+          || (resource.data.operatorId == request.auth.uid && isOperator())
+        );
+
+      allow create: if isSignedIn()
+        && request.auth.uid == request.resource.data.travelerId;
+
+      allow update: if isSignedIn()
+        && (
+          request.auth.uid == resource.data.travelerId
+          || (request.auth.uid == resource.data.operatorId && isOperator())
+        );
+
+      allow delete: if false;
+    }
+
+    /* ── Recovery Plans (traveler trip recovery, shared with operator portal) ──
+       One plan per trip: doc id == tripId.
+       - Traveler owns the plan lifecycle (create, actions, status, assistance).
+       - Operator may only add an operatorResponse note; status is untouched.
+       - Terminal states (completed/dismissed) cannot be re-opened. */
+
+    match /recoveryPlans/{tripId} {
+      allow read: if isSignedIn()
+        && (
+          resource.data.travelerId == request.auth.uid
+          || (resource.data.operatorId == request.auth.uid && isOperator())
+        );
+
+      allow create: if isSignedIn()
+        && request.auth.uid == request.resource.data.travelerId
+        && request.resource.data.status == 'active'
+        && request.resource.data.tripId == tripId
+        && ownsTrip(tripId);
+
+      allow update: if isSignedIn()
+        && (
+          // Traveler: action check-offs, status transitions, assistance message
+          (request.auth.uid == resource.data.travelerId
+            && (
+              // Action completion only (no status change)
+              (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['actions', 'updatedAt'])
+                && request.resource.data.status == resource.data.status)
+              // Status transition, possibly with an assistance message
+              || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'assistanceMessage', 'updatedAt'])
+                && (
+                  (request.resource.data.status == 'accepted'
+                    && resource.data.status in ['active', 'assistance_requested'])
+                  || (request.resource.data.status == 'assistance_requested'
+                    && resource.data.status in ['active', 'accepted'])
+                  || (request.resource.data.status == 'completed'
+                    && resource.data.status == 'accepted')
+                  || (request.resource.data.status == 'dismissed'
+                    && resource.data.status in ['active', 'accepted', 'assistance_requested'])
+                  || (request.resource.data.status == 'active'
+                    && resource.data.status == 'assistance_requested')
+                ))
+              // Plan refresh: a subsequent disruption supersedes the current
+              // plan. Previous state must be archived in `history`; only
+              // allowed when the disruption TYPE actually changed (covers both
+              // mid-trip supersede and terminal re-activation) — same-type
+              // rewrites and bare status flips are rejected.
+              || (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                    'disruption', 'actions', 'newETA', 'summary', 'status',
+                    'assistanceMessage', 'operatorResponse', 'history', 'updatedAt'
+                  ])
+                && request.resource.data.status == 'active'
+                && request.resource.data.travelerId == resource.data.travelerId
+                && request.resource.data.disruption.type != resource.data.disruption.type)
+            ))
+          // Operator: response note only — never status or actions
+          || (request.auth.uid == resource.data.operatorId && isOperator()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['operatorResponse', 'updatedAt'])
+            && request.resource.data.status == resource.data.status)
+        );
+
+      allow delete: if false;
+    }
+
     /* ── Catch All ────────────────────────────────────────────────── */
 
     match /{document=**} {

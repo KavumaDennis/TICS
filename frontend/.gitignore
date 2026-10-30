@@ -44,3 +44,4 @@ app-example
 
 android/build/
 android/.gradle/
+serviceAccountKey.json

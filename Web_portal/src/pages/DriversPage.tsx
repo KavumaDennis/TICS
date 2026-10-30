@@ -1,19 +1,22 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Car,
   User,
   Phone,
   Plus,
-  CheckCircle,
-  XCircle,
   Loader2,
   Trash2,
+  ArrowRight,
+  Power,
+  PowerOff,
 } from 'lucide-react';
 import { collection, onSnapshot, addDoc, deleteDoc, doc, updateDoc, serverTimestamp, query, where } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
 import { useAuthStore } from '../store/authStore';
 import type { DriverDoc } from '../types';
+import PageHeader from '../components/ui/PageHeader';
+import EmptyState from '../components/ui/EmptyState';
 
 export default function DriversPage() {
   const [drivers, setDrivers] = useState<(DriverDoc & { id: string })[]>([]);
@@ -24,7 +27,6 @@ export default function DriversPage() {
   const [vehicle, setVehicle] = useState('');
   const [plateNumber, setPlateNumber] = useState('');
   const [saving, setSaving] = useState(false);
-  const navigate = useNavigate();
   const { operator } = useAuthStore();
 
   useEffect(() => {
@@ -86,30 +88,38 @@ export default function DriversPage() {
     }
   };
 
+  const activeCount = useMemo(() => drivers.filter((d) => d.active).length, [drivers]);
+
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-white">Drivers</h1>
-          <p className="text-gray-400 mt-1">Manage your pickup drivers and vehicles</p>
-        </div>
-        <button
-          onClick={() => setShowForm(!showForm)}
-          className="btn-primary flex items-center gap-2"
-        >
-          <Plus className="w-4 h-4" />
-          Add Driver
-        </button>
-      </div>
+      <PageHeader
+        icon={Car}
+        eyebrow="Fleet"
+        title="Drivers"
+        description="Manage the drivers and vehicles available for your pickups and transfers."
+        actions={
+          <>
+            <span className={activeCount > 0 ? 'badge-green' : 'badge-gray'}>{activeCount} active</span>
+            <button onClick={() => setShowForm(!showForm)} className="btn-primary" aria-expanded={showForm}>
+              <Plus className="h-4 w-4" />
+              Add driver
+            </button>
+          </>
+        }
+      />
 
       {/* Add Driver Form */}
       {showForm && (
-        <div className="card">
-          <h2 className="text-white font-semibold mb-4">New Driver</h2>
-          <form onSubmit={handleAdd} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <section className="panel animate-fade-up">
+          <h2 className="section-title mb-1">New driver</h2>
+          <p className="mb-5 text-sm text-ink-muted">Drivers you add become available for assignment right away.</p>
+          <form onSubmit={handleAdd} className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1">Driver Name</label>
+              <label htmlFor="driver-name" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                Driver name
+              </label>
               <input
+                id="driver-name"
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -119,19 +129,25 @@ export default function DriversPage() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1">Phone Number</label>
+              <label htmlFor="driver-phone" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                Phone number
+              </label>
               <input
+                id="driver-phone"
                 type="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="+250 78x xxx xxx"
+                placeholder="+256 7xx xxx xxx"
                 className="input-field"
                 required
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1">Vehicle</label>
+              <label htmlFor="driver-vehicle" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                Vehicle
+              </label>
               <input
+                id="driver-vehicle"
                 type="text"
                 value={vehicle}
                 onChange={(e) => setVehicle(e.target.value)}
@@ -141,93 +157,103 @@ export default function DriversPage() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1">Plate Number</label>
+              <label htmlFor="driver-plate" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                Plate number
+              </label>
               <input
+                id="driver-plate"
                 type="text"
                 value={plateNumber}
                 onChange={(e) => setPlateNumber(e.target.value)}
-                placeholder="e.g. RAB 123 A"
+                placeholder="e.g. UBK 123 A"
                 className="input-field"
                 required
               />
             </div>
-            <div className="md:col-span-2 flex gap-3">
-              <button type="submit" disabled={saving} className="btn-primary flex items-center gap-2">
-                {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                {saving ? 'Saving...' : 'Save Driver'}
+            <div className="flex gap-2 md:col-span-2">
+              <button type="submit" disabled={saving} className="btn-primary">
+                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                {saving ? 'Saving…' : 'Save driver'}
               </button>
               <button type="button" onClick={() => setShowForm(false)} className="btn-secondary">
                 Cancel
               </button>
             </div>
           </form>
-        </div>
+        </section>
       )}
 
       {/* Drivers List */}
       {loading ? (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="w-8 h-8 text-teal-400 animate-spin" />
+        <div className="flex items-center justify-center py-16">
+          <Loader2 className="h-7 w-7 animate-spin text-brand-400" />
         </div>
       ) : drivers.length === 0 ? (
-        <div className="card text-center py-12">
-          <Car className="w-12 h-12 mx-auto text-gray-600 mb-3" />
-          <p className="text-gray-400">No drivers registered yet</p>
-          <button onClick={() => setShowForm(true)} className="btn-primary mt-4 inline-flex items-center gap-2">
-            <Plus className="w-4 h-4" /> Add Your First Driver
-          </button>
-        </div>
+        <EmptyState
+          icon={Car}
+          title="No drivers yet"
+          description="Add your first driver so you can assign pickups and transfers to your fleet."
+          action={
+            <button onClick={() => setShowForm(true)} className="btn-primary">
+              <Plus className="h-4 w-4" /> Add your first driver
+            </button>
+          }
+        />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {drivers.map((driver) => (
-            <div
-              key={driver.id}
-              onClick={() => navigate(`/drivers/${driver.id}`)}
-              className={`card-hover cursor-pointer ${!driver.active ? 'opacity-60' : ''}`}
-            >
-              <div className="flex items-start justify-between mb-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-navy-700 flex items-center justify-center">
-                    <User className="w-5 h-5 text-gray-400" />
-                  </div>
-                  <div>
-                    <h3 className="text-white font-medium">{driver.name}</h3>
-                    <span className={driver.active ? 'badge-green' : 'badge-gray'}>
+            <article key={driver.id} className={`card flex flex-col ${driver.active ? '' : 'opacity-75'}`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-navy-800/70 text-ink-subtle">
+                    <User className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <h2 className="truncate text-sm font-semibold text-ink">{driver.name}</h2>
+                    <span className={`${driver.active ? 'badge-green' : 'badge-gray'} mt-1`}>
                       {driver.active ? 'Active' : 'Inactive'}
                     </span>
                   </div>
                 </div>
                 <button
-                  onClick={(e) => { e.stopPropagation(); handleDelete(driver.id); }}
-                  className="p-1.5 text-gray-500 hover:text-red-400 rounded-lg hover:bg-red-500/10 transition-all"
+                  onClick={() => handleDelete(driver.id)}
+                  aria-label={`Remove ${driver.name}`}
+                  className="rounded-full p-2 text-ink-subtle transition-colors hover:bg-danger-500/10 hover:text-danger-400"
                 >
-                  <Trash2 className="w-4 h-4" />
+                  <Trash2 className="h-4 w-4" />
                 </button>
               </div>
 
-              <div className="space-y-2 text-sm">
-                <div className="flex items-center gap-2 text-gray-400">
-                  <Phone className="w-3.5 h-3.5" />
-                  <span>{driver.phone}</span>
-                </div>
-                <div className="flex items-center gap-2 text-gray-400">
-                  <Car className="w-3.5 h-3.5" />
-                  <span>{driver.vehicle}</span>
-                </div>
-                <p className="text-gray-500 text-xs ml-5">{driver.plateNumber}</p>
+              <div className="mt-4 space-y-2 border-t border-white/[0.06] pt-4 text-sm">
+                <p className="flex items-center gap-2.5 text-ink-muted">
+                  <Phone className="h-4 w-4 shrink-0 text-ink-subtle" />
+                  <span className="truncate">{driver.phone}</span>
+                </p>
+                <p className="flex items-center gap-2.5 text-ink-muted">
+                  <Car className="h-4 w-4 shrink-0 text-brand-300" />
+                  <span className="truncate">{driver.vehicle}</span>
+                </p>
+                <p className="ml-[26px] font-display text-xs tracking-wider text-ink-subtle">{driver.plateNumber}</p>
               </div>
 
-              <button
-                onClick={(e) => { e.stopPropagation(); toggleActive(driver); }}
-                className={`mt-3 w-full py-2 rounded-full text-sm font-medium transition-all ${
-                  driver.active
-                    ? 'bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500/20'
-                    : 'bg-green-500/10 text-green-400 hover:bg-green-500/20'
-                }`}
-              >
-                {driver.active ? 'Deactivate' : 'Activate'}
-              </button>
-            </div>
+              <div className="mt-4 flex items-center gap-2 border-t border-white/[0.06] pt-4">
+                <Link to={`/drivers/${driver.id}`} className="btn-secondary flex-1 px-3 py-2 text-xs">
+                  Details
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+                <button
+                  onClick={() => toggleActive(driver)}
+                  className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-xs font-medium transition-colors ${
+                    driver.active
+                      ? 'border-warning-500/25 bg-warning-500/10 text-warning-400 hover:bg-warning-500/20'
+                      : 'border-success-500/25 bg-success-500/10 text-success-400 hover:bg-success-500/20'
+                  }`}
+                >
+                  {driver.active ? <PowerOff className="h-3.5 w-3.5" /> : <Power className="h-3.5 w-3.5" />}
+                  {driver.active ? 'Deactivate' : 'Activate'}
+                </button>
+              </div>
+            </article>
           ))}
         </div>
       )}

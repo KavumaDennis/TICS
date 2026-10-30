@@ -1,7 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { Animated, Pressable, Text, View } from 'react-native';
+import {
+  Animated,
+  Easing,
+  Pressable,
+  StyleSheet,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 
 import ScreenBackground from '@/src/components/ScreenBackground';
@@ -116,15 +123,29 @@ export default function AddYourTripScreen() {
   );
 }
 
-/* ── Travel carousel with smooth fade animation (same as onboarding) ───────── */
+/* ── Travel carousel with crossfade + Ken Burns animation ─────────────────── */
 
 const SLIDE_DURATION = 6000;
+const CROSSFADE_MS = 900;
+const KEN_BURNS_MS = SLIDE_DURATION + 1200;
+const DOT_SIZE = 5;
+const DOT_SLOT = 18; // width of the sliding active pill
+const DOT_GAP = 6;
+const DOT_PITCH = DOT_SLOT + DOT_GAP;
 
 function AssetCarousel() {
   const [slides, setSlides] = useState<TravelImage[]>([]);
   const [loading, setLoading] = useState(true);
-  const [bgIndex, setBgIndex] = useState(0);
-  const fadeAnim = useRef(new Animated.Value(1)).current;
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [outgoingIndex, setOutgoingIndex] = useState<number | null>(null);
+  const fade = useRef(new Animated.Value(1)).current;
+  const dotOffset = useRef(new Animated.Value(0)).current;
+  const activeIndexRef = useRef(0);
+  const slidesRef = useRef<TravelImage[]>([]);
+  const outgoingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => { activeIndexRef.current = activeIndex; }, [activeIndex]);
+  useEffect(() => { slidesRef.current = slides; }, [slides]);
 
   // Fetch travel images from Pexels API on mount
   useEffect(() => {
@@ -145,27 +166,58 @@ function AssetCarousel() {
     return () => { cancelled = true; };
   }, []);
 
-  // Auto-advance slides with smooth fade (same as onboarding)
+  // Crossfade to a slide: the previous image fades out while the next
+  // fades in, so there is never a blank frame between transitions.
+  const goToSlide = useCallback((next: number) => {
+    const total = slidesRef.current.length;
+    if (total < 2) return;
+
+    const target = ((next % total) + total) % total;
+    if (target === activeIndexRef.current) return;
+
+    setOutgoingIndex(activeIndexRef.current);
+    setActiveIndex(target);
+
+    fade.stopAnimation();
+    fade.setValue(0);
+    Animated.timing(fade, {
+      toValue: 1,
+      duration: CROSSFADE_MS,
+      easing: Easing.inOut(Easing.ease),
+      useNativeDriver: true,
+    }).start();
+
+    Animated.spring(dotOffset, {
+      toValue: target * DOT_PITCH,
+      useNativeDriver: true,
+      friction: 9,
+      tension: 70,
+    }).start();
+
+    if (outgoingTimer.current) clearTimeout(outgoingTimer.current);
+    outgoingTimer.current = setTimeout(() => setOutgoingIndex(null), CROSSFADE_MS + 60);
+  }, [fade, dotOffset]);
+
+  // Auto-advance; the timer restarts after every slide change (including taps)
   useEffect(() => {
-    if (slides.length === 0) return;
+    if (slides.length < 2) return;
+    const timer = setTimeout(() => goToSlide(activeIndexRef.current + 1), SLIDE_DURATION);
+    return () => clearTimeout(timer);
+  }, [activeIndex, slides.length, goToSlide]);
 
-    const interval = setInterval(() => {
-      Animated.timing(fadeAnim, {
-        toValue: 0,
-        duration: 800,
-        useNativeDriver: true,
-      }).start(() => {
-        setBgIndex((prev) => (prev + 1) % slides.length);
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration: 1500,
-          useNativeDriver: true,
-        }).start();
-      });
-    }, SLIDE_DURATION);
+  // Keep the index valid if the slide list ever changes underneath us
+  useEffect(() => {
+    if (slides.length > 0 && activeIndex >= slides.length) {
+      setActiveIndex(0);
+      setOutgoingIndex(null);
+      fade.setValue(1);
+      dotOffset.setValue(0);
+    }
+  }, [slides.length, activeIndex, fade, dotOffset]);
 
-    return () => clearInterval(interval);
-  }, [slides.length]);
+  useEffect(() => () => {
+    if (outgoingTimer.current) clearTimeout(outgoingTimer.current);
+  }, []);
 
   // Loading skeleton
   if (loading || slides.length === 0) {
@@ -175,6 +227,8 @@ function AssetCarousel() {
       </View>
     );
   }
+
+  const outgoingSlide = outgoingIndex != null ? slides[outgoingIndex] : null;
 
   return (
     <View style={{ marginBottom: 12, flex: 1 }}>
@@ -186,16 +240,33 @@ function AssetCarousel() {
         }}
         className='rounded-4xl'
       >
-        {/* Animated background image slider (same as onboarding) */}
-        <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: fadeAnim }}>
-          <Image
-            source={{ uri: slides[bgIndex].url }}
-            contentFit="cover"
-            style={{ width: '100%', height: '100%' }}
+        {/* Outgoing layer: fades away while the new slide fades in */}
+        {outgoingSlide ? (
+          <SlideLayer
+            key={`slide-${outgoingIndex}`}
+            uri={outgoingSlide.url}
+            style={{
+              opacity: fade.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
+            }}
           />
-        </Animated.View>
+        ) : null}
 
-        {/* Overlaid dot indicators */}
+        {/* Active layer */}
+        <SlideLayer
+          key={`slide-${activeIndex}`}
+          uri={slides[activeIndex].url}
+          style={{ opacity: fade }}
+        />
+
+        {/* Tap anywhere on the image to advance */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Next travel image"
+          onPress={() => goToSlide(activeIndexRef.current + 1)}
+          style={StyleSheet.absoluteFill}
+        />
+
+        {/* Overlaid dot indicators with a sliding pill */}
         <View
           style={{
             position: 'absolute',
@@ -206,18 +277,41 @@ function AssetCarousel() {
             zIndex: 10,
           }}
         >
-          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+          <View style={{ flexDirection: 'row', gap: DOT_GAP, alignItems: 'center' }}>
             {slides.map((_, i) => (
               <View
                 key={i}
                 style={{
-                  width: i === bgIndex ? 18 : 5,
-                  height: 5,
-                  borderRadius: 3,
-                  backgroundColor: i === bgIndex ? '#ffffff' : 'rgba(255,255,255,0.5)',
+                  width: DOT_SLOT,
+                  height: DOT_SIZE,
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
-              />
+              >
+                <View
+                  style={{
+                    width: DOT_SIZE,
+                    height: DOT_SIZE,
+                    borderRadius: DOT_SIZE / 2,
+                    backgroundColor: 'rgba(255,255,255,0.45)',
+                    opacity: i === activeIndex ? 0 : 1,
+                  }}
+                />
+              </View>
             ))}
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                width: DOT_SLOT,
+                height: DOT_SIZE,
+                borderRadius: DOT_SIZE / 2,
+                backgroundColor: '#ffffff',
+                transform: [{ translateX: dotOffset }],
+              }}
+            />
           </View>
         </View>
 
@@ -225,12 +319,56 @@ function AssetCarousel() {
         <LinearGradient
           colors={['transparent', 'rgba(59,130,246,0.25)', 'rgba(139,92,246,0.15)', 'rgba(10,11,30,0.55)']}
           style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 100 }}
+          pointerEvents="none"
         />
         <LinearGradient
           colors={['rgba(59,130,246,0.15)', 'transparent']}
           style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 60 }}
+          pointerEvents="none"
         />
       </View>
     </View>
+  );
+}
+
+/** One carousel image with a slow Ken Burns zoom that runs while mounted. */
+function SlideLayer({
+  uri,
+  style,
+}: {
+  uri: string;
+  style: { opacity: Animated.Value | Animated.AnimatedInterpolation<number> };
+}) {
+  const zoom = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const animation = Animated.timing(zoom, {
+      toValue: 1,
+      duration: KEN_BURNS_MS,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: true,
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [zoom]);
+
+  const animatedStyle: Animated.WithAnimatedValue<ViewStyle> = {
+    ...style,
+    transform: [
+      {
+        scale: zoom.interpolate({ inputRange: [0, 1], outputRange: [1.05, 1.16] }),
+      },
+    ],
+  };
+
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, animatedStyle]}>
+      <Image
+        source={{ uri }}
+        contentFit="cover"
+        transition={300}
+        style={{ width: '100%', height: '100%' }}
+      />
+    </Animated.View>
   );
 }

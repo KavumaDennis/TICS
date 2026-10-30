@@ -12,12 +12,12 @@ import {
   Alert,
   Dimensions,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   Text,
   View,
 } from 'react-native';
-import MapView, { Marker, Polyline, PROVIDER_GOOGLE } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -44,8 +44,26 @@ import type { TravelerLocation } from '@/src/services/LocationService';
 import type { DirectionResult } from '@/src/services/DirectionsService';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { MapErrorBoundary } from '@/src/components/MapErrorBoundary';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+
+// Native maps is loaded lazily: a static import crashes the whole screen (and
+// therefore the app) on web and in builds where the native module is missing.
+let MapView: any = null;
+let Marker: any = null;
+let Polyline: any = null;
+if (Platform.OS !== 'web') {
+  try {
+    const Maps = require('react-native-maps');
+    MapView = Maps.default;
+    Marker = Maps.Marker;
+    Polyline = Maps.Polyline;
+  } catch (error) {
+    console.warn('[RideTracking] react-native-maps unavailable:', error);
+  }
+}
+
 const ARRIVAL_THRESHOLD_METERS = 30;
 const LOCATION_UPDATE_INTERVAL = 4000;
 const ROUTE_REFRESH_DISTANCE = 100;
@@ -103,7 +121,7 @@ export default function RideTrackingScreen() {
   const [progress, setProgress] = useState(0);
   const [showInfoOverlay, setShowInfoOverlay] = useState(true);
 
-  const mapRef = useRef<MapView>(null);
+  const mapRef = useRef<any>(null);
   const locationSubRef = useRef<boolean>(false);
   const destLatRef = useRef<number | null>(null);
   const destLngRef = useRef<number | null>(null);
@@ -429,55 +447,84 @@ export default function RideTrackingScreen() {
         </View>
       )}
 
-      {/* Map - always render */}
-      <MapView
-        ref={mapRef}
-        provider={PROVIDER_GOOGLE}
-        style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT }}
-        initialRegion={initialRegion}
-        showsUserLocation={showMarkers}
-        followsUserLocation={showMarkers}
-        showsCompass
-        rotateEnabled
-        showsTraffic
-      >
-        {/* Destination marker - always show when assignment data exists */}
-        {showMarkers && (
-          <Marker
-            coordinate={
-              assignment?.destinationLat && assignment?.destinationLng
-                ? { latitude: assignment.destinationLat, longitude: assignment.destinationLng }
-                : { latitude: initialRegion.latitude + 0.01, longitude: initialRegion.longitude + 0.01 }
-            }
-            title="Drop-off"
-            description={assignment?.destination || 'Arranged location'}
-            pinColor="#8B5CF6"
-          />
-        )}
-        
-        {/* Origin marker (current location detected by GPS) */}
-        {currentLoc && showMarkers && (
-          <Marker
-            coordinate={{
-              latitude: currentLoc.latitude,
-              longitude: currentLoc.longitude,
-            }}
-            title="Your Location"
-            description="Current position"
-            pinColor="#3B82F6"
-          />
-        )}
-        
-        {/* Route polyline with dashed pattern to show journey waypoints */}
-        {route?.polylinePoints && route.polylinePoints.length > 1 && (
-          <Polyline
-            coordinates={route.polylinePoints}
-            strokeColor="#8B5CF6"
-            strokeWidth={5}
-            lineDashPattern={[8, 12]} // Creates dashed line effect: 8px dash, 12px gap
-          />
-        )}
-      </MapView>
+      {/* Map - render the native view only when the module loaded */}
+      {MapView ? (
+        <MapErrorBoundary>
+          <MapView
+            ref={mapRef}
+            style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT }}
+            initialRegion={initialRegion}
+            showsUserLocation={showMarkers}
+            followsUserLocation={showMarkers}
+            showsCompass
+            rotateEnabled
+            showsTraffic
+          >
+            {/* Destination marker - always show when assignment data exists */}
+            {showMarkers && (
+              <Marker
+                coordinate={
+                  assignment?.destinationLat && assignment?.destinationLng
+                    ? { latitude: assignment.destinationLat, longitude: assignment.destinationLng }
+                    : { latitude: initialRegion.latitude + 0.01, longitude: initialRegion.longitude + 0.01 }
+                }
+                title="Drop-off"
+                description={assignment?.destination || 'Arranged location'}
+                pinColor="#8B5CF6"
+              />
+            )}
+
+            {/* Origin marker (current location detected by GPS) */}
+            {currentLoc && showMarkers && (
+              <Marker
+                coordinate={{
+                  latitude: currentLoc.latitude,
+                  longitude: currentLoc.longitude,
+                }}
+                title="Your Location"
+                description="Current position"
+                pinColor="#3B82F6"
+              />
+            )}
+
+            {/* Route polyline with dashed pattern to show journey waypoints */}
+            {route?.polylinePoints && route.polylinePoints.length > 1 && (
+              <Polyline
+                coordinates={route.polylinePoints}
+                strokeColor="#8B5CF6"
+                strokeWidth={5}
+                lineDashPattern={[8, 12]} // Creates dashed line effect: 8px dash, 12px gap
+              />
+            )}
+          </MapView>
+        </MapErrorBoundary>
+      ) : (
+        <View
+          style={{
+            width: SCREEN_WIDTH,
+            height: SCREEN_HEIGHT,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: '#121332',
+            gap: 10,
+            paddingHorizontal: 32,
+          }}
+        >
+          <Ionicons name="map-outline" size={44} color="rgba(150,199,179,0.7)" />
+          <SafeText
+            style={{ fontFamily: 'ShareTech_400Regular' }}
+            className="text-tics-text text-[15px] text-center"
+          >
+            Live map unavailable
+          </SafeText>
+          <SafeText
+            style={{ fontFamily: 'ShareTech_400Regular' }}
+            className="text-tics-muted text-[11px] text-center leading-4"
+          >
+            Your ride status, driver details and ETA are still updating below.
+          </SafeText>
+        </View>
+      )}
 
       {/* Top bar */}
       <View style={{ position: 'absolute', top: insets.top + 8, left: 8, right: 8, flexDirection: 'row', justifyContent: 'space-between', zIndex: 10 }}>

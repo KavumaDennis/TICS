@@ -1,0 +1,601 @@
+/**
+ * TripDescriptionScreen.tsx
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Step 1 of the traveler workflow: "Tell us about your trip".
+ *
+ * Collects destination, travel dates, traveler count, trip type, required
+ * services, optional budget + currency, and optional extra notes, then hands
+ * off to the operator matching screen.
+ *
+ * The draft lives in useTripRequestStore, so values survive back/forward
+ * navigation between flow steps. Destination search uses the existing
+ * Firestore destinations dataset (SearchService.searchFirestoreDestinations)
+ * — no external API is required, and free-text entry is always available.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+
+import { AntDesign, Ionicons } from '@expo/vector-icons';
+import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  TextInput,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import PersistentTabBar from '@/src/components/PersistentTabBar';
+import ProgressTracker from '@/src/components/ProgressTracker';
+import { SafeText } from '@/src/components/responsive/SafeText';
+import { SearchService } from '@/src/modules/explore/services/SearchService';
+import type { SearchResult } from '@/src/modules/explore/types';
+import { getDestinationByName } from '@/src/services/DestinationsService';
+import { useTripRequestStore } from '@/src/store/tripRequestStore';
+import { useTripStore } from '@/src/store/tripStore';
+import {
+  CURRENCIES,
+  MAX_TRAVELERS,
+  NOTES_MAX_LENGTH,
+  TRIP_SERVICES,
+  TRIP_TYPES,
+  type TripDescriptionErrors,
+} from '@/src/firebase/travelRequestTypes';
+import {
+  formatDateOnly,
+  parseDateOnly,
+  todayOnly,
+  toDateOnly,
+  validateTripDescription,
+} from '@/src/utils/tripDescriptionValidation';
+import { FLOW_STEP_STATES, buildFlowSteps } from './flowSteps';
+
+/* ── Small local building blocks (match existing dark-theme conventions) ─── */
+
+function SectionLabel({ text, required }: { text: string; required?: boolean }) {
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 8 }}>
+      <SafeText
+        style={{
+          fontFamily: 'ShareTech_400Regular',
+          color: '#A78BFA',
+          letterSpacing: 0.8,
+        }}
+      >
+        {text}
+      </SafeText>
+      {required ? (
+        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#EF4444', fontSize: 11 }}>*</SafeText>
+      ) : (
+        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 9 }}>
+          (optional)
+        </SafeText>
+      )}
+    </View>
+  );
+}
+
+function FieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6 }}>
+      <Ionicons name="alert-circle" size={12} color="#EF4444" />
+      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#EF4444', fontSize: 11 }}>
+        {message}
+      </SafeText>
+    </View>
+  );
+}
+
+function Chip({
+  label,
+  active,
+  onPress,
+}: {
+  label: string;
+  active: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={{
+        borderRadius: 999,
+        borderWidth: 1,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        backgroundColor: active ? 'rgba(30,86,205,0.45)' : 'rgba(255,255,255,0.05)',
+        borderColor: active ? 'rgba(59,130,246,0.55)' : 'rgba(255,255,255,0.12)',
+      }}
+      className='flex-row gap-2 items-center justify-center'
+    >
+      <AntDesign name="info-circle" size={14} color="#cbd5e1" />
+      <SafeText
+        style={{
+          fontFamily: 'ShareTech_400Regular',
+          color: active ? '#fff' : '#cbd5e1',
+          fontSize: 12,
+        }}
+      >
+        {label}
+      </SafeText>
+    </Pressable>
+  );
+}
+
+function Card({ children, style }: { children: React.ReactNode; style?: any }) {
+  return (
+    <View
+      className="rounded-3xl bg-tics-amber/25 border border-tics-amber/10"
+      style={{ padding: 18, ...style }}
+    >
+      {children}
+    </View>
+  );
+}
+
+const INPUT_STYLE = {
+  backgroundColor: 'rgba(255,255,255,0.06)',
+  borderWidth: 1,
+  borderColor: 'rgba(255,255,255,0.25)',
+  borderRadius: 999,
+  paddingHorizontal: 18,
+  paddingVertical: 14,
+  color: '#f8fafc',
+  fontSize: 14,
+  fontFamily: 'ShareTech_400Regular' as const,
+};
+
+/* ── Screen ───────────────────────────────────────────────────────────────── */
+
+export default function TripDescriptionScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { tripId: tripIdParam } = useLocalSearchParams<{ tripId?: string }>();
+
+  const draft = useTripRequestStore((s) => s.draft);
+  const currencyTouched = useTripRequestStore((s) => s.currencyTouched);
+  const patchDraft = useTripRequestStore((s) => s.patchDraft);
+  const setDestination = useTripRequestStore((s) => s.setDestination);
+  const toggleService = useTripRequestStore((s) => s.toggleService);
+  const setTripType = useTripRequestStore((s) => s.setTripType);
+  const setStoreTripId = useTripRequestStore((s) => s.setTripId);
+  const touchCurrency = useTripRequestStore((s) => s.touchCurrency);
+
+  const trip = useTripStore((s) =>
+    tripIdParam ? s.trips.find((t) => t.id === tripIdParam) ?? null : null,
+  );
+
+  const [errors, setErrors] = useState<TripDescriptionErrors>({});
+  const [submitted, setSubmitted] = useState(false);
+
+  /* Destination search (Firestore-only, debounced) */
+  const [searchText, setSearchText] = useState('');
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  /* iOS inline date pickers (Android uses the native imperative dialog) */
+  const [showDepPicker, setShowDepPicker] = useState(false);
+  const [showRetPicker, setShowRetPicker] = useState(false);
+
+  /* Budget text state (numbers live in the store) */
+  const [budgetMinText, setBudgetMinText] = useState(
+    draft.budgetMin !== null ? String(draft.budgetMin) : '',
+  );
+  const [budgetMaxText, setBudgetMaxText] = useState(
+    draft.budgetMax !== null ? String(draft.budgetMax) : '',
+  );
+
+  /* Link the flow to an existing trip when opened from the dashboard */
+  useEffect(() => {
+    // Always resync: opening the flow without a trip must not inherit the
+    // previous flow's tripId (it would mis-fill the match screen's operator).
+    setStoreTripId(tripIdParam ?? null);
+  }, [tripIdParam, setStoreTripId]);
+
+  /* Prefill from an existing trip — only while the draft is still untouched */
+  useEffect(() => {
+    if (!trip) return;
+    if (draft.destination.name || draft.departureDate) return;
+
+    const patch: Parameters<typeof patchDraft>[0] = {};
+    if (trip.to) patch.destination = { name: trip.to };
+    const dep = trip.departureTime ? new Date(trip.departureTime) : null;
+    if (dep && dep.getTime() >= todayOnly().getTime()) {
+      patch.departureDate = toDateOnly(dep);
+      if (trip.arrivalTime) patch.returnDate = toDateOnly(new Date(trip.arrivalTime));
+    }
+    if (Object.keys(patch).length) patchDraft(patch);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trip?.id]);
+
+  /* Revalidate after the first submit attempt so errors clear as user fixes */
+  useEffect(() => {
+    if (submitted) setErrors(validateTripDescription(draft));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft]);
+
+  /* Debounced destination search (Firestore destinations only) */
+  const runSearch = useCallback((text: string) => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    if (text.trim().length < 2) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    searchTimer.current = setTimeout(async () => {
+      try {
+        const results = await SearchService.searchFirestoreDestinations(text.trim());
+        setSearchResults(results.slice(0, 6));
+      } catch {
+        // Graceful: free-text entry keeps the workflow fully functional.
+        setSearchResults([]);
+      } finally {
+        setSearching(false);
+      }
+    }, 300);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (searchTimer.current) clearTimeout(searchTimer.current);
+    };
+  }, []);
+
+  const pickDestination = async (result: SearchResult) => {
+    const base = {
+      name: result.name,
+      country: result.country || undefined,
+      destinationId: result.destinationId || undefined,
+    };
+    setDestination(base);
+    setSearchText('');
+    setSearchResults([]);
+    // Enrich with countryCode + suggested currency (best effort, Firestore only).
+    try {
+      const meta = await getDestinationByName(result.name);
+      if (meta) {
+        setDestination({
+          ...base,
+          country: meta.country || base.country,
+          countryCode: meta.countryCode || undefined,
+        });
+        if (meta.currency && !currencyTouched) patchDraft({ currency: meta.currency });
+      }
+    } catch {
+      /* keep the basic selection */
+    }
+  };
+
+  const useFreeTextDestination = () => {
+    const name = searchText.trim();
+    if (!name) return;
+    setDestination({ name });
+    setSearchText('');
+    setSearchResults([]);
+  };
+
+  /* Date pickers — Android imperative dialog (same pattern as TripInputScreen) */
+  const openDeparturePicker = () => {
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value: parseDateOnly(draft.departureDate) ?? new Date(),
+        mode: 'date',
+        minimumDate: todayOnly(),
+        is24Hour: true,
+        onChange: (_: any, date?: Date) => {
+          if (date) patchDraft({ departureDate: toDateOnly(date) });
+        },
+      });
+    } else {
+      setShowDepPicker((v) => !v);
+      setShowRetPicker(false);
+    }
+  };
+
+  const openReturnPicker = () => {
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value:
+          parseDateOnly(draft.returnDate) ??
+          parseDateOnly(draft.departureDate) ??
+          new Date(),
+        mode: 'date',
+        minimumDate: parseDateOnly(draft.departureDate) ?? todayOnly(),
+        is24Hour: true,
+        onChange: (_: any, date?: Date) => {
+          if (date) patchDraft({ returnDate: toDateOnly(date) });
+        },
+      });
+    } else {
+      setShowRetPicker((v) => !v);
+      setShowDepPicker(false);
+    }
+  };
+
+  /* Budget parsing (numeric keyboard, digits only) */
+  const onBudgetChange = (text: string, which: 'min' | 'max') => {
+    const cleaned = text.replace(/[^\d.]/g, '');
+    if (which === 'min') {
+      setBudgetMinText(cleaned);
+      patchDraft({ budgetMin: cleaned === '' ? null : Number(cleaned) });
+    } else {
+      setBudgetMaxText(cleaned);
+      patchDraft({ budgetMax: cleaned === '' ? null : Number(cleaned) });
+    }
+  };
+
+  /* Submit → operator matching */
+  const handleSubmit = () => {
+    setSubmitted(true);
+    const found = validateTripDescription(draft);
+    setErrors(found);
+    if (Object.keys(found).length) return;
+    router.push({ pathname: '/operator/matching' } as any);
+  };
+
+  const travelerCountLabel = draft.travelers === 1 ? '1 traveler' : draft.travelers + ' travelers';
+
+  return (
+    <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={insets.bottom}>
+      <ScrollView className='p-1 mb-15'>
+
+        <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.describe)} />
+
+        <View className='px-1' style={{ marginBottom: 20 }}>
+          <SafeText className='mt-2' style={{ color: '#F8FAFC', fontSize: 20, fontFamily: 'ShareTech_400Regular', marginBottom: 6 }}>
+            Tell us about your trip
+          </SafeText>
+          <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.72)', fontSize: 13 }}>
+            We&apos;ll match you with suitable operators based on your needs.
+          </SafeText>
+        </View>
+
+        {/* Destination */}
+        <Card>
+          <SectionLabel text="Destination" required={true} />
+          <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
+            <TextInput
+              style={[INPUT_STYLE, { flex: 1 }]}
+              value={searchText}
+              onChangeText={(t) => { setSearchText(t); runSearch(t); }}
+              placeholder="Enter destination"
+              placeholderTextColor="#64748b"
+              returnKeyType="search"
+              onSubmitEditing={useFreeTextDestination}
+            />
+            <Pressable
+              onPress={useFreeTextDestination}
+              disabled={!searchText.trim()}
+              style={{ backgroundColor: searching ? 'rgba(59,130,246,0.3)' : '#3B82F6', alignItems: 'center', justifyContent: 'center', opacity: searching || searchText.trim() ? 1 : 0.5 }}
+              className='rounded-full p-5'
+            >
+              <SafeText className='font-sharetech' style={{ color: '#FFF', fontSize: 12, fontWeight: '600' }}>Go</SafeText>
+            </Pressable>
+          </View>
+          {searching && <ActivityIndicator size={20} color="#3B82F6" style={{ marginTop: 8 }} />}
+          {searchResults.length > 0 && (
+            <View style={{ marginTop: 8 }}>
+              <SafeText style={{ color: 'rgba(226,232,240,0.6)', fontSize: 11, marginBottom: 6 }}>Select a destination:</SafeText>
+              {searchResults.map((r) => (
+                <Pressable
+                  key={r.name}
+                  onPress={() => pickDestination(r)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.06)' }}
+                >
+                  <Ionicons name="location" size={16} color="#64748b" />
+                  <SafeText style={{ color: '#F8FAFC', fontSize: 13 }}>{r.name}{r.country ? ', ' + r.country : ''}</SafeText>
+                </Pressable>
+              ))}
+            </View>
+          )}
+          {draft.destination.name && (
+            <View className='rounded-full p-2 self-start border border-tics-green/30' style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, backgroundColor: 'rgba(34,197,94,0.1)' }}>
+              <Ionicons name="checkmark" size={16} color="#22C55E" />
+              <SafeText className='font-sharetech' style={{ color: '#22C55E', fontSize: 12 }}>{draft.destination.name}{draft.destination.country ? ', ' + draft.destination.country : ''}</SafeText>
+            </View>
+          )}
+          {errors.destination && <FieldError message={errors.destination} />}
+        </Card>
+
+        {/* Travel Dates */}
+        <Card style={{ marginTop: 12 }}>
+          <SectionLabel text="Travel Dates" required={true} />
+          <View style={{ flexDirection: 'row', gap: 10, }}>
+            <Pressable
+              onPress={openDeparturePicker}
+              style={{ flex: 1, ...INPUT_STYLE, minHeight: 52, justifyContent: 'center' }}
+            >
+              <SafeText className='font-sharetech ' style={{ color: '#F8FAFC', fontSize: 14 }}>{formatDateOnly(draft.departureDate) || 'Departure date'}</SafeText>
+            </Pressable>
+            <Pressable
+              onPress={openReturnPicker}
+              style={{ flex: 1, ...INPUT_STYLE, minHeight: 52, justifyContent: 'center' }}
+            >
+              <SafeText className='font-sharetech ' style={{ color: '#F8FAFC', fontSize: 14 }}>{formatDateOnly(draft.returnDate) || 'Return date (optional)'}</SafeText>
+            </Pressable>
+          </View>
+          {Platform.OS !== 'android' && showDepPicker && (
+            <DateTimePicker
+              value={parseDateOnly(draft.departureDate) ?? new Date()}
+              mode="date"
+              minimumDate={todayOnly()}
+              display="default"
+              onChange={(_: any, date?: Date) => {
+                if (date) patchDraft({ departureDate: toDateOnly(date) });
+                setShowDepPicker(false);
+              }}
+            />
+          )}
+          {Platform.OS !== 'android' && showRetPicker && (
+            <DateTimePicker
+              value={parseDateOnly(draft.returnDate) ?? parseDateOnly(draft.departureDate) ?? new Date()}
+              mode="date"
+              minimumDate={parseDateOnly(draft.departureDate) ?? todayOnly()}
+              display="default"
+              onChange={(_: any, date?: Date) => {
+                if (date) patchDraft({ returnDate: toDateOnly(date) });
+                setShowRetPicker(false);
+              }}
+            />
+          )}
+          {errors.departureDate && <FieldError message={errors.departureDate} />}
+          {errors.returnDate && <FieldError message={errors.returnDate} />}
+        </Card>
+
+        {/* Number of Travelers */}
+        <Card style={{ marginTop: 12 }}>
+          <SectionLabel text="Number of Travelers" required={true} />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, }}>
+            <Pressable
+              onPress={() => patchDraft({ travelers: Math.max(1, draft.travelers - 1) })}
+              disabled={draft.travelers <= 1}
+              style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: draft.travelers <= 1 ? 'rgba(255,255,255,0.05)' : 'rgba(59,130,246,0.2)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}
+            >
+              <Ionicons name="remove" size={20} color={draft.travelers <= 1 ? '#64748b' : '#3B82F6'} />
+            </Pressable>
+            <SafeText style={{ color: '#F8FAFC', fontSize: 16, fontWeight: '600' }}>{draft.travelers}</SafeText>
+            <Pressable
+              onPress={() => patchDraft({ travelers: Math.min(MAX_TRAVELERS, draft.travelers + 1) })}
+              disabled={draft.travelers >= MAX_TRAVELERS}
+              style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: draft.travelers >= MAX_TRAVELERS ? 'rgba(255,255,255,0.05)' : 'rgba(59,130,246,0.3)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}
+            >
+              <Ionicons name="add" size={20} color={draft.travelers >= MAX_TRAVELERS ? '#64748b' : '#3B82F6'} />
+            </Pressable>
+            <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.6)', fontSize: 12, marginLeft: 8 }}>{travelerCountLabel}</SafeText>
+          </View>
+          {errors.travelers && <FieldError message={errors.travelers} />}
+        </Card>
+
+        {/* Trip Type */}
+        <Card style={{ marginTop: 12 }}>
+          <SectionLabel text="Trip Type" required={true} />
+          <View className='flex-row' style={{ flexWrap: 'wrap', gap: 8 }}>
+            {TRIP_TYPES.map((t) => (
+              <Chip
+                key={t.key}
+                label={t.label}
+                active={draft.tripType === t.key}
+                onPress={() => setTripType(t.key)}
+              />
+            ))}
+          </View>
+          {errors.tripType && <FieldError message={errors.tripType} />}
+        </Card>
+
+        {/* Required Services */}
+        <Card style={{ marginTop: 12 }}>
+          <SectionLabel text="Required Services" required={true} />
+          <View className='flex-row' style={{ flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+            {TRIP_SERVICES.map((s) => (
+              <Chip
+                key={s.key}
+                label={s.label}
+                active={draft.services.includes(s.key)}
+                onPress={() => toggleService(s.key)}
+              />
+            ))}
+          </View>
+          {draft.services.includes('other') && draft.otherServiceDetails && (
+            <View style={{ marginTop: 8 }}>
+              <SafeText style={{ color: 'rgba(226,232,240,0.6)', fontSize: 11, marginBottom: 4 }}>Other service details:</SafeText>
+              <TextInput
+                style={[INPUT_STYLE, { minHeight: 80, textAlignVertical: 'top' }]}
+                value={draft.otherServiceDetails}
+                onChangeText={(t) => patchDraft({ otherServiceDetails: t })}
+                placeholder="Describe other services needed"
+                placeholderTextColor="#64748b"
+                multiline
+              />
+            </View>
+          )}
+          {errors.services && <FieldError message={errors.services} />}
+        </Card>        {/* Budget */}
+        <Card style={{ marginTop: 12 }}>
+          <SectionLabel text="Budget" required={false} />
+          <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.6)', fontSize: 11, marginBottom: 8 }}>Optional — leave blank to not filter by budget</SafeText>
+          <View style={{ flexDirection: 'row', gap: 10, marginBottom: 8 }}>
+            <TextInput
+              style={[INPUT_STYLE, { flex: 1 }]}
+              value={budgetMinText}
+              onChangeText={(t) => onBudgetChange(t, 'min')}
+              keyboardType="numeric"
+              placeholder="Min"
+              placeholderTextColor="#64748b"
+            />
+            <TextInput
+              style={[INPUT_STYLE, { flex: 1 }]}
+              value={budgetMaxText}
+              onChangeText={(t) => onBudgetChange(t, 'max')}
+              keyboardType="numeric"
+              placeholder="Max"
+              placeholderTextColor="#64748b"
+            />
+          </View>
+          <View className='flex-wrap' style={{ flexDirection: 'row', gap: 8, alignItems: 'center', marginTop: 6 }}>
+            <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.6)', fontSize: 11 }}>Currency:</SafeText>
+            {CURRENCIES.map((curr) => (
+              <Chip
+                key={curr}
+                label={curr}
+                active={draft.currency === curr && currencyTouched}
+                onPress={() => { patchDraft({ currency: curr }); touchCurrency(); }}
+              />
+            ))}
+          </View>
+          {errors.budget && <FieldError message={errors.budget} />}
+        </Card>
+
+        {/* Additional Information */}
+        <Card style={{ marginTop: 12 }}>
+          <SectionLabel text="Additional Information" required={false} />
+          <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.6)', fontSize: 11, marginBottom: 8 }}>Any preferences or special requirements?</SafeText>
+          <TextInput
+            style={{
+              minHeight: 100, textAlignVertical: 'top', backgroundColor: 'rgba(255,255,255,0.06)',
+              borderWidth: 1,
+              borderColor: 'rgba(255,255,255,0.25)',
+              borderRadius: 16,
+              paddingHorizontal: 18,
+              paddingVertical: 14,
+              color: '#f8fafc',
+              fontSize: 14,
+              fontFamily: 'ShareTech_400Regular' as const,
+            }}
+            className='mb-2'
+            value={draft.notes}
+            onChangeText={(t) => patchDraft({ notes: t })}
+            placeholder="e.g. need child seat, prefer morning pickup"
+            placeholderTextColor="#64748b"
+            multiline
+          />
+          <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.5)', fontSize: 10, marginTop: 4 }}>
+            {draft.notes.length}/{NOTES_MAX_LENGTH} characters
+          </SafeText>
+          {errors.notes && <FieldError message={errors.notes} />}
+        </Card>
+
+        {/* Submit */}
+        <Pressable
+          onPress={handleSubmit}
+          style={{
+            alignItems: 'center',
+            marginTop: 20,
+          }}
+          className='bg-tics-amber/30 mb-5 rounded-full p-6'
+        >
+          <SafeText className='font-sharetech' style={{ color: '#FFF', fontSize: 16 }}>
+            Find Matching Operators
+          </SafeText>
+        </Pressable>
+      </ScrollView>
+      <PersistentTabBar />
+    </KeyboardAvoidingView>
+  );
+};

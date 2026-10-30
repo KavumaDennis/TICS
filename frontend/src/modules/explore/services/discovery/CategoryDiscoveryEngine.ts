@@ -22,6 +22,8 @@
 import type { ExploreCategory, Destination } from '@/src/modules/explore/types';
 import { ExploreService } from '@/src/modules/explore/services/ExploreService';
 import { FIRESTORE_COLLECTIONS } from '@/src/modules/explore/constants';
+import { FirestoreExploreRepository } from '@/src/modules/explore/services/firestore/FirestoreExploreRepository';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 import { ProviderDataCoordinator } from './ProviderDataCoordinator';
 import { DestinationCache } from './DestinationCache';
 
@@ -60,46 +62,15 @@ interface CategoryDiscoveryResult {
 /* ── Category-to-type mappings ────────────────────────────────────────────────── */
 
 /**
- * Keyword map from category slug → OSM vocabulary. OSM places carry:
- *   - `type`: resolved Overpass type ('beach', 'museum', 'viewpoint', ...)
- *   - `travelCategory`: broad label ('Nature', 'Culture', 'Food', ...)
- *   - `tags`: raw Overpass values + the broad label
- * The old CATEGORY_PLACE_TYPES list used GOOGLE place types which rarely
- * matched, so counts (and the category screen) always came back empty.
+ * Category vocabulary + matching now live in `categoryMatching.ts` so that the
+ * Firestore-only Explore repository (FirestoreExploreRepository) and this engine
+ * share EXACTLY the same category semantics without a circular import.
+ * Re-exported here to preserve the existing public API.
  */
-export const CATEGORY_OSM_KEYWORDS: Record<string, string[]> = {
-  beach: ['beach'],
-  nature: ['nature', 'park', 'forest', 'waterfall', 'lake', 'mountain', 'viewpoint', 'island', 'nature_reserve', 'national_park', 'parks & outdoors', 'peak', 'river'],
-  cultural: ['culture', 'museum', 'art_gallery', 'artwork', 'castle', 'monument', 'historic_site', 'archaeological_site', 'place_of_worship', 'art', 'gallery', 'theatre'],
-  historical: ['historic', 'monument', 'castle', 'ruins', 'memorial', 'fort', 'archaeological_site', 'historic_site'],
-  food: ['food', 'restaurant', 'cafe', 'bar', 'fast_food', 'bakery', 'pub', 'ice_cream'],
-  adventure: ['adventure', 'theme_park', 'amusement_park', 'hiking', 'climbing', 'water_park', 'entertainment'],
-  wildlife: ['wildlife', 'zoo', 'aquarium', 'safari', 'animal'],
-  city: ['attraction', 'city', 'town', 'square', 'pedestrian', 'shopping', 'market', 'night_club', 'movie_theater', 'cinema', 'fountain', 'mall'],
-  luxury: ['accommodation', 'lodging', 'hotel', 'spa', 'guest_house', 'resort'],
-  family: ['family', 'zoo', 'aquarium', 'theme_park', 'amusement_park', 'playground', 'park', 'museum'],
-  wellness: ['wellness', 'spa', 'fitness', 'sports_centre', 'hot_spring', 'sauna', 'yoga'],
-};
+export { CATEGORY_OSM_KEYWORDS, categoryMatchesKeywords } from './categoryMatching';
 
-/**
- * Check whether a haystack (name/type/travelCategory/tags joined) belongs to
- * a category. Falls back to simple stem matching for unknown slugs.
- */
-export function categoryMatchesKeywords(slug: string, haystack: string): boolean {
-  const text = (haystack || '').toLowerCase();
-  if (!text) return false;
-  const keywords = CATEGORY_OSM_KEYWORDS[slug];
-  if (keywords && keywords.length > 0) {
-    if (keywords.some((k) => text.includes(k))) return true;
-  }
-  // Fallback: stem-based matching for categories without a keyword map.
-  const stems = slug
-    .toLowerCase()
-    .split(/[-_\s]+/)
-    .map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w))
-    .filter(Boolean);
-  return stems.some((s) => text.includes(s) || text.includes(s + 's') || text.includes(s + 'e'));
-}
+/* Local bindings for use inside this module (the re-export above is API-only). */
+import { CATEGORY_OSM_KEYWORDS, categoryMatchesKeywords } from './categoryMatching';
 
 /**
  * Build the haystack used for keyword matching from a place-like object.
@@ -127,6 +98,9 @@ async function countNearbyPlaces(
   radiusKm: number,
   categorySlug: string
 ): Promise<number> {
+  // RELEASE GUARD — Firestore mode: the Categories grid counts destinations in
+  // the Firestore dataset only. Overpass is never queried.
+  if (isExploreFirestoreMode()) return 0;
   try {
     const result = await ProviderDataCoordinator.getOpenStreetMap(lat, lng, radiusKm);
     return result.places.filter((p) =>
@@ -138,9 +112,23 @@ async function countNearbyPlaces(
 }
 
 /**
- * Count worldwide destinations for a category from Firestore.
+ * Count destinations for a category for the Categories grid.
+ *
+ * FIRESTORE MODE: the real count of matching destinations in the Firestore
+ * dataset (`destinations` collection) — never an estimate from old API data,
+ * never 500. Firestore = 12 curated Wildlife destinations ⇒ the grid shows 12.
  */
 async function countWorldwideDestinations(categorySlug: string): Promise<number> {
+  if (isExploreFirestoreMode()) {
+    try {
+      const matches = await FirestoreExploreRepository.getDestinationsByCategory(categorySlug);
+      return matches.length;
+    } catch {
+      // Cached dataset unavailable — render no count rather than a fake one.
+      return 0;
+    }
+  }
+
   try {
     const result = await ExploreService.loadDestinationsByCategory(categorySlug);
     return result.total || result.data.length;
@@ -279,22 +267,26 @@ export const CategoryDiscoveryEngine = {
           countWorldwideDestinations(category.slug),
         ]);
 
-        // Get the top destination in this category for trending — sourced from
-        // the in-memory DestinationCache (filled by the last discover() run),
-        // NOT from a per-category Firestore network call (that's what blew
-        // through the 3s category budget and got everything discarded).
+        // Trending destination for this category.
+        // FIRESTORE MODE: the top-ranked Firestore destination of the category
+        // (the dataset is already in memory — no extra network call).
         let trendingDest: Destination | null = null;
         try {
-          const cached = DestinationCache.getAll()
-            .filter((d) =>
-              categoryMatchesKeywords(category.slug, [
-                d.name,
-                (d as any).type,
-                ...(d.categories || []),
-                ...((d as any).tags || []),
-              ].filter(Boolean).join(' ')))
-            .sort((a, b) => (b.rating || 0) - (a.rating || 0));
-          trendingDest = cached[0] ?? null;
+          if (isExploreFirestoreMode()) {
+            const matches = await FirestoreExploreRepository.getDestinationsByCategory(category.slug);
+            trendingDest = matches[0] ?? null;
+          } else {
+            const cached = DestinationCache.getAll()
+              .filter((d) =>
+                categoryMatchesKeywords(category.slug, [
+                  d.name,
+                  (d as any).type,
+                  ...(d.categories || []),
+                  ...((d as any).tags || []),
+                ].filter(Boolean).join(' ')))
+              .sort((a, b) => (b.rating || 0) - (a.rating || 0));
+            trendingDest = cached[0] ?? null;
+          }
         } catch {
           // Trending destination is optional
         }
@@ -302,7 +294,9 @@ export const CategoryDiscoveryEngine = {
         return {
           ...category,
           nearbyCount: nearbyCount.status === 'fulfilled' ? nearbyCount.value : 0,
-          worldwideCount: worldwideCount.status === 'fulfilled' ? worldwideCount.value : 500,
+          worldwideCount: worldwideCount.status === 'fulfilled'
+            ? worldwideCount.value
+            : (isExploreFirestoreMode() ? 0 : 500),
           trendingDestination: trendingDest,
           featuredImage: getCategoryImage(category),
           discoveredAt: Date.now(),

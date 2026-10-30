@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { create } from 'zustand';
 import { Platform } from 'react-native';
@@ -18,9 +19,7 @@ async function storageGet(key: string): Promise<string | null> {
   }
 
   try {
-    const available = await SecureStore.isAvailableAsync();
-    if (!available) return null;
-    return await SecureStore.getItemAsync(key);
+    return await AsyncStorage.getItem(key);
   } catch {
     return null;
   }
@@ -35,9 +34,7 @@ async function storageSet(key: string, value: string): Promise<void> {
   }
 
   try {
-    const available = await SecureStore.isAvailableAsync();
-    if (!available) return;
-    await SecureStore.setItemAsync(key, value);
+    await AsyncStorage.setItem(key, value);
   } catch {}
 }
 
@@ -50,10 +47,23 @@ async function storageDelete(key: string): Promise<void> {
   }
 
   try {
-    const available = await SecureStore.isAvailableAsync();
-    if (!available) return;
-    await SecureStore.deleteItemAsync(key);
+    await AsyncStorage.removeItem(key);
   } catch {}
+}
+
+/**
+ * Older builds stored the flag in SecureStore. Read it once so users who
+ * already completed onboarding are not shown it again after upgrading.
+ */
+async function readLegacyFlag(): Promise<string | null> {
+  if (Platform.OS === 'web') return null;
+  try {
+    const available = await SecureStore.isAvailableAsync();
+    if (!available) return null;
+    return await SecureStore.getItemAsync(ONBOARDING_KEY);
+  } catch {
+    return null;
+  }
 }
 
 /* =========================
@@ -85,11 +95,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ booting: true });
 
     try {
-      const value = await storageGet(ONBOARDING_KEY);
+      let value = await storageGet(ONBOARDING_KEY);
 
-      set({
-        onboardingCompleted: value === '1',
-      });
+      if (value === null) {
+        const legacy = await readLegacyFlag();
+        if (legacy !== null) {
+          value = legacy;
+          await storageSet(ONBOARDING_KEY, legacy);
+        }
+      }
+
+      // Never downgrade a completion that happened while the read was in flight.
+      set((state) => ({
+        onboardingCompleted: state.onboardingCompleted || value === '1',
+      }));
     } finally {
       set({
         hydrated: true,
@@ -103,18 +122,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   ========================= */
 
   completeOnboarding: async () => {
+    // Flip in-memory state first so navigation is never blocked by storage.
+    set({ onboardingCompleted: true });
     await storageSet(ONBOARDING_KEY, '1');
-
-    set({
-      onboardingCompleted: true,
-    });
   },
 
   resetOnboarding: async () => {
+    set({ onboardingCompleted: false });
     await storageDelete(ONBOARDING_KEY);
-
-    set({
-      onboardingCompleted: false,
-    });
+    if (Platform.OS !== 'web') {
+      try {
+        await SecureStore.deleteItemAsync(ONBOARDING_KEY);
+      } catch {}
+    }
   },
 }));

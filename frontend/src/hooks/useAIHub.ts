@@ -247,7 +247,8 @@ export function useAIHub(): UseAIHubReturn {
     },
     startDiscovering: () => {
       handleClose();
-      router.push('/explore');
+      // AI Discovery screen — not the generic Explore feed.
+      router.push('/explore/discovery');
     },
     onSuggestionTap: (suggestion: string) => {
       handleClose();

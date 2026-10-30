@@ -27,7 +27,7 @@ export { FirestoreDestinationProvider } from './FirestoreDestinationProvider';
 export { WikidataProvider, enrichDestination as enrichSingleDestination, enrichDestinations as enrichWikimediaDestinations } from './WikidataProvider';
 export { GeoNamesProvider } from './GeoNamesProvider';
 export { GooglePlacesProvider } from './GooglePlacesProvider';
-export { isGooglePlacesEnabled, googlePlacesAvailable, isGoogleMapsEnabled, getProviderConfigSummary } from './config';
+export { isGooglePlacesEnabled, googlePlacesAvailable, isGoogleMapsEnabled, getProviderConfigSummary, openStreetMapAvailable } from './config';
 export { buildTicsId, isValidCoordinate } from './types';
 
 /** Every provider known to the system (regardless of availability). */

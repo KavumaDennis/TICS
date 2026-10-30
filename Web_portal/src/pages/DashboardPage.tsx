@@ -11,13 +11,17 @@ import {
   CheckCircle,
   MapPin,
   Navigation,
-  UserCheck,
-  TrendingUp,
+  Loader2,
+  Activity,
 } from 'lucide-react';
-import { collection, getDocs, query, where, onSnapshot, doc, getDoc } from 'firebase/firestore';
+import { collection, getDocs, query, where, onSnapshot } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
 import type { TripDoc, AlertDoc } from '../types';
 import { useAuthStore } from '../store/authStore';
+import PageHeader from '../components/ui/PageHeader';
+import StatCard from '../components/ui/StatCard';
+import SectionHeader from '../components/ui/SectionHeader';
+import EmptyState from '../components/ui/EmptyState';
 
 interface TripWithAlerts extends TripDoc {
   id: string;
@@ -26,7 +30,7 @@ interface TripWithAlerts extends TripDoc {
 
 interface LastMileStats {
   activeTravelers: number;
-  driversOnline: number;
+  driversTotal: number;
   ridesToday: number;
   completedRides: number;
   avgResponseTime: number;
@@ -63,6 +67,14 @@ function formatTime(isoString: string): string {
   }
 }
 
+function formatDate(isoString: string): string {
+  try {
+    return new Date(isoString).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  } catch {
+    return '';
+  }
+}
+
 export default function DashboardPage() {
   const { operator } = useAuthStore();
   const [trips, setTrips] = useState<TripWithAlerts[]>([]);
@@ -71,7 +83,7 @@ export default function DashboardPage() {
   const [stats, setStats] = useState({ today: 0, atRisk: 0, inProgress: 0, completed: 0 });
   const [lastMileStats, setLastMileStats] = useState<LastMileStats>({
     activeTravelers: 0,
-    driversOnline: 0,
+    driversTotal: 0,
     ridesToday: 0,
     completedRides: 0,
     avgResponseTime: 0,
@@ -105,7 +117,7 @@ export default function DashboardPage() {
           if (arrival >= todayStart && arrival < todayEnd) todayCount++;
         });
 
-        items.sort((a, b) => new Date(a.arrivalTime).getTime() - new Date(b.arrivalTime).getTime());
+        items.sort((a, b) => new Date(b.arrivalTime).getTime() - new Date(a.arrivalTime).getTime());
         setTrips(items);
         setStats({ today: todayCount, atRisk: riskCount, inProgress: progressCount, completed: completedCount });
         setLoading(false);
@@ -131,21 +143,14 @@ export default function DashboardPage() {
         }
       );
 
-      // Drivers online count (check driverLocations for recent updates)
+      // Driver total: the operator's declared fleet size from their profile is
+      // authoritative (two drivers entered = total of two). Only fall back to
+      // driver records when the profile count has not been set yet.
       const driverUnsub = onSnapshot(
         query(collection(db, 'drivers'), where('operatorId', '==', operator.uid), where('active', '==', true)),
-        async (snap) => {
-          let online = 0;
-          for (const d of snap.docs) {
-            try {
-              const locDoc = await getDoc(doc(db, 'driverLocations', d.id));
-              if (locDoc.exists()) {
-                const ts = locDoc.data()?.timestamp?.toMillis?.() || 0;
-                if (Date.now() - ts < 300000) online++; // 5 min threshold
-              }
-            } catch {}
-          }
-          setLastMileStats(prev => ({ ...prev, driversOnline: online }));
+        (snap) => {
+          const declared = operator.availableDrivers ?? 0;
+          setLastMileStats(prev => ({ ...prev, driversTotal: declared > 0 ? declared : snap.size }));
         }
       );
 
@@ -208,333 +213,270 @@ export default function DashboardPage() {
         ridesUnsub();
       };
     }
-  }, [operator?.uid]);
+  }, [operator?.uid, operator?.availableDrivers]);
 
   const activeTrips = trips.filter(t => t.status !== 'completed' && t.status !== 'canceled');
   const completedTrips = trips.filter(t => t.status === 'completed' || t.status === 'canceled');
 
+  const firstName = operator?.name?.split(' ')[0] || 'Operator';
+  const todayLabel = new Date().toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  });
+
+  const metrics = [
+    { label: 'Active Travelers', value: String(lastMileStats.activeTravelers), icon: Users, tone: 'text-brand-300' },
+    { label: 'Drivers', value: String(lastMileStats.driversTotal), icon: Car, tone: 'text-success-400' },
+    { label: 'Rides Today', value: String(lastMileStats.ridesToday), icon: Navigation, tone: 'text-ember-400' },
+    { label: 'Completed Rides', value: String(lastMileStats.completedRides), icon: CheckCircle, tone: 'text-accent-400' },
+    {
+      label: 'Avg Response',
+      value: lastMileStats.avgResponseTime > 0 ? `${lastMileStats.avgResponseTime}m` : '—',
+      icon: Clock,
+      tone: 'text-warning-400',
+    },
+    { label: 'Pending Requests', value: String(lastMileStats.pendingRequests), icon: AlertTriangle, tone: 'text-warning-400' },
+  ];
+
+  const quickActions = [
+    { to: '/travelers', label: 'Travelers', detail: 'Manage assigned travelers', icon: Users, tone: 'text-brand-300' },
+    { to: '/live-map', label: 'Live Map', detail: 'Real-time traveler locations', icon: MapPin, tone: 'text-accent-400' },
+    { to: '/ride-requests', label: 'Ride Requests', detail: `${lastMileStats.pendingRequests} pending`, icon: Radio, tone: 'text-brand-400' },
+    { to: '/live', label: 'Live Operations', detail: 'Monitor active pickups', icon: Activity, tone: 'text-success-400' },
+    { to: '/drivers', label: 'Drivers', detail: 'View and assign drivers', icon: Car, tone: 'text-warning-400' },
+  ];
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-white">
-          Good {new Date().getHours() < 12 ? 'Morning' : 'Afternoon'}, {operator?.name?.split(' ')[0] || 'Operator'}
-        </h1>
-        <p className="text-gray-400 mt-1">Trips & Last Mile overview</p>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        eyebrow={todayLabel}
+        title={`Good ${new Date().getHours() < 12 ? 'morning' : 'afternoon'}, ${firstName}`}
+        description="Arrivals, transfers and last-mile activity across your operation."
+        actions={
+          <>
+            <Link to="/live" className="btn-secondary">
+              <Activity className="h-4 w-4" />
+              Live operations
+            </Link>
+            <Link to="/ride-requests" className="btn-primary">
+              <Radio className="h-4 w-4" />
+              Ride requests
+              {lastMileStats.pendingRequests > 0 && (
+                <span className="ml-0.5 rounded-full bg-white/20 px-1.5 py-0.5 font-display text-[10px] leading-none">
+                  {lastMileStats.pendingRequests}
+                </span>
+              )}
+            </Link>
+          </>
+        }
+      />
 
-      {/* Trip Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="card">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-gray-400 text-sm">Today's Arrivals</p>
-              <p className="text-3xl font-bold text-white mt-1">{stats.today}</p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-teal-600/10 flex items-center justify-center">
-              <Plane className="w-6 h-6 text-teal-400" />
-            </div>
-          </div>
-        </div>
+      {/* Trip stats */}
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Today's Arrivals" value={stats.today} icon={Plane} tone="brand" hint={todayLabel} />
+        <StatCard
+          label="At Risk"
+          value={stats.atRisk}
+          icon={AlertTriangle}
+          tone={stats.atRisk > 0 ? 'danger' : 'neutral'}
+          hint={stats.atRisk > 0 ? 'Trips with a delay risk' : 'No delay risks detected'}
+        />
+        <StatCard
+          label="Active Pickups"
+          value={stats.inProgress}
+          icon={Car}
+          tone="warning"
+          hint="Scheduled, assigned or in progress"
+        />
+        <StatCard
+          label="Completed Trips"
+          value={stats.completed}
+          icon={CheckCircle}
+          tone="success"
+          hint="Closed or canceled records"
+        />
+      </section>
 
-        <div className="card">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-gray-400 text-sm">At Risk</p>
-              <p className="text-3xl font-bold text-red-400 mt-1">{stats.atRisk}</p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-red-500/10 flex items-center justify-center">
-              <AlertTriangle className="w-6 h-6 text-red-400" />
-            </div>
-          </div>
-        </div>
-
-        <div className="card">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-gray-400 text-sm">Active Pickups</p>
-              <p className="text-3xl font-bold text-yellow-400 mt-1">{stats.inProgress}</p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-yellow-500/10 flex items-center justify-center">
-              <Car className="w-6 h-6 text-yellow-400" />
-            </div>
-          </div>
-        </div>
-
-        <div className="card">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-gray-400 text-sm">Completed</p>
-              <p className="text-3xl font-bold text-green-400 mt-1">{stats.completed}</p>
-            </div>
-            <div className="w-12 h-12 rounded-xl bg-green-500/10 flex items-center justify-center">
-              <CheckCircle className="w-6 h-6 text-green-400" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Last Mile Analytics Widgets */}
+      {/* Last Mile analytics */}
       {operator?.uid && (
-        <>
-          <div className="card">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold text-white">Last Mile Operations</h2>
-              <span className="text-sm text-gray-500">Real-time</span>
+        <section className="panel">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <h2 className="section-title">Last mile operations</h2>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-success-500/25 bg-success-500/10 px-2.5 py-1 font-display text-[10px] uppercase tracking-[0.12em] text-success-400">
+                <span className="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-success-400" />
+                Real-time
+              </span>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
-              <div className="p-4 rounded-xl bg-teal-600/5 border border-teal-500/10">
-                <div className="flex items-center gap-2 mb-2">
-                  <Users className="w-4 h-4 text-teal-400" />
-                  <span className="text-xs text-gray-500">Active Travelers</span>
-                </div>
-                <p className="text-2xl font-bold text-white">{lastMileStats.activeTravelers}</p>
-              </div>
-              <div className="p-4 rounded-xl bg-green-600/5 border border-green-500/10">
-                <div className="flex items-center gap-2 mb-2">
-                  <Car className="w-4 h-4 text-green-400" />
-                  <span className="text-xs text-gray-500">Drivers Online</span>
-                </div>
-                <p className="text-2xl font-bold text-white">{lastMileStats.driversOnline}</p>
-              </div>
-              <div className="p-4 rounded-xl bg-blue-600/5 border border-blue-500/10">
-                <div className="flex items-center gap-2 mb-2">
-                  <Navigation className="w-4 h-4 text-blue-400" />
-                  <span className="text-xs text-gray-500">Rides Today</span>
-                </div>
-                <p className="text-2xl font-bold text-white">{lastMileStats.ridesToday}</p>
-              </div>
-              <div className="p-4 rounded-xl bg-purple-600/5 border border-purple-500/10">
-                <div className="flex items-center gap-2 mb-2">
-                  <CheckCircle className="w-4 h-4 text-purple-400" />
-                  <span className="text-xs text-gray-500">Completed</span>
-                </div>
-                <p className="text-2xl font-bold text-white">{lastMileStats.completedRides}</p>
-              </div>
-              <div className="p-4 rounded-xl bg-yellow-600/5 border border-yellow-500/10">
-                <div className="flex items-center gap-2 mb-2">
-                  <Clock className="w-4 h-4 text-yellow-400" />
-                  <span className="text-xs text-gray-500">Avg Response</span>
-                </div>
-                <p className="text-2xl font-bold text-white">{lastMileStats.avgResponseTime}m</p>
-              </div>
-              <div className="p-4 rounded-xl bg-orange-600/5 border border-orange-500/10">
-                <div className="flex items-center gap-2 mb-2">
-                  <AlertTriangle className="w-4 h-4 text-orange-400" />
-                  <span className="text-xs text-gray-500">Pending Requests</span>
-                </div>
-                <p className="text-2xl font-bold text-white">{lastMileStats.pendingRequests}</p>
-              </div>
-            </div>
+            <Link to="/live-map" className="text-sm font-medium text-brand-300 transition-colors hover:text-brand-400">
+              Open live map
+            </Link>
           </div>
 
-          {/* Quick Actions for Last Mile */}
-          <div className="card">
-            <h2 className="text-lg font-semibold text-white mb-4">Last Mile Quick Actions</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              <Link
-                to="/travelers"
-                className="flex items-center gap-3 p-4 rounded-2xl bg-teal-600/5 border border-teal-500/10 hover:bg-teal-600/10 transition-all"
-              >
-                <div className="w-10 h-10 rounded-lg bg-teal-600/20 flex items-center justify-center">
-                  <Users className="w-5 h-5 text-teal-400" />
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+            {metrics.map(({ label, value, icon: Icon, tone }) => (
+              <div key={label} className="rounded-2xl border border-white/[0.06] bg-navy-800/60 p-3.5">
+                <div className="flex items-center gap-2">
+                  <Icon className={`h-3.5 w-3.5 shrink-0 ${tone}`} />
+                  <span className="truncate font-display text-[10px] uppercase tracking-[0.12em] text-ink-subtle">
+                    {label}
+                  </span>
                 </div>
-                <div>
-                  <p className="text-white font-medium">Travelers</p>
-                  <p className="text-sm text-gray-400">Manage assigned travelers</p>
-                </div>
-              </Link>
-              <Link
-                to="/live-map"
-                className="flex items-center gap-3 p-4 rounded-2xl bg-purple-600/5 border border-purple-500/10 hover:bg-purple-600/10 transition-all"
-              >
-                <div className="w-10 h-10 rounded-lg bg-purple-600/20 flex items-center justify-center">
-                  <MapPin className="w-5 h-5 text-purple-400" />
-                </div>
-                <div>
-                  <p className="text-white font-medium">Live Map</p>
-                  <p className="text-sm text-gray-400">Real-time traveler locations</p>
-                </div>
-              </Link>
-              <Link
-                to="/ride-requests"
-                className="flex items-center gap-3 p-4 rounded-2xl bg-blue-600/5 border border-blue-500/10 hover:bg-blue-600/10 transition-all"
-              >
-                <div className="w-10 h-10 rounded-lg bg-blue-600/20 flex items-center justify-center">
-                  <Radio className="w-5 h-5 text-blue-400" />
-                </div>
-                <div>
-                  <p className="text-white font-medium">Ride Requests</p>
-                  <p className="text-sm text-gray-400">{lastMileStats.pendingRequests} pending</p>
-                </div>
-              </Link>
-            </div>
+                <p className="mt-2 font-display text-2xl leading-none text-ink">{value}</p>
+              </div>
+            ))}
           </div>
-        </>
+        </section>
       )}
 
-      {/* Active Trips */}
-      <div className="card">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-semibold text-white">Active Trips</h2>
-          <span className="text-sm text-gray-500">{activeTrips.length} total</span>
-        </div>
+      {/* Active trips */}
+      <section>
+        <SectionHeader
+          title="Active trips"
+          caption={`${activeTrips.length} in the pipeline`}
+          action={
+            <Link to="/travelers" className="btn-secondary">
+              All travelers
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          }
+        />
 
         {loading ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="w-8 h-8 border-3 border-teal-500 border-t-transparent rounded-full animate-spin" />
+          <div className="flex items-center justify-center rounded-3xl border border-white/[0.07] bg-navy-800/40 py-16">
+            <Loader2 className="h-7 w-7 animate-spin text-brand-400" />
           </div>
         ) : activeTrips.length === 0 ? (
-          <div className="text-center py-12 text-gray-500">
-            <Plane className="w-12 h-12 mx-auto mb-3 opacity-30" />
-            <p>No active trips found</p>
-          </div>
+          <EmptyState
+            icon={Plane}
+            title="No active trips"
+            description="Arrivals you monitor will appear here as soon as they are created."
+          />
         ) : (
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             {activeTrips.slice(0, 50).map((trip) => {
               const statusBadge = getStatusBadge(trip.status);
+              const atRisk = trip.monitoringStatus === 'at_risk';
               return (
                 <Link
                   key={trip.id}
                   to={`/travelers/${trip.id}`}
-                  className="block card-hover"
+                  className={`group card-hover flex flex-col gap-3 p-4 ${
+                    atRisk ? 'border-danger-500/25' : ''
+                  }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-4">
-                      <div className="w-10 h-10 rounded-full bg-navy-700 flex items-center justify-center">
-                        <Users className="w-5 h-5 text-gray-400" />
-                      </div>
-                      <div>
-                        <h3 className="text-white font-medium">{trip.title}</h3>
-                        <div className="flex items-center gap-3 mt-1 text-sm text-gray-400">
-                          <span className="flex items-center gap-1">
-                            <Plane className="w-3.5 h-3.5" />
-                            {trip.flightNumber || 'N/A'}
-                          </span>
-                          <span className="flex items-center gap-1">
-                            <Clock className="w-3.5 h-3.5" />
-                            {formatTime(trip.arrivalTime)}
-                          </span>
-                          <span className="text-gray-500 text-xs">
-                            {new Date(trip.arrivalTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                          </span>
-                        </div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/[0.08] bg-navy-800/80 text-brand-300">
+                        <Plane className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-semibold text-ink">{trip.title}</h3>
+                        <p className="mt-0.5 truncate text-xs text-ink-subtle">
+                          {trip.flightNumber || 'No flight number'} · {formatDate(trip.arrivalTime)}
+                        </p>
                       </div>
                     </div>
-                    <div className="flex items-center gap-3">
-                      <span className={statusBadge.color}>{statusBadge.label}</span>
-                      {trip.monitoringStatus && (
-                        <span className={getRiskColor(trip.monitoringStatus)}>
-                          {trip.monitoringStatus === 'at_risk' ? '⚠ Delay Risk' : 'On Time'}
-                        </span>
-                      )}
-                      <ArrowRight className="w-4 h-4 text-gray-500" />
-                    </div>
+                    <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-ink-subtle transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-brand-300" />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white/5 px-2.5 py-1 text-xs text-ink-muted">
+                      <Clock className="h-3.5 w-3.5" />
+                      {formatTime(trip.arrivalTime)}
+                    </span>
+                    <span className={statusBadge.color}>{statusBadge.label}</span>
+                    {trip.monitoringStatus && (
+                      <span className={getRiskColor(trip.monitoringStatus)}>
+                        {atRisk ? 'Delay risk' : 'On time'}
+                      </span>
+                    )}
                   </div>
                 </Link>
               );
             })}
           </div>
         )}
-      </div>
+      </section>
 
-      {/* Completed Trips */}
+      {/* Completed trips */}
       {completedTrips.length > 0 && (
-        <div className="card">
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <h2 className="text-lg font-semibold text-white">Completed Trips</h2>
-              <span className="text-sm text-gray-500">({completedTrips.length})</span>
-            </div>
-            <button
-              onClick={() => setShowCompleted(!showCompleted)}
-              className="text-sm text-gray-400 hover:text-white transition-colors"
-            >
-              {showCompleted ? 'Hide' : 'Show all'}
-            </button>
-          </div>
+        <section className="card">
+          <SectionHeader
+            title="Completed trips"
+            caption={`${completedTrips.length} archived`}
+            action={
+              <button
+                onClick={() => setShowCompleted(!showCompleted)}
+                className="rounded-full border border-white/10 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-ink-muted transition-colors hover:border-white/20 hover:text-ink"
+                aria-expanded={showCompleted}
+              >
+                {showCompleted ? 'Hide' : 'Show all'}
+              </button>
+            }
+            className="mb-0"
+          />
 
-          {showCompleted && (
-            <div className="space-y-3">
+          {showCompleted ? (
+            <div className="mt-4 divide-y divide-white/[0.06]">
               {completedTrips.slice(0, 50).map((trip) => {
                 const statusBadge = getStatusBadge(trip.status);
                 return (
                   <Link
                     key={trip.id}
                     to={`/travelers/${trip.id}`}
-                    className="block card-hover opacity-70 hover:opacity-100 transition-opacity"
+                    className="group flex items-center justify-between gap-4 py-3 transition-colors hover:bg-white/[0.02]"
                   >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-4">
-                        <div className="w-10 h-10 rounded-full bg-navy-700 flex items-center justify-center">
-                          <CheckCircle className="w-5 h-5 text-green-400" />
-                        </div>
-                        <div>
-                          <h3 className="text-white font-medium">{trip.title}</h3>
-                          <div className="flex items-center gap-3 mt-1 text-sm text-gray-400">
-                            <span className="flex items-center gap-1">
-                              <Plane className="w-3.5 h-3.5" />
-                              {trip.flightNumber || 'N/A'}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <Clock className="w-3.5 h-3.5" />
-                              {formatTime(trip.arrivalTime)}
-                            </span>
-                            <span className="text-gray-500 text-xs">
-                              {new Date(trip.arrivalTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                            </span>
-                          </div>
-                        </div>
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-navy-800/80 text-success-400">
+                        <CheckCircle className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-medium text-ink-muted">{trip.title}</h3>
+                        <p className="mt-0.5 truncate text-xs text-ink-subtle">
+                          {trip.flightNumber || 'No flight number'} · {formatTime(trip.arrivalTime)} · {formatDate(trip.arrivalTime)}
+                        </p>
                       </div>
-                      <div className="flex items-center gap-3">
-                        <span className={statusBadge.color}>{statusBadge.label}</span>
-                        <ArrowRight className="w-4 h-4 text-gray-500" />
-                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <span className={statusBadge.color}>{statusBadge.label}</span>
+                      <ArrowRight className="h-4 w-4 text-ink-subtle transition-transform group-hover:translate-x-0.5" />
                     </div>
                   </Link>
                 );
               })}
             </div>
-          )}
-
-          {!showCompleted && (
-            <p className="text-sm text-gray-500 text-center py-2">
-              Click "Show all" to view {completedTrips.length} completed trip(s)
+          ) : (
+            <p className="mt-3 text-sm text-ink-subtle">
+              Show all to browse {completedTrips.length} completed trip{completedTrips.length === 1 ? '' : 's'}.
             </p>
           )}
-        </div>
+        </section>
       )}
 
-      {/* Quick Actions */}
-      <div className="card">
-        <h2 className="text-lg font-semibold text-white mb-4">Quick Actions</h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <Link
-            to="/live"
-            className="flex items-center gap-3 p-4 rounded-2xl bg-teal-600/5 border border-teal-500/10 hover:bg-teal-600/10 transition-all"
-          >
-            <div className="w-10 h-10 rounded-lg bg-teal-600/20 flex items-center justify-center">
-              <Radio className="w-5 h-5 text-teal-400" />
-            </div>
-            <div>
-              <p className="text-white font-medium">Live Operations</p>
-              <p className="text-sm text-gray-400">Monitor active pickups</p>
-            </div>
-          </Link>
-          <Link
-            to="/drivers"
-            className="flex items-center gap-3 p-4 rounded-2xl bg-blue-500/5 border border-blue-500/10 hover:bg-blue-500/10 transition-all"
-          >
-            <div className="w-10 h-10 rounded-lg bg-blue-500/20 flex items-center justify-center">
-              <Car className="w-5 h-5 text-blue-400" />
-            </div>
-            <div>
-              <p className="text-white font-medium">Manage Drivers</p>
-              <p className="text-sm text-gray-400">View and assign drivers</p>
-            </div>
-          </Link>
+      {/* Quick actions */}
+      <section>
+        <SectionHeader title="Quick actions" caption="Jump straight into daily tasks" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {quickActions.map(({ to, label, detail, icon: Icon, tone }) => (
+            <Link
+              key={to}
+              to={to}
+              className="group flex items-center gap-3 rounded-3xl border border-white/[0.07] bg-navy-700/50 p-4 transition-all duration-200 hover:-translate-y-0.5 hover:border-brand-500/30 hover:bg-navy-600/60"
+            >
+              <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-white/[0.08] bg-navy-800/70 ${tone}`}>
+                <Icon className="h-5 w-5" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold text-ink">{label}</span>
+                <span className="block truncate text-xs text-ink-subtle">{detail}</span>
+              </span>
+              <ArrowRight className="h-4 w-4 shrink-0 text-ink-subtle transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-brand-300" />
+            </Link>
+          ))}
         </div>
-      </div>
+      </section>
     </div>
   );
 }

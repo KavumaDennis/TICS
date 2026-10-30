@@ -89,6 +89,8 @@ export default function OperatorSelectScreen() {
         user?.name || user?.email || undefined,
       );
       await notifyOperatorAccepted(uid, selectedOp.name, tripId);
+      // Navigate to TripDescription screen after operator selection
+      router.push(`/operator/describe-trip?tripId=${tripId}` as any);
       Alert.alert(
         'Operator Selected',
         `${selectedOp.name} will now manage your rides during this trip.`,

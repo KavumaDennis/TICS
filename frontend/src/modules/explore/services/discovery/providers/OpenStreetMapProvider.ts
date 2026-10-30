@@ -25,6 +25,7 @@ import {
   ProviderQueryOptions,
   TICSDestination,
 } from './types';
+import { openStreetMapAvailable } from './config';
 
 /* ── Constants ────────────────────────────────────────────────────────────── */
 
@@ -483,6 +484,13 @@ export async function fetchOverpass(
   query: string,
   options?: { budgetMs?: number }
 ): Promise<OverpassElement[]> {
+  // ── RELEASE GUARD ──────────────────────────────────────────────────────────
+  // In Firestore mode OpenStreetMap is DISABLED: return immediately so not a
+  // single Overpass request is issued from anywhere in the app.
+  if (!openStreetMapAvailable()) {
+    return [];
+  }
+
   const budgetMs = options?.budgetMs ?? LOCAL_BUDGET_MS;
   const startedAt = Date.now();
 
@@ -908,7 +916,8 @@ export const OpenStreetMapProvider: DestinationProvider = {
   kind: 'primary',
 
   isAvailable(): boolean {
-    return true; // OSM requires no key / billing.
+    // RELEASE GUARD: OpenStreetMap is DISABLED in Firestore Explore mode.
+    return openStreetMapAvailable();
   },
 
   async searchNearby({

@@ -143,10 +143,12 @@ export function NearMeScreen({
         country: location?.country || '',
         countryCode: location?.countryCode || '',
       } as any);
-    } else {
+    } else if (place.coordinates) {
       // Open Google Maps for directions
       const url = `https://www.google.com/maps/dir/?api=1&destination=${place.coordinates.lat},${place.coordinates.lng}&travelmode=driving`;
-      Linking.openURL(url);
+      Linking.openURL(url).catch((err) =>
+        console.warn('[NearMeScreen] Failed to open directions:', err),
+      );
     }
   }, [onCoordinateJourney, trackCoordinateJourney, location]);
 

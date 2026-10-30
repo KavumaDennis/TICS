@@ -33,24 +33,56 @@ export interface ParsedTripData {
 const FLIGHT_NUM_REGEX = /\b([A-Z]{2,3})\s*(\d{1,4}[A-Z]?)\b/g;
 
 // Date patterns: "March 15, 2026", "15 Mar 2026", "2026-03-15"
+// NOTE: these regexes are iterated with exec(), so they must be global.
+// A non-global regex makes exec() return the same match forever.
 const DATE_PATTERNS = [
-  /\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})\b/i,
-  /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),?\s+(\d{4})\b/i,
-  /\b(\d{4})-(\d{2})-(\d{2})\b/,
+  /\b(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})\b/gi,
+  /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2}),?\s+(\d{4})\b/gi,
+  /\b(\d{4})-(\d{2})-(\d{2})\b/g,
 ];
 
 // Time patterns: "14:30", "2:30 PM", "14:30:00"
-const TIME_PATTERN = /\b(\d{1,2}):(\d{2})(?:\s*(AM|PM|am|pm))?\b/;
+const TIME_PATTERN = /\b(\d{1,2}):(\d{2})(?:\s*(AM|PM|am|pm))?\b/gi;
 
-// Airport/city patterns: "from London (LHR)", "to JFK", "departing Nairobi"
+// Labelled times ("Depart: 23:10", "Arrives 06:25") identify which clock is
+// which — sorting bare times fails on overnight flights.
+const DEPART_TIME_PATTERN =
+  /\b(?:depart(?:s|ure|ing|ed)?|take-?off|outbound)\b(?:(?!\b(?:arriv|landing)\b)[^\n]){0,40}?(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i;
+const ARRIVAL_TIME_PATTERN =
+  /\b(?:arriv(?:al|ing|e|es|ed)|landing|inbound)\b(?:(?!\b(?:depart|take-?off)\b)[^\n]){0,40}?(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i;
+
+// Airport/city patterns: "from London (LHR)", "to JFK", "departing Nairobi".
+// The city capture is lazy but each pattern REQUIRES a terminator (an airport
+// code, a following keyword, punctuation or end of text). Without a mandatory
+// terminator a lazy capture collapses to a single letter (e.g. "E" from
+// "Entebbe"), which silently produced one-letter trip endpoints.
+const FROM_KEYWORD =
+  /\b(?:from|departing(?:\s+from)?|leaving|outbound(?:\s+flight)?)\b\s*:?\s+/i;
+const TO_KEYWORD =
+  /\b(?:to|arriving(?:\s+(?:in|at))?|arrival(?:\s+(?:in|at))?|inbound(?:\s+to)?|flying\s+to|headed\s+to|bound\s+for)\b\s*:?\s+/i;
+
+const CITY = /([A-Za-z][A-Za-z .'-]*?)/;
+
 const FROM_PATTERNS = [
-  /\b(?:from|departing|leaving|outbound)\s+([A-Za-z\s-]+?)\s*(?:\(([A-Z]{3})\))?/i,
-  /\b(?:from|departing|leaving|outbound)\s+([A-Za-z\s-]+?)(?:\s+at|\s+on|\s+\d|$)/i,
+  new RegExp(
+    `${FROM_KEYWORD.source}${CITY.source}\\s*\\(([A-Z]{3})\\)`,
+    'i',
+  ),
+  new RegExp(
+    `${FROM_KEYWORD.source}${CITY.source}(?=\\s+(?:to|for|at|on|by|arriv|depart)|[,.;]|\\s*$)`,
+    'i',
+  ),
 ];
 
 const TO_PATTERNS = [
-  /\b(?:to|arriving|arrival|inbound|flying\s+to|headed\s+to|bound\s+for)\s+([A-Za-z\s-]+?)\s*(?:\(([A-Z]{3})\))?/i,
-  /\b(?:to|arriving|arrival|inbound)\s+([A-Za-z\s-]+?)(?:\s+at|\s+on|\s+\d|$)/i,
+  new RegExp(
+    `${TO_KEYWORD.source}${CITY.source}\\s*\\(([A-Z]{3})\\)`,
+    'i',
+  ),
+  new RegExp(
+    `${TO_KEYWORD.source}${CITY.source}(?=\\s+(?:on|at|by|depart|from)|[,.;]|\\s*$)`,
+    'i',
+  ),
 ];
 
 // Airline names
@@ -129,6 +161,7 @@ function extractDates(text: string): Array<{ raw: string; date: Date }> {
   const results: Array<{ raw: string; date: Date }> = [];
   for (const pattern of DATE_PATTERNS) {
     let match: RegExpExecArray | null;
+    pattern.lastIndex = 0;
     while ((match = pattern.exec(text)) !== null) {
       try {
         let date: Date;
@@ -176,6 +209,31 @@ function extractTimes(text: string): Array<{ raw: string; hours: number; minutes
     }
   }
   return results;
+}
+
+function parseClock(raw: string): { hours: number; minutes: number } | null {
+  const match = /(\d{1,2}):(\d{2})\s*(AM|PM)?/i.exec(raw);
+  if (!match) return null;
+  let hours = parseInt(match[1]!, 10);
+  const minutes = parseInt(match[2]!, 10);
+  const ampm = (match[3] ?? '').toUpperCase();
+  if (ampm === 'PM' && hours < 12) hours += 12;
+  if (ampm === 'AM' && hours === 12) hours = 0;
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return { hours, minutes };
+}
+
+function extractLabeledTimes(text: string): {
+  departure: { hours: number; minutes: number } | null;
+  arrival: { hours: number; minutes: number } | null;
+} {
+  // Fresh clones so shared module state (lastIndex) never leaks between calls.
+  const depMatch = new RegExp(DEPART_TIME_PATTERN.source, 'i').exec(text);
+  const arrMatch = new RegExp(ARRIVAL_TIME_PATTERN.source, 'i').exec(text);
+  return {
+    departure: depMatch?.[1] ? parseClock(depMatch[1]) : null,
+    arrival: arrMatch?.[1] ? parseClock(arrMatch[1]) : null,
+  };
 }
 
 function detectAirline(text: string): string | undefined {
@@ -274,15 +332,37 @@ export function parseEmailContent(
   const destCity = toResult.location !== 'Unknown' ? toResult.location : (toResult.code ?? 'destination');
   const title = `Trip to ${destCity}`;
 
-  // Build departure time: combine earliest date with earliest time
+  // Build departure time: combine earliest date with the clock times
   const sortedDates = dates.sort((a, b) => a.date.getTime() - b.date.getTime());
-  const departureDate = sortedDates[0]!.date.toISOString().split('T')[0]!;
   const sortedTimes = times.sort((a, b) => (a.hours * 60 + a.minutes) - (b.hours * 60 + b.minutes));
+  const labeledTimes = extractLabeledTimes(text);
 
   let departureTime: string;
   let arrivalTime: string;
 
-  if (sortedTimes.length >= 2) {
+  if (labeledTimes.departure && labeledTimes.arrival) {
+    // "Depart 23:10 / Arrive 06:25" — trust the labels, not clock order.
+    const baseDate = sortedDates[0]!.date;
+    departureTime = normalizeTimeWithDate(
+      baseDate.toISOString(),
+      labeledTimes.departure.hours,
+      labeledTimes.departure.minutes,
+    );
+
+    const arrivalBase = new Date(baseDate);
+    const depMinutes = labeledTimes.departure.hours * 60 + labeledTimes.departure.minutes;
+    const arrMinutes = labeledTimes.arrival.hours * 60 + labeledTimes.arrival.minutes;
+    if (arrMinutes <= depMinutes) {
+      const laterDate = sortedDates.find((d) => d.date.getTime() > baseDate.getTime());
+      if (laterDate) arrivalBase.setTime(laterDate.date.getTime());
+      else arrivalBase.setUTCDate(arrivalBase.getUTCDate() + 1);
+    }
+    arrivalTime = normalizeTimeWithDate(
+      arrivalBase.toISOString(),
+      labeledTimes.arrival.hours,
+      labeledTimes.arrival.minutes,
+    );
+  } else if (sortedTimes.length >= 2) {
     departureTime = normalizeTimeWithDate(sortedDates[0]!.date.toISOString(), sortedTimes[0]!.hours, sortedTimes[0]!.minutes);
     arrivalTime = normalizeTimeWithDate(sortedDates[0]!.date.toISOString(), sortedTimes[1]!.hours, sortedTimes[1]!.minutes);
     // If arrival time is before departure time, assume next day
@@ -305,7 +385,12 @@ export function parseEmailContent(
   }
 
   // Multi-day: use second date if available for arrival
-  if (sortedDates.length >= 2 && times.length >= 2) {
+  if (
+    !labeledTimes.departure &&
+    !labeledTimes.arrival &&
+    sortedDates.length >= 2 &&
+    times.length >= 2
+  ) {
     const arrDate = sortedDates[1]!.date.toISOString().split('T')[0]!;
     arrivalTime = `${arrDate}T${String(sortedTimes[1]!.hours).padStart(2, '0')}:${String(sortedTimes[1]!.minutes).padStart(2, '0')}:00.000Z`;
   }
@@ -340,8 +425,10 @@ export function parseEmailContent(
 }
 
 function extractBookingReference(text: string): string | undefined {
-  // PNR patterns: 6-character alphanumeric
-  const pnrMatch = /\b(?:PNR|booking\s*(?:ref|reference|code|number)|confirmation\s*(?:#|number|code|id))\s*[:\s]*([A-Z0-9]{5,7})\b/i.exec(text);
+  // PNR patterns: 6-character alphanumeric. The label words need explicit
+  // word boundaries — without them "ref" matches inside "reference" and the
+  // capture starts mid-word (e.g. "ERENCE" from "reference: ABC123").
+  const pnrMatch = /\b(?:PNR|booking\s*(?:ref(?:erence)?|code|number|id)\b|confirmation\s*(?:#|number|code|id)\b)\s*(?::|#)?\s*([A-Z0-9]{5,7})\b/i.exec(text);
   if (pnrMatch) return pnrMatch[1]!.toUpperCase();
 
   // Generic 6-char alphanumeric patterns often found in booking confirmations

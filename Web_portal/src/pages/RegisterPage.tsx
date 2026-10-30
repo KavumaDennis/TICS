@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Shield, Eye, EyeOff, AlertCircle, User, Mail, Lock, Building2, LogIn, Globe } from 'lucide-react';
+import { Eye, EyeOff, AlertCircle, User, Mail, Lock, Building2, LogIn, Globe } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
+import AuthShell from '../components/ui/AuthShell';
 
 export default function RegisterPage() {
   const [name, setName] = useState('');
@@ -30,98 +31,138 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="min-h-screen bg-navy-900 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-teal-600/20 border border-teal-500/40 mb-4">
-            <Shield className="w-8 h-8 text-white" />
+    <AuthShell
+      title="Create your account"
+      subtitle="Register your lodge or organisation to coordinate travelers with TICS."
+    >
+      {error && (
+        <div className="mb-5 flex items-start gap-3 rounded-2xl border border-danger-500/25 bg-danger-500/10 p-3" role="alert">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger-400" />
+          <p className="text-sm text-danger-400">{error}</p>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label htmlFor="register-name" className="mb-1.5 block text-xs font-medium text-ink-muted">
+              Full name
+            </label>
+            <div className="relative">
+              <User className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              <input
+                id="register-name"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="John Doe"
+                className="input-field pl-11"
+                required
+              />
+            </div>
           </div>
-          <h1 className="text-2xl font-bold text-white">Create Operator Account</h1>
-          <p className="text-gray-400 mt-1 text-sm">Register to manage traveler coordination</p>
+
+          <div className="sm:col-span-2">
+            <label htmlFor="register-email" className="mb-1.5 block text-xs font-medium text-ink-muted">
+              Email address
+            </label>
+            <div className="relative">
+              <Mail className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              <input
+                id="register-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="ops@example.com"
+                className="input-field pl-11"
+                required
+                autoComplete="email"
+              />
+            </div>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label htmlFor="register-password" className="mb-1.5 block text-xs font-medium text-ink-muted">
+              Password
+            </label>
+            <div className="relative">
+              <Lock className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              <input
+                id="register-password"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Minimum 6 characters"
+                className="input-field pl-11 pr-11"
+                required
+                minLength={6}
+                autoComplete="new-password"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-ink-subtle transition-colors hover:text-ink"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="register-country" className="mb-1.5 block text-xs font-medium text-ink-muted">
+              Country
+            </label>
+            <div className="relative">
+              <Globe className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              <input
+                id="register-country"
+                type="text"
+                value={country}
+                onChange={(e) => setCountry(e.target.value)}
+                placeholder="Uganda"
+                className="input-field pl-11"
+                required
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="register-lodge" className="mb-1.5 block text-xs font-medium text-ink-muted">
+              Lodge / organisation <span className="text-ink-subtle">(optional)</span>
+            </label>
+            <div className="relative">
+              <Building2 className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              <input
+                id="register-lodge"
+                type="text"
+                value={lodgeName}
+                onChange={(e) => setLodgeName(e.target.value)}
+                placeholder="Gorilla Forest Lodge"
+                className="input-field pl-11"
+              />
+            </div>
+          </div>
         </div>
 
-        <div className="glass-panel">
-          {error && (
-            <div className="mb-4 p-3 bg-red-500/10 border border-red-500/20 rounded-lg flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
-              <p className="text-sm text-red-300">{error}</p>
-            </div>
+        <button type="submit" disabled={submitting} className="btn-primary mt-2 w-full">
+          {submitting ? (
+            <>
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+              Creating account…
+            </>
+          ) : (
+            'Create account'
           )}
+        </button>
+      </form>
 
-          <form onSubmit={handleSubmit} className="space-y-10 py-10 px-5">
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1.5 ml-2">Full Name</label>
-              <div className="relative">
-                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-                <input
-                  type="text" value={name} onChange={(e) => setName(e.target.value)}
-                  placeholder="John Doe" className="input-field pl-10" required
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1.5 ml-2">Email Address</label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-                <input
-                  type="email" value={email} onChange={(e) => setEmail(e.target.value)}
-                  placeholder="ops@example.com" className="input-field pl-10" required
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1.5 ml-2">Password</label>
-              <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-                <input
-                  type={showPassword ? 'text' : 'password'} value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Min. 6 characters" className="input-field pl-10 pr-10" required minLength={6}
-                />
-                <button type="button" onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300">
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1.5 ml-2">Country</label>
-              <div className="relative">
-                <Globe className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-                <input
-                  type="text" value={country} onChange={(e) => setCountry(e.target.value)}
-                  placeholder="Uganda" className="input-field pl-10" required
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1.5 ml-2">Lodge / Organization (optional)</label>
-              <div className="relative">
-                <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
-                <input
-                  type="text" value={lodgeName} onChange={(e) => setLodgeName(e.target.value)}
-                  placeholder="Gorilla Forest Lodge" className="input-field pl-10"
-                />
-              </div>
-            </div>
-
-            <button type="submit" disabled={submitting}
-              className="btn-primary w-full flex items-center justify-center gap-2">
-              {submitting ? <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> Creating Account...</> : 'Create Account'}
-            </button>
-          </form>
-        </div>
-        <div className="mt-6 text-center">
-          <Link to="/login" className="inline-flex justify-center items-center gap-2 btn-glass">
-            <LogIn className="w-4 h-4" />
-            Back to Sign In
-          </Link>
-        </div>
-
-        <p className="text-center text-xs text-gray-600 mt-6">
-          TICS Last-Mile Coordination Portal &copy; {new Date().getFullYear()}
-        </p>
+      <div className="mt-6">
+        <Link to="/login" className="btn-secondary w-full">
+          <LogIn className="h-4 w-4" />
+          Back to sign in
+        </Link>
       </div>
-    </div>
+    </AuthShell>
   );
 }

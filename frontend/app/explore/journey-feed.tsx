@@ -9,12 +9,14 @@ import { useRouter } from 'expo-router';
 import { ThemeProvider } from '@react-navigation/native';
 import { darkNavTheme } from '@/src/constants/theme';
 import { JourneyFeedScreen } from '@/src/modules/explore/screens/JourneyFeedScreen';
+import { logExploreDestinationNavigation } from '@/src/modules/explore/navigation/logExploreNavigation';
 import { JourneyCoordinatorService } from '@/src/services/JourneyCoordinatorService';
 
 export default function ExploreJourneyFeedRoute() {
   const router = useRouter();
 
   const navigateToDestination = (destination: any) => {
+    logExploreDestinationNavigation(destination?.id, destination?.name);
     if (destination?.id) router.push(`/explore/destination/${destination.id}`);
   };
   const coordinateJourney = (destination: any) => {

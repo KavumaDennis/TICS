@@ -9,7 +9,6 @@
 import React, { useEffect } from 'react';
 import {
   View,
-  TextInput,
   FlatList,
   TouchableOpacity,
   ActivityIndicator,
@@ -21,6 +20,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSearch } from '@/src/modules/explore/hooks/useSearch';
 import type { SearchResult, SearchSuggestion } from '@/src/modules/explore/types';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { SearchField } from '@/src/components/SearchField';
 import { toImageSource } from '@/src/modules/explore/utils';
 
 interface SearchScreenProps {
@@ -71,22 +71,15 @@ export function SearchScreen({ initialQuery, onNavigateToDestination, onNavigate
         >
           <Ionicons name="arrow-back" size={22} color="#F8FAFC" />
         </TouchableOpacity>
-        <View className="flex-1  p-1 flex-row items-center border border-tics-amber/20 rounded-full pl-2">
-          <TextInput
-            className="flex-1 text-[16px] py-3 text-tics-text font-sharetech"
-            placeholder="Where do you want to go?"
-            placeholderTextColor="#64748b"
+        <View className="flex-1">
+          <SearchField
             value={query}
             onChangeText={setQuery}
-            onSubmitEditing={handleSubmit}
-            returnKeyType="search"
+            onClear={clearSearch}
+            onSubmit={handleSubmit}
+            placeholder="Where do you want to go?"
             autoFocus={!initialQuery}
           />
-          {query.length > 0 && (
-            <TouchableOpacity onPress={clearSearch} className="h-[40px] w-[40px] items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
-              <SafeText className="text-[18px] text-gray-400">✕</SafeText>
-            </TouchableOpacity>
-          )}
         </View>
       </View>
 

@@ -16,14 +16,15 @@ import {
   FlatList,
   TouchableOpacity,
   RefreshControl,
-  Image,
   ActivityIndicator,
   ScrollView,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useJourneyFeed } from '@/src/modules/explore/hooks/useJourneyFeed';
 import { useExploreAnalytics } from '@/src/modules/explore/hooks/useExploreAnalytics';
 import { FeedCardSkeleton } from '@/src/modules/explore/components/LoadingSkeleton';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import { ExploreService } from '@/src/modules/explore/services';
 import type { JourneyFeedItem, Destination } from '@/src/modules/explore/types';
 import { SafeText } from '@/src/components/responsive/SafeText';
@@ -85,22 +86,30 @@ export function JourneyFeedScreen({
   const handleCoordinate = useCallback(async (item: JourneyFeedItem) => {
     analytics.trackCoordinateJourney(item.destinationId, item.title);
 
-    // Try to load the full destination so the JourneyCoordinator has
-    // the country code needed for classification
-    if (item.destinationId) {
-      try {
-        const result = await ExploreService.getDestinationById(item.destinationId);
-        if (result.data) {
-          onCoordinateJourney(result.data);
-          return;
-        }
-      } catch (err) {
-        console.warn('[JourneyFeedScreen] Failed to load destination for coordinate:', err);
-      }
+    if (!item.destinationId) {
+      Alert.alert(
+        'Journey Unavailable',
+        'This update is not linked to a destination, so there is nothing to coordinate yet.',
+      );
+      return;
     }
 
-    // Fallback: pass the partial item (country code will be derived from name if possible)
-    onCoordinateJourney({ id: item.destinationId, name: item.title } as Destination);
+    // The feed card only carries an id + title. Load the full destination so
+    // the coordinator has the country code and coordinates it needs.
+    try {
+      const result = await ExploreService.getDestinationById(item.destinationId);
+      if (result.data) {
+        onCoordinateJourney(result.data);
+        return;
+      }
+    } catch (err) {
+      console.warn('[JourneyFeedScreen] Failed to load destination for coordinate:', err);
+    }
+
+    Alert.alert(
+      'Journey Unavailable',
+      'We could not load this destination’s details. Open it first, then coordinate the journey from there.',
+    );
   }, [analytics, onCoordinateJourney]);
 
   const filteredItems = items.filter((item) => {
@@ -122,10 +131,10 @@ export function JourneyFeedScreen({
         onPress={() => handleItemPress(item)}
         activeOpacity={0.9}
       >
-        <Image
-          source={{ uri: item.imageUrl || 'https://images.unsplash.com/photo-1488646953014-85cb44e25828?w=400' }}
+        <FallbackImage
+          uri={item.imageUrl}
           style={{ width: '100%', height: 160, aspectRatio: 16 / 9 }}
-          defaultSource={{ uri: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN8/+F9PQAI8wNPvd7POQAAAABJRU5ErkJggg==' }}
+          resizeMode="cover"
         />
         {item.badge && (
           <View className="absolute top-2.5 left-2.5">

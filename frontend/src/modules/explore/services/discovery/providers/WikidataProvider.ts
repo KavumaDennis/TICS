@@ -18,6 +18,7 @@ import {
   DestinationProvider,
   TICSDestination,
 } from './types';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 
 const WB_ACTION_URL = 'https://www.wikidata.org/w/api.php';
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -142,6 +143,9 @@ export const WikidataProvider: DestinationProvider = {
   kind: 'enrichment',
 
   isAvailable(): boolean {
+    // RELEASE GUARD: enrichment providers are DISABLED in Firestore Explore mode
+    // so the Firestore dataset is the ONLY network dependency of Explore.
+    if (isExploreFirestoreMode()) return false;
     return true;
   },
 

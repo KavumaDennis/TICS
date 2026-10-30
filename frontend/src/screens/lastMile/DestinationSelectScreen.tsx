@@ -13,6 +13,7 @@ import { saveDestinationAndStartRide } from '@/src/services/RideStatusService';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { createRideRequest } from '@/src/services/RideRequestService';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { SearchField } from '@/src/components/SearchField';
 
 const API_KEY = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
 
@@ -191,7 +192,7 @@ export default function DestinationSelectScreen() {
     <ScreenBackground variant="slate">
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={{ flex: 1, paddingTop: insets.top + 2, paddingHorizontal: 8 }}
+        className='p-1'
       >
         {/* Header */}
         <View className='bg-tics-amber/35 border border-tics-amber/20 p-2 rounded-full' style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 }}>
@@ -209,33 +210,16 @@ export default function DestinationSelectScreen() {
 
         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
           {/* Search input */}
-          <View
-            style={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              borderColor: 'rgba(255,255,255,0.1)',
-              backgroundColor: 'rgba(255,255,255,0.06)',
+          <SearchField
+            value={query}
+            onChangeText={handleQueryChange}
+            onSubmit={() => {
+              if (query.trim().length >= 2) fetchSuggestions(query.trim());
             }}
-            className="rounded-full border px-4 py-3"
-          >
-            <Ionicons name="search" size={18} color="#64748b" style={{ marginRight: 10 }} />
-            <TextInput
-              value={query}
-              onChangeText={handleQueryChange}
-              placeholder="Search for a place or address..."
-              placeholderTextColor="#64748b"
-              style={{
-                flex: 1,
-                fontFamily: 'ShareTech_400Regular',
-                color: '#f8fafc',
-                fontSize: 14,
-                // height: 52,
-              }}
-              // className="py-3"
-              autoFocus
-            />
-            {searching && <ActivityIndicator size="small" color="#8B5CF6" />}
-          </View>
+            loading={searching}
+            placeholder="Search for a place or address..."
+            autoFocus
+          />
 
           {/* Error message */}
           {error && suggestions.length === 0 && !searching && (
@@ -333,12 +317,11 @@ export default function DestinationSelectScreen() {
                 disabled={loading || !manualAddr.trim()}
                 style={{
                   marginTop: 12,
-                  borderRadius: 16,
                   backgroundColor: manualAddr.trim() ? '#8B5CF6' : 'rgba(139,92,246,0.3)',
-                  padding: 16,
                   alignItems: 'center',
                   opacity: loading ? 0.6 : 1,
                 }}
+                className='p-6 rounded-full'
               >
                 {loading ? (
                   <ActivityIndicator size="small" color="#fff" />

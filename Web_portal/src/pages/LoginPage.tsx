@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Shield, Eye, EyeOff, AlertCircle, UserPlus } from 'lucide-react';
+import { Eye, EyeOff, AlertCircle, UserPlus, Mail, Lock } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
+import AuthShell from '../components/ui/AuthShell';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -27,96 +28,83 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-navy-900 flex items-center justify-center p-4">
-      <div className="w-full max-w-md">
-        {/* Logo */}
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-teal-600/20 border border-teal-500/40 mb-4">
-            <Shield className="w-8 h-8 text-white" />
+    <AuthShell title="Welcome back" subtitle="Sign in to the operator console to manage your travelers.">
+      {error && (
+        <div className="mb-5 flex items-start gap-3 rounded-2xl border border-danger-500/25 bg-danger-500/10 p-3" role="alert">
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger-400" />
+          <p className="text-sm text-danger-400">{error}</p>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <div>
+          <label htmlFor="login-email" className="mb-1.5 block text-xs font-medium text-ink-muted">
+            Email address
+          </label>
+          <div className="relative">
+            <Mail className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+            <input
+              id="login-email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="ops@gorillaforestlodge.com"
+              className="input-field pl-11"
+              required
+              autoComplete="email"
+            />
           </div>
-          <h1 className="text-2xl font-bold text-white">TICS Operator Dashboard</h1>
-          <p className="text-gray-400 mt-1 text-sm">Sign in to manage traveler coordination</p>
         </div>
 
-        {/* Card */}
-        <div className="glass-panel">
-          {error && (
-            <div className="mb-4 p-3 bg-red-500/10 border border-red-500/20 rounded-lg flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
-              <p className="text-sm text-red-300">{error}</p>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-10 py-10 px-5">
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1.5 ml-2">
-                Email Address
-              </label>
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="ops@gorillaforestlodge.com"
-                className="input-field"
-                required
-                autoComplete="email"
-              />
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-1.5 ml-2">
-                Password
-              </label>
-              <div className="relative">
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  className="input-field pr-10"
-                  required
-                  autoComplete="current-password"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
-
+        <div>
+          <label htmlFor="login-password" className="mb-1.5 block text-xs font-medium text-ink-muted">
+            Password
+          </label>
+          <div className="relative">
+            <Lock className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+            <input
+              id="login-password"
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
+              className="input-field pl-11 pr-11"
+              required
+              autoComplete="current-password"
+            />
             <button
-              type="submit"
-              disabled={submitting}
-              className="btn-primary w-full flex items-center justify-center gap-2"
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-ink-subtle transition-colors hover:text-ink"
             >
-              {submitting ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  Signing in...
-                </>
-              ) : (
-                'Sign In'
-              )}
+              {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
-          </form>
+          </div>
         </div>
 
-        <div className="text-center mt-6">
-          <Link
-            to="/register"
-            className="inline-flex justify-center items-center gap-2 btn-glass"
-          >
-            <UserPlus className="w-4 h-4" />
-            Create an account
-          </Link>
-          <p className="text-xs text-gray-600 mt-4">
-            TICS Last-Mile Coordination Portal &copy; {new Date().getFullYear()}
-          </p>
-        </div>
+        <button type="submit" disabled={submitting} className="btn-primary w-full">
+          {submitting ? (
+            <>
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+              Signing in…
+            </>
+          ) : (
+            'Sign in'
+          )}
+        </button>
+      </form>
+
+      <div className="my-6 flex items-center gap-3">
+        <span className="h-px flex-1 bg-white/10" />
+        <span className="font-display text-[10px] uppercase tracking-[0.18em] text-ink-subtle">New to TICS?</span>
+        <span className="h-px flex-1 bg-white/10" />
       </div>
-    </div>
+
+      <Link to="/register" className="btn-secondary w-full">
+        <UserPlus className="h-4 w-4" />
+        Create an operator account
+      </Link>
+    </AuthShell>
   );
 }

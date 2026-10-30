@@ -8,13 +8,12 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
   ScrollView,
   TouchableOpacity,
-  Image,
   Dimensions,
   FlatList,
   Linking,
@@ -24,11 +23,28 @@ import { Ionicons } from '@expo/vector-icons';
 import { useDestinationDetail } from '@/src/modules/explore/hooks/useDestinationDetail';
 import { useExploreAnalytics } from '@/src/modules/explore/hooks/useExploreAnalytics';
 import { ExploreScreenSkeleton } from '@/src/modules/explore/components/LoadingSkeleton';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
+import {
+  DESTINATION_FALLBACK_IMAGE,
+  isValidImageUrl,
+  resolveDestinationImage,
+} from '@/src/modules/explore/utils';
 import type { Destination } from '@/src/modules/explore/types';
 // import { Text } from '@/src/components/responsive/Text';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const IMAGE_HEIGHT = 300;
+/* Gallery pages must size explicitly: horizontal FlatList items receive no
+   width from the parent, so `w-full` collapses to zero and even the bundled
+   fallback cannot paint. 32 = px-4 ScrollView padding on both sides. */
+const GALLERY_WIDTH = SCREEN_WIDTH - 12;
+
+/** Visual treatment for each travel-tip priority level. */
+const PRIORITY_BADGES: Record<string, { label: string; wrapper: string; text: string }> = {
+  essential: { label: 'Essential', wrapper: 'bg-red-500/15', text: 'text-red-500' },
+  recommended: { label: 'Recommended', wrapper: 'bg-[#0984E3]/15', text: 'text-[#0984E3]' },
+  optional: { label: 'Optional', wrapper: 'bg-white/10', text: 'text-gray-400' },
+};
 
 interface DestinationDetailScreenProps {
   destinationId: string;
@@ -58,6 +74,13 @@ export function DestinationDetailScreen({
   const scrollRef = useRef<ScrollView>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [showFullDescription, setShowFullDescription] = useState(false);
+  const [galleryFailedCount, setGalleryFailedCount] = useState(0);
+
+  // Reset gallery state when navigating between destinations.
+  useEffect(() => {
+    setGalleryFailedCount(0);
+    setActiveImageIndex(0);
+  }, [destinationId]);
 
   const handleCoordinateJourney = useCallback(() => {
     if (!destination) return;
@@ -111,42 +134,80 @@ export function DestinationDetailScreen({
     );
   }
 
+  // Hero gallery — real image URLs only (images[] + coverImage via the central
+  // resolver). The known REMOTE placeholder is excluded so a destination
+  // without its own image renders the bundled LOCAL fallback instantly (zero
+  // network wait), and a broken/hanging URL keeps the fallback visible beneath
+  // the remote layer — the hero NEVER renders blank.
+  const resolvedCover = resolveDestinationImage(
+    destination as unknown as Record<string, unknown>
+  );
+  const heroUrls = Array.from(
+    new Set(
+      [
+        ...(destination.images ?? [])
+          .map((img) => img?.url)
+          .filter((url): url is string => isValidImageUrl(url)),
+        ...(isValidImageUrl(resolvedCover) ? [resolvedCover] : []),
+      ].filter((url) => url !== DESTINATION_FALLBACK_IMAGE)
+    )
+  );
+
   return (
     <View className="flex-1 bg-[#0a0b1e] p-1">
-      {/* Hero Image Gallery with fallback */}
+      <View className="absolute top-1 left-1 right-3 z-10 flex-row justify-between p-2 bg-tics-amber/50 border border-white/30 rounded-full">
+        <TouchableOpacity onPress={onBack} className="w-12 h-12 justify-center items-center rounded-full border border-white/30 bg-tics-amber/50">
+          <Ionicons name="chevron-back" size={24} color="#FFF" />
+        </TouchableOpacity>
+        <View className="flex-row gap-2">
+          <TouchableOpacity className="w-12 h-12 justify-center items-center rounded-full bg-tics-amber/70 border border-white/30">
+            <Ionicons name="bookmark-outline" size={22} color="#FFF" />
+          </TouchableOpacity>
+          <TouchableOpacity className="w-12 h-12 justify-center items-center rounded-full bg-tics-amber/70 border border-white/30">
+            <Ionicons name="share-outline" size={22} color="#FFF" />
+          </TouchableOpacity>
+        </View>
+      </View>
+      {/* Hero Image Gallery — always renders an image (bundled fallback when none) */}
       <View className="relative">
-        {(destination.images && destination.images.length > 0) ? (
+        {/* Carousel while at least one gallery image is usable; collapses to a
+            single static fallback when every image fails — never a pager of
+            duplicate fallbacks. */}
+        {heroUrls.length > 0 && galleryFailedCount < heroUrls.length ? (
           <>
             <FlatList
-              data={destination.images}
+              data={heroUrls}
               horizontal
               pagingEnabled
               showsHorizontalScrollIndicator={false}
               onMomentumScrollEnd={(e) => {
-                const index = Math.round(e.nativeEvent.contentOffset.x / SCREEN_WIDTH);
+                const index = Math.round(e.nativeEvent.contentOffset.x / GALLERY_WIDTH);
                 setActiveImageIndex(index);
               }}
               contentContainerStyle={{ paddingBottom: 0 }}
-              keyExtractor={(_, i) => `img-${i}`}
+              keyExtractor={(url, i) => `img-${i}-${url}`}
               renderItem={({ item }) => (
-                <Image
-                  source={{ uri: item.url }}
-                  className="w-full h-72 rounded-2xl"
+                <FallbackImage
+                  uri={item}
+                  style={{ width: GALLERY_WIDTH, height: 288 }}
+                  className='rounded-3xl'
                   resizeMode="cover"
+                  onError={() => setGalleryFailedCount((c) => c + 1)}
                 />
               )}
             />
             <View className="absolute bottom-4 left-0 right-0 flex-row justify-center gap-2">
-              {destination.images.map((_, i) => (
+              {heroUrls.map((_, i) => (
                 <View key={i} className={`w-2 h-2 rounded-full ${i === activeImageIndex ? 'bg-white' : 'bg-white/50'}`} />
               ))}
             </View>
           </>
         ) : (
-          <View className="w-full h-72 bg-tics-amber/10 items-center justify-center rounded-[30px]">
-            <Ionicons name="image-outline" size={64} color="rgba(255,255,255,0.3)" />
-            <Text className="text-tics-muted font-sharetech mt-2">{destination.name}</Text>
-          </View>
+          <FallbackImage
+            uri={null}
+            className="w-full h-72 rounded-2xl"
+            resizeMode="cover"
+          />
         )}
       </View>
 
@@ -243,15 +304,43 @@ export function DestinationDetailScreen({
         {destination.travelTips && destination.travelTips.length > 0 && (
           <View className="px-1 mt-5">
             <Text className="text-lg font-sharetech text-tics-text mb-3">Travel Tips</Text>
-            <View className="bg-tics-amber/20 rounded-2xl p-4 gap-3">
+            <View className="gap-3">
               {destination.travelTips.map((tip, i) => {
-                const tipText = typeof tip === 'string' ? tip : JSON.stringify(tip);
-                return (
-                  <View key={i} className="flex-row items-start gap-3">
-                    <View className="w-6 h-6 rounded-full bg-[#0984E3]/20 justify-center items-center mt-0.5">
-                      <Text className="text-xs font-sharetech text-[#0984E3]">{i + 1}</Text>
+                // Legacy destinations stored tips as plain strings.
+                if (typeof tip === 'string') {
+                  return (
+                    <View key={`tip-${i}`} className="flex-row items-start gap-3 bg-tics-amber/20 rounded-xl p-4">
+                      <View className="w-6 h-6 rounded-full bg-[#0984E3]/20 justify-center items-center mt-0.5">
+                        <Text className="text-xs font-sharetech text-[#0984E3]">{i + 1}</Text>
+                      </View>
+                      <Text className="flex-1 text-base font-sharetech text-tics-muted leading-6">{tip}</Text>
                     </View>
-                    <Text className="flex-1 text-base font-sharetech text-tics-muted leading-6">{tipText}</Text>
+                  );
+                }
+
+                const priorityKey = tip.priority || 'recommended';
+                const badge = PRIORITY_BADGES[priorityKey] || PRIORITY_BADGES.recommended;
+                const category = tip.category
+                  ? tip.category.charAt(0).toUpperCase() + tip.category.slice(1)
+                  : 'General';
+
+                return (
+                  <View key={`tip-${i}`} className="bg-tics-amber/20 rounded-xl p-4 gap-2">
+                    <View className="flex-row items-center justify-between">
+                      <View className="flex-row items-center gap-2 flex-1 mr-2">
+                        <Ionicons name="pricetag-outline" size={14} color="#F59E0B" />
+                        <Text
+                          className="text-xs font-sharetech uppercase tracking-wider text-[#F59E0B] flex-1"
+                          numberOfLines={1}
+                        >
+                          {category}
+                        </Text>
+                      </View>
+                      <View className={`px-2 py-1 rounded-full ${badge.wrapper}`}>
+                        <Text className={`text-[11px] font-sharetech ${badge.text}`}>{badge.label}</Text>
+                      </View>
+                    </View>
+                    <Text className="text-base font-sharetech text-tics-muted leading-6">{tip.tip}</Text>
                   </View>
                 );
               })}
@@ -368,8 +457,8 @@ export function DestinationDetailScreen({
                     key={rel.id}
                     className="w-40 bg-tics-amber/20 rounded-2xl overflow-hidden"
                   >
-                    <Image
-                      source={{ uri: rel.images?.[0]?.url || 'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=400' }}
+                    <FallbackImage
+                      uri={resolveDestinationImage(rel as unknown as Record<string, unknown>) ?? undefined}
                       className="w-full h-32"
                       resizeMode="cover"
                     />

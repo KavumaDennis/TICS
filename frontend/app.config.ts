@@ -1,5 +1,11 @@
 import { ExpoConfig, ConfigContext } from "expo/config";
 
+// Native Google Maps needs the key at build time (AndroidManifest / Info.plist),
+// not just at runtime. Without it the map view fails to initialise and takes
+// the screen down. Set EXPO_PUBLIC_GOOGLE_MAPS_API_KEY in .env or EAS env.
+const googleMapsApiKey =
+  process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? process.env.GOOGLE_MAPS_API_KEY;
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: "TICS",
@@ -9,6 +15,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   android: {
     package: "com.kavumadennis.tics",
     googleServicesFile: "./google-services.json",
+    config: googleMapsApiKey ? { googleMaps: { apiKey: googleMapsApiKey } } : {},
+  },
+
+  ios: {
+    ...(config.ios ?? {}),
+    config: {
+      ...(config.ios?.config ?? {}),
+      ...(googleMapsApiKey ? { googleMapsApiKey } : {}),
+    },
   },
 
   plugins: [

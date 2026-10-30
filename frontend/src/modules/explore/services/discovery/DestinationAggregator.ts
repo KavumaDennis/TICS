@@ -31,6 +31,7 @@ import {
 } from './providers';
 import type { ProviderQueryOptions, TICSDestination } from './providers';
 import { enrichDestinations as enrichWikimediaDestinations } from './providers/WikidataProvider';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 
 let loggedConfig = false;
 
@@ -135,6 +136,9 @@ function ensureConfigLogged(): void {
 /** Fire-and-forget enrichment so the UI renders cached results immediately. */
 function enrichInBackground(dests: TICSDestination[]): void {
   if (!dests.length) return;
+  // RELEASE GUARD: no background provider enrichment while Firestore is the
+  // authoritative Explore source (keeps Firestore fully self-sufficient).
+  if (isExploreFirestoreMode()) return;
   try {
     void enrichWikimediaDestinations(dests).catch(() => undefined);
   } catch {
@@ -174,6 +178,14 @@ export async function nearby({
 }: NearbyAggregateOptions): Promise<TICSDestination[]> {
   ensureConfigLogged();
   if (typeof lat !== 'number' || typeof lng !== 'number') return [];
+
+  // ── RELEASE GUARD ──────────────────────────────────────────────────────────
+  // Firestore mode: the Explore experience is served entirely from the
+  // `destinations` collection by FirestoreExploreRepository. No provider is
+  // queried (no Overpass, no Nominatim, no Google Places, no Wikipedia).
+  if (isExploreFirestoreMode()) {
+    return [];
+  }
 
   const radius = radiusKm || 50;
   // OSM total budget: fall back to the provider's own default (LOCAL_BUDGET_MS,
@@ -316,6 +328,8 @@ export function toNearbyItems(
       description: d.description || '',
       imageUrl: d.imageUrl || '',
       coordinates: { lat: d.latitude, lng: d.longitude },
+      country: d.country,
+      countryCode: d.countryCode,
       distance: Math.round((distance ?? 0) * 100) / 100,
       rating: d.rating ?? 0,
       reviewCount: d.reviewCount ?? 0,

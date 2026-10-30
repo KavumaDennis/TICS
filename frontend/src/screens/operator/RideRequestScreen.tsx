@@ -112,7 +112,7 @@ export default function RideRequestScreen() {
   };
 
   return (
-    <View className="flex-1" style={{ paddingTop: insets.top + 8 }}>
+    <View className="flex-1 p-1">
       {/* Header */}
       <View className='p-2 mb-4 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full'>
         <Pressable

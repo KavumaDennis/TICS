@@ -27,6 +27,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fetchDestinationImage } from '@/src/services/PexelsService';
 import { googlePlacesAvailable } from './providers/config';
+import { isRemoteImageEnrichmentEnabled } from '@/src/modules/explore/config/exploreConfig';
 import type {
   Destination,
   NearbyItem,
@@ -539,6 +540,14 @@ async function fetchPhotoReference(
 /* ── Per-destination resolution (cached + deduped) ──────────────────────────── */
 
 async function resolveImageUrl(subject: ImageSubject): Promise<string | null> {
+  // ── RELEASE GUARD ──────────────────────────────────────────────────────────
+  // Firestore mode: destination images come from the Firestore document
+  // (Firebase Storage URLs). This is the single choke point for every
+  // third-party image lookup (Wikimedia → Google Places photo → Pexels →
+  // Openverse), so guarding here guarantees Explore never depends on an
+  // external image API — regardless of which caller reaches it.
+  if (!isRemoteImageEnrichmentEnabled()) return null;
+
   const key = buildKey(subject);
   if (!key) return null;
 
@@ -647,6 +656,13 @@ async function runPool<T>(
 export async function enrichDestinations(
   destinations: Destination[]
 ): Promise<Destination[]> {
+  // RELEASE GUARD — Firestore mode: curated destination images come from the
+  // Firestore document (Firebase Storage URLs). No Wikipedia / Wikimedia /
+  // Pexels / Openverse / Google Places photo lookup is issued. Destinations
+  // without an image keep rendering the bundled TICS fallback asset
+  // (toImageSource) — they are never dropped.
+  if (!isRemoteImageEnrichmentEnabled()) return destinations;
+
   const missing = (destinations || []).filter(
     (d) => d && !hasUsableUrl(d.images?.[0]?.url)
   );
@@ -664,6 +680,9 @@ export async function enrichDestinations(
 export async function enrichWeekendEscapes(
   escapes: WeekendEscape[]
 ): Promise<WeekendEscape[]> {
+  // RELEASE GUARD — Firestore mode: no third-party image lookup (see above).
+  if (!isRemoteImageEnrichmentEnabled()) return escapes;
+
   const missing = (escapes || []).filter(
     (e) => e?.destination && !hasUsableUrl(e.destination.images?.[0]?.url)
   );
@@ -684,6 +703,10 @@ export async function enrichWeekendEscapes(
 export async function enrichNearbyItems(
   items: NearbyItem[]
 ): Promise<NearbyItem[]> {
+  // RELEASE GUARD — Firestore mode: nearby items carry the image stored on the
+  // Firestore destination document. No third-party image lookup is issued.
+  if (!isRemoteImageEnrichmentEnabled()) return items;
+
   const missing = (items || []).filter((i) => i && !hasUsableUrl(i.imageUrl));
   if (!missing.length) return items;
 

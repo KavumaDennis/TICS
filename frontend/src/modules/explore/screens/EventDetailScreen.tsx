@@ -14,7 +14,6 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
-  Image,
   Dimensions,
   Linking,
 } from 'react-native';
@@ -23,6 +22,7 @@ import { useExploreAnalytics } from '@/src/modules/explore/hooks/useExploreAnaly
 import { ExploreService } from '@/src/modules/explore/services';
 import { EventCache } from '@/src/modules/explore/services/discovery/EventCache';
 import { ExploreScreenSkeleton } from '@/src/modules/explore/components/LoadingSkeleton';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import type { Event, Destination } from '@/src/modules/explore/types';
 // import { Text } from '@/src/components/responsive/Text';
 
@@ -184,24 +184,24 @@ export function EventDetailScreen({
 
   return (
     <View className="flex-1 bg-[#0a0b1e] p-1">
-      <View className="absolute top-0 left-0 right-0 z-10 flex-row justify-between px-4 py-2">
-        <TouchableOpacity onPress={onBack} className="w-12 h-12 justify-center items-center rounded-full bg-tics-amber/50">
+      <View className="absolute top-1 left-1 right-1 z-10 flex-row justify-between p-2 bg-tics-amber/50 border border-white/30 rounded-full">
+        <TouchableOpacity onPress={onBack} className="w-12 h-12 justify-center items-center rounded-full bg-tics-amber/50 border border-white/30">
           <Ionicons name="chevron-back" size={24} color="#FFF" />
         </TouchableOpacity>
         <View className="flex-row gap-2">
-          <TouchableOpacity className="w-12 h-12 justify-center items-center rounded-full bg-tics-amber/50">
+          <TouchableOpacity className="w-12 h-12 justify-center items-center rounded-full bg-tics-amber/50 border border-white/30">
             <Ionicons name="bookmark-outline" size={22} color="#FFF" />
           </TouchableOpacity>
-          <TouchableOpacity className="w-12 h-12 justify-center items-center rounded-full bg-tics-amber/50">
+          <TouchableOpacity className="w-12 h-12 justify-center items-center rounded-full bg-tics-amber/50 border border-white/30">
             <Ionicons name="share-outline" size={22} color="#FFF" />
           </TouchableOpacity>
         </View>
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false}>
-        <Image
-          source={{ uri: event.images?.[0]?.url || 'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=800' }}
-          className="w-full h-64 rounded-4xl"
+        <FallbackImage
+          uri={event.images?.[0]?.url || null}
+          className="w-full h-64 rounded-3xl"
           resizeMode="cover"
         />
 

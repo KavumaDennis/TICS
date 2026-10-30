@@ -11,6 +11,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { ExploreService } from '@/src/modules/explore/services';
 import { DestinationCache } from '@/src/modules/explore/services/discovery/DestinationCache';
+import { FirestoreExploreRepository } from '@/src/modules/explore/services/firestore/FirestoreExploreRepository';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 import { OpenStreetMapProvider } from '@/src/modules/explore/services/discovery/providers/OpenStreetMapProvider';
 import { toDestination } from '@/src/modules/explore/services/discovery/DestinationAggregator';
 import {
@@ -108,8 +110,17 @@ export function useDestinationDetail(
         });
         setEvents(eventsResult.data);
 
-        // Load related destinations
-        if (destResult.data.relatedDestinationIds?.length) {
+        // Load related destinations.
+        // FIRESTORE MODE: derived from the Firestore dataset (explicit
+        // `relatedDestinationIds` first, then same-category / same-region /
+        // same-country). No Google or OSM request for "Related Destinations".
+        if (isExploreFirestoreMode()) {
+          const related = await FirestoreExploreRepository.getRelatedDestinations(
+            destinationId,
+            6
+          );
+          setRelatedDestinations(related);
+        } else if (destResult.data.relatedDestinationIds?.length) {
           const relatedPromises = destResult.data.relatedDestinationIds.map(
             (id) => ExploreService.getDestinationById(id)
           );
@@ -126,9 +137,16 @@ export function useDestinationDetail(
         // in Firestore). Resolve the destination LIVE from OSM by id before
         // giving up: "destination not found" is never an acceptable response
         // for a card the user just tapped.
+        //
+        // RELEASE GUARD — Firestore mode: OSM is DISABLED, so this lookup never
+        // runs; every Explore card carries a Firestore document id, so a
+        // missing document means the record was truly removed.
         let liveDest: Destination | null = null;
         try {
-          if (/^tics:openstreetmap:|^escape_tics:openstreetmap:/.test(destinationId)) {
+          if (
+            !isExploreFirestoreMode() &&
+            /^tics:openstreetmap:|^escape_tics:openstreetmap:/.test(destinationId)
+          ) {
             const osmId = destinationId.replace(/^escape_/, '');
             const ticsDest = await OpenStreetMapProvider.getById?.(osmId);
             if (ticsDest) {

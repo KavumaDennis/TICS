@@ -7,13 +7,13 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import {
+  Alert,
   Dimensions,
   FlatList,
   Pressable,
-  Text,
   View,
   ViewToken,
   Modal,
@@ -22,19 +22,22 @@ import {
   Animated,
   TouchableWithoutFeedback,
 } from 'react-native';
-import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
 import Entypo from '@expo/vector-icons/Entypo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import { usePersonalizedRecommendationStore, type ScoredDestination } from '@/src/store/personalizedRecommendationStore';
 import {
   POPULAR_DESTINATIONS,
   type PopularDestination,
 } from '@/src/services/PexelsService';
+import { JourneyCoordinatorService } from '@/src/services/JourneyCoordinatorService';
+import { countryCodeToName } from '@/src/utils/countryCodes';
+import type { Destination } from '@/src/modules/explore/types';
 
 /* ── Constants ─────────────────────────────────────────────────────────────── */
 
@@ -58,6 +61,7 @@ export default function PopularDestinations() {
   const [selectedDest, setSelectedDest] = useState<ScoredDestination | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [items, setItems] = useState<CardItem[]>([]);
+  const [coordinating, setCoordinating] = useState(false);
   const slideAnim = useRef(new Animated.Value(SCREEN_HEIGHT)).current;
   const insets = useSafeAreaInsets();
   const router = useRouter();
@@ -76,7 +80,10 @@ export default function PopularDestinations() {
     }
   }, [uid]);
 
-  // Transform recommendations or fallback into card items
+  // Transform recommendations or fallback into card items.
+  // Signed-in travelers with no personalized suggestions yet (or a failed
+  // personalization load) still get the curated list, so the section stays
+  // visible whenever there is no active trip to show instead.
   useEffect(() => {
     if (uid && recommendations.length > 0) {
       setItems(
@@ -85,8 +92,7 @@ export default function PopularDestinations() {
           data: d,
         }))
       );
-    } else if (!uid) {
-      // Not logged in - show fallback destinations
+    } else if (!loading) {
       setItems(
         POPULAR_DESTINATIONS.map((d) => ({
           kind: 'fallback' as const,
@@ -94,7 +100,7 @@ export default function PopularDestinations() {
         }))
       );
     }
-  }, [recommendations, uid]);
+  }, [recommendations, uid, loading]);
 
   const scrollToIndex = (direction: 'left' | 'right') => {
     const nextIndex =
@@ -137,7 +143,7 @@ export default function PopularDestinations() {
       const fallback = item.data;
       const scored: ScoredDestination = {
         name: fallback.name,
-        country: fallback.name,
+        country: countryCodeToName(fallback.countryCode) || '',
         countryCode: fallback.countryCode,
         image: fallback.image,
         description: 'A popular destination loved by travelers worldwide.',
@@ -175,7 +181,7 @@ export default function PopularDestinations() {
     }
   };
 
-  const closeModal = () => {
+  const closeModal = useCallback(() => {
     Animated.timing(slideAnim, {
       toValue: SCREEN_HEIGHT,
       duration: 250,
@@ -184,7 +190,70 @@ export default function PopularDestinations() {
       setModalVisible(false);
       setSelectedDest(null);
     });
-  };
+  }, [slideAnim]);
+
+  const hasPersonalized = items.some((item) => item.kind === 'personalized');
+  const canCoordinate = Boolean(selectedDest?.countryCode) && !coordinating;
+
+  /**
+   * Hand the selected destination to the shared JourneyCoordinatorService so
+   * this entry point classifies and routes exactly like every other
+   * Coordinate Journey button (local trip creation vs planner + duplicate
+   * trip detection).
+   */
+  const handleCoordinateJourney = useCallback(() => {
+    if (!selectedDest) return;
+    if (!selectedDest.countryCode) {
+      Alert.alert(
+        'Journey Unavailable',
+        'This destination has no country code, so the journey cannot be classified yet.'
+      );
+      return;
+    }
+    if (!uid) {
+      Alert.alert(
+        'Sign In Required',
+        'Sign in to coordinate this journey and keep it synced across devices.',
+        [
+          { text: 'Not now', style: 'cancel' },
+          { text: 'Sign in', onPress: () => router.push('/auth/login' as any) },
+        ]
+      );
+      return;
+    }
+
+    const hasCoordinates =
+      Number.isFinite(selectedDest.lat) &&
+      Number.isFinite(selectedDest.lng) &&
+      !(selectedDest.lat === 0 && selectedDest.lng === 0);
+
+    const destination = {
+      id: `${selectedDest.countryCode}-${selectedDest.name}`.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+      name: selectedDest.name,
+      country: countryCodeToName(selectedDest.countryCode) || selectedDest.country || '',
+      countryCode: selectedDest.countryCode,
+      city: selectedDest.name,
+      coordinates: hasCoordinates ? { lat: selectedDest.lat, lng: selectedDest.lng } : undefined,
+      timezone: selectedDest.timezone,
+      currency: selectedDest.currency,
+      language: selectedDest.language,
+      topAttractions: selectedDest.topAttractions,
+      description: selectedDest.description,
+    } as unknown as Destination;
+
+    setCoordinating(true);
+    closeModal();
+    JourneyCoordinatorService.coordinateJourney(destination, {
+      navigateToMonitoring: (tripId: string) => router.push(`/trips/${tripId}` as any),
+      navigateToTripSetup: (prefillData: Record<string, any>) => {
+        router.push({
+          pathname: '/trip-input',
+          params: { prefill: JSON.stringify(prefillData) },
+        } as any);
+      },
+      navigateToTrips: () => router.push('/trips' as any),
+    }).finally(() => setCoordinating(false));
+  }, [selectedDest, uid, router, closeModal]);
 
   const renderCardItem = ({ item }: { item: CardItem }) => {
     if (item.kind === 'personalized') {
@@ -200,10 +269,9 @@ export default function PopularDestinations() {
             marginRight: 10,
           }}
         >
-          <Image
-            source={{ uri: dest.image || 'https://images.pexels.com/photos/338515/pexels-photo-338515.jpeg?auto=compress&cs=tinysrgb&w=600' }}
-            contentFit="cover"
-            transition={200}
+          <FallbackImage
+            uri={dest.image || null}
+            resizeMode="cover"
             style={{
               width: '100%',
               height: '100%',
@@ -273,10 +341,9 @@ export default function PopularDestinations() {
           marginRight: 10,
         }}
       >
-        <Image
-          source={{ uri: dest.image }}
-          contentFit="cover"
-          transition={200}
+        <FallbackImage
+          uri={dest.image || null}
+          resizeMode="cover"
           style={{
             width: '100%',
             height: '100%',
@@ -360,7 +427,7 @@ export default function PopularDestinations() {
           }}
           className="text-tics-amber ml-1"
         >
-          {uid ? 'Recommended for you' : 'Popular destinations'}
+          {hasPersonalized ? 'Recommended for you' : 'Popular destinations'}
         </SafeText>
         <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
           <Pressable onPress={() => scrollToIndex('left')}>
@@ -445,14 +512,16 @@ export default function PopularDestinations() {
               >
                 {/* Hero Image */}
                 <View style={{ width: '100%', height: 200, borderTopRightRadius: 30, borderTopLeftRadius: 30, overflow: 'hidden' }}>
-                  <Image
-                    source={{
-                      uri:
-                        selectedDest.image ||
-                        'https://images.pexels.com/photos/338515/pexels-photo-338515.jpeg?auto=compress&cs=tinysrgb&w=600',
-                    }}
-                    contentFit="cover"
-                    style={{ width: '100%', height: '100%' }}
+                  <FallbackImage
+                    uri={
+                      (selectedDest as any).image ||
+                      (selectedDest as any).coverImage ||
+                      (selectedDest as any)?.images?.[0]?.url ||
+                      (selectedDest as any)?.images?.[0] ||
+                      null
+                    }
+                    resizeMode="cover"
+                    style={{ width: '100%', height: 200 }}
                   />
                   <LinearGradient
                     colors={['transparent', 'rgba(10,12,24,0.95)']}
@@ -1003,6 +1072,41 @@ export default function PopularDestinations() {
                       </SafeText>
                     </View>
                   )}
+
+                  {/* Coordinate Journey CTA */}
+                  <Pressable
+                    onPress={handleCoordinateJourney}
+                    disabled={!canCoordinate}
+                    className={`mt-6 rounded-full px-5 py-4 flex-row items-center justify-center gap-2 bg-tics-amber/35 border border-tics-amber/20 ${canCoordinate ? 'active:opacity-80' : 'opacity-50'}`}
+                  >
+                    {coordinating ? (
+                      <ActivityIndicator size="small" color="#fff" />
+                    ) : (
+                      <Ionicons name="navigate-outline" size={18} color="#fff" />
+                    )}
+                    <SafeText
+                      style={{
+                        fontFamily: 'ShareTech_400Regular',
+                        color: '#fff',
+                        fontSize: 14,
+                      }}
+                    >
+                      Coordinate this journey
+                    </SafeText>
+                  </Pressable>
+                  <SafeText
+                    style={{
+                      fontFamily: 'ShareTech_400Regular',
+                      color: '#94a3b8',
+                      fontSize: 11,
+                      textAlign: 'center',
+                      marginTop: 8,
+                    }}
+                  >
+                    {canCoordinate
+                      ? 'We’ll classify the trip from your current location and open the right next step.'
+                      : 'Country details are missing, so this journey cannot be classified yet.'}
+                  </SafeText>
 
                   <View style={{ height: 40 }} />
                 </View>

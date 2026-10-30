@@ -8,23 +8,23 @@ import {
   Clock,
   Phone,
   AlertTriangle,
-  Shield,
   Car,
   Brain,
   Calendar,
   MapPin,
   Loader2,
-  ChevronRight,
   Navigation,
   MessageCircle,
   History,
   Route,
   CheckCircle,
-  Circle,
 } from 'lucide-react';
 import { doc, collection, query, where, onSnapshot, orderBy, limit as firestoreLimit } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
 import type { TripDoc, AlertDoc, RecommendationDoc, AssignmentDoc } from '../types';
+import PageHeader from '../components/ui/PageHeader';
+import SectionHeader from '../components/ui/SectionHeader';
+import EmptyState from '../components/ui/EmptyState';
 import L from 'leaflet';
 import iconUrl from 'leaflet/dist/images/marker-icon.png';
 import iconRetinaUrl from 'leaflet/dist/images/marker-icon-2x.png';
@@ -89,6 +89,12 @@ function formatDist(meters?: number): string {
   return meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters)} m`;
 }
 
+function rideStatusBadge(status: string): string {
+  if (status === 'completed') return 'badge-green';
+  if (status === 'cancelled') return 'badge-red';
+  return 'badge-blue';
+}
+
 function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } }) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -100,7 +106,7 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
 
   useEffect(() => {
     if (!mapContainerRef.current) return;
-    
+
     // Clean up previous map instance
     if (mapRef.current) {
       mapRef.current.remove();
@@ -108,7 +114,7 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
       markersRef.current = [];
       polylineRef.current = null;
     }
-    
+
     if (!hasLocation && !hasDest) return;
 
     const centerLat = assignment.currentLat || assignment.destinationLat || 0;
@@ -131,7 +137,7 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
     if (hasDest && assignment.destinationLat && assignment.destinationLng) {
       const destMarker = L.marker([assignment.destinationLat, assignment.destinationLng], {
         icon: L.divIcon({
-          html: `<div style="width: 24px; height: 24px; background: #8B5CF6; border: 4px solid white; border-radius: 50%; box-shadow: 0 3px 8px rgba(0,0,0,0.4);"></div>`,
+          html: `<div style="width: 24px; height: 24px; background: #8B5CF6; border: 4px solid white; border-radius: 50%;"></div>`,
           className: 'custom-marker',
           iconSize: [24, 24],
           iconAnchor: [12, 12],
@@ -145,7 +151,7 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
     if (hasLocation && assignment.currentLat && assignment.currentLng) {
       const travelerMarker = L.marker([assignment.currentLat, assignment.currentLng], {
         icon: L.divIcon({
-          html: `<div style="width: 24px; height: 24px; background: #3B82F6; border: 4px solid white; border-radius: 50%; box-shadow: 0 3px 8px rgba(0,0,0,0.4);"></div>`,
+          html: `<div style="width: 24px; height: 24px; background: #3B82F6; border: 4px solid white; border-radius: 50%;"></div>`,
           className: 'custom-marker',
           iconSize: [24, 24],
           iconAnchor: [12, 12],
@@ -192,39 +198,41 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
   if (!hasLocation && !hasDest) return null;
 
   return (
-    <div className="mt-3">
-      <div className="relative rounded-xl overflow-hidden border border-navy-600/50">
-        <div ref={mapContainerRef} className="w-full" style={{ height: '300px', minHeight: '300px' }} />
-        <div className="absolute top-2 left-2 bg-black/70 rounded-lg px-3 py-1.5 z-[1000]">
-          <span className="text-xs text-white font-medium capitalize flex items-center gap-1">
-            <Navigation className="w-3 h-3" />
+    <div>
+      <div className="relative overflow-hidden rounded-3xl border border-white/10">
+        <div ref={mapContainerRef} className="h-[320px] w-full" />
+        <div className="absolute bottom-3 left-3 z-[1000] rounded-full border border-white/10 bg-navy-900/85 px-3 py-1.5 backdrop-blur">
+          <span className="flex items-center gap-1.5 font-display text-[10px] uppercase tracking-[0.14em] text-ink">
+            <Navigation className="h-3 w-3 text-brand-400" />
             {assignment.status?.replace(/_/g, ' ') || 'Tracking'}
           </span>
         </div>
         {hasLocation && hasDest && (
-          <div className="absolute top-2 right-2 bg-purple-500/90 rounded-lg px-3 py-1.5 z-[1000]">
-            <span className="text-xs text-white font-medium">
+          <div className="absolute right-3 top-3 z-[1000] rounded-full border border-accent-500/30 bg-navy-900/85 px-3 py-1.5 backdrop-blur">
+            <span className="font-display text-[10px] uppercase tracking-[0.14em] text-accent-300">
               {assignment.distanceRemaining != null ? `${(assignment.distanceRemaining / 1000).toFixed(1)} km` : 'En route'}
             </span>
           </div>
         )}
       </div>
-      <div className="grid grid-cols-2 gap-3 mt-2 text-xs">
+      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {hasLocation && (
-          <div className="flex items-center gap-2 p-2 rounded bg-navy-700/30">
-            <span className="w-2.5 h-2.5 rounded-full bg-blue-500 animate-pulse" />
-            <div>
-              <span className="text-gray-400 block">Current</span>
-              <span className="text-white font-medium">{assignment.currentLat?.toFixed(4)}, {assignment.currentLng?.toFixed(4)}</span>
+          <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.06] bg-navy-800/60 p-3">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-brand-500 animate-pulse-dot" />
+            <div className="min-w-0">
+              <span className="micro-label block">Current</span>
+              <span className="truncate text-xs font-medium text-ink">
+                {assignment.currentLat?.toFixed(4)}, {assignment.currentLng?.toFixed(4)}
+              </span>
             </div>
           </div>
         )}
         {hasDest && (
-          <div className="flex items-center gap-2 p-2 rounded bg-navy-700/30">
-            <span className="w-2.5 h-2.5 rounded-full bg-purple-500" />
-            <div>
-              <span className="text-gray-400 block">Destination</span>
-              <span className="text-white font-medium truncate">{assignment.destination?.slice(0, 25)}</span>
+          <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.06] bg-navy-800/60 p-3">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent-500" />
+            <div className="min-w-0">
+              <span className="micro-label block">Destination</span>
+              <span className="truncate text-xs font-medium text-ink">{assignment.destination}</span>
             </div>
           </div>
         )}
@@ -365,7 +373,7 @@ ${rides.slice(0, 3).map(r => `- ${r.pickupLocation} → ${r.destination} (${r.st
   if (loading) {
     return (
       <div className="flex items-center justify-center py-20">
-        <Loader2 className="w-8 h-8 text-teal-400 animate-spin" />
+        <Loader2 className="w-8 h-8 text-brand-400 animate-spin" />
       </div>
     );
   }
@@ -373,17 +381,15 @@ ${rides.slice(0, 3).map(r => `- ${r.pickupLocation} → ${r.destination} (${r.st
   if (!trip) {
     return (
       <div className="space-y-6">
-        <button onClick={() => navigate(-1)} className="flex items-center gap-2 text-gray-400 hover:text-white">
+        <button onClick={() => navigate(-1)} className="inline-flex items-center gap-2 text-sm text-ink-muted transition-colors hover:text-ink">
           <ArrowLeft className="w-4 h-4" /> Back
         </button>
-        <div className="card text-center py-16">
-          <Plane className="w-12 h-12 mx-auto text-gray-600 mb-4" />
-          <h2 className="text-xl font-semibold text-white mb-2">Trip Not Found</h2>
-          <p className="text-gray-400">The trip does not exist.</p>
-          <Link to="/dashboard" className="btn-primary mt-4 inline-flex items-center gap-2">
-            Back to Dashboard
-          </Link>
-        </div>
+        <EmptyState
+          icon={Plane}
+          title="Trip not found"
+          description="This trip may have been removed or you no longer have access to it."
+          action={<Link to="/dashboard" className="btn-primary">Back to dashboard</Link>}
+        />
       </div>
     );
   }
@@ -397,61 +403,121 @@ ${rides.slice(0, 3).map(r => `- ${r.pickupLocation} → ${r.destination} (${r.st
   const showMap = trackableAssign != null && (trackableAssign.currentLat != null || trackableAssign.destinationLat != null);
 
   const tabs = [
-    { key: 'overview' as const, label: 'Overview', icon: User },
-    { key: 'rides' as const, label: 'Ride History', icon: History },
-    { key: 'timeline' as const, label: 'Timeline', icon: Route },
-    { key: 'map' as const, label: 'Map', icon: Navigation },
+    { key: 'overview' as const, label: 'Overview', icon: User, count: undefined as number | undefined },
+    { key: 'rides' as const, label: 'Ride history', icon: History, count: rides.length },
+    { key: 'timeline' as const, label: 'Timeline', icon: Route, count: timeline.length },
+    { key: 'map' as const, label: 'Map', icon: Navigation, count: undefined },
   ];
+
+  const tripStatusBadge =
+    trip.status === 'active' || trip.status === 'airborne'
+      ? 'badge-yellow'
+      : trip.status === 'completed'
+        ? 'badge-green'
+        : trip.status === 'canceled'
+          ? 'badge-red'
+          : 'badge-blue';
+
+  const monitoringBadge =
+    trip.monitoringStatus === 'on_track'
+      ? 'badge-green'
+      : trip.monitoringStatus === 'at_risk'
+        ? 'badge-yellow'
+        : 'badge-gray';
 
   return (
     <div className="space-y-6">
-      <button onClick={() => navigate(-1)} className="flex items-center gap-2 text-gray-400 hover:text-white">
+      <button onClick={() => navigate(-1)} className="inline-flex items-center gap-2 text-sm text-ink-muted transition-colors hover:text-ink">
         <ArrowLeft className="w-4 h-4" /> Back
       </button>
 
-      {/* Trip Header */}
-      <div className="card">
-        <div className="flex items-start justify-between">
-          <div>
-            <div className="flex items-center gap-3 mb-2">
-              <Plane className="w-6 h-6 text-teal-400" />
-              <h1 className="text-2xl font-bold text-white">{trip.title}</h1>
-            </div>
-            <div className="flex flex-wrap items-center gap-3 mt-2 text-sm text-gray-400">
-              <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" />{trip.from} &rarr; {trip.to}</span>
-              <span className="flex items-center gap-1"><Plane className="w-3.5 h-3.5" />{trip.flightNumber || 'N/A'} - {trip.airline || 'N/A'}</span>
-              <span className="flex items-center gap-1"><Calendar className="w-3.5 h-3.5" />Departs {formatDateTime(trip.departureTime)}</span>
-            </div>
-          </div>
-          <div className="flex gap-2">
+      <PageHeader
+        icon={Plane}
+        eyebrow={`${trip.flightNumber || 'Flight TBD'} · ${trip.airline || 'Airline TBD'}`}
+        title={trip.title}
+        description={`${trip.from} → ${trip.to} · Departs ${formatDateTime(trip.departureTime)}`}
+        actions={
+          <>
             {trip.monitoringEnabled && (
-              <span className={`badge ${trip.monitoringStatus === 'on_track' ? 'badge-green' : trip.monitoringStatus === 'at_risk' ? 'badge-yellow' : 'badge-gray'}`}>
-                {trip.monitoringStatus === 'on_track' ? 'On Track' : trip.monitoringStatus === 'at_risk' ? 'At Risk' : 'Unknown'}
+              <span className={`badge ${monitoringBadge}`}>
+                {trip.monitoringStatus === 'on_track' ? 'On track' : trip.monitoringStatus === 'at_risk' ? 'At risk' : 'Unknown'}
               </span>
             )}
-            <span className={`badge ${trip.status === 'active' || trip.status === 'airborne' ? 'badge-yellow' : trip.status === 'completed' ? 'badge-green' : trip.status === 'canceled' ? 'badge-red' : 'badge-blue'}`}>
-              {trip.status || 'upcoming'}
-            </span>
+            <span className={`badge ${tripStatusBadge}`}>{trip.status || 'upcoming'}</span>
+            {!actAssign && (
+              <Link to={'/assignments/new/' + id} className="btn-primary">
+                <Car className="w-4 h-4" /> Assign pickup
+              </Link>
+            )}
+          </>
+        }
+      />
+
+      {/* Journey strip */}
+      <div className="panel grid grid-cols-1 gap-px overflow-hidden !p-0 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="flex items-start gap-3 bg-navy-700/40 p-5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-brand-500/25 bg-brand-500/10 text-brand-300">
+            <Plane className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <p className="micro-label">Flight</p>
+            <p className="mt-1 truncate text-sm font-medium text-ink">{trip.flightNumber || 'Not provided'}</p>
+            <p className="truncate text-xs text-ink-subtle">{trip.airline || 'Airline TBD'}</p>
+          </div>
+        </div>
+        <div className="flex items-start gap-3 bg-navy-700/40 p-5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-warning-500/25 bg-warning-500/10 text-warning-400">
+            <Clock className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <p className="micro-label">Arrival</p>
+            <p className="mt-1 truncate text-sm font-medium text-ink">{formatDateTime(trip.arrivalTime)}</p>
+            <p className="truncate text-xs text-ink-subtle">{trip.to}</p>
+          </div>
+        </div>
+        <div className="flex items-start gap-3 bg-navy-700/40 p-5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-accent-500/25 bg-accent-500/10 text-accent-400">
+            <Hotel className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <p className="micro-label">Hotel</p>
+            <p className="mt-1 truncate text-sm font-medium text-ink">{trip.hotels?.[0]?.name || 'Not provided'}</p>
+            <p className="truncate text-xs text-ink-subtle">{trip.hotels?.length ? `${trip.hotels.length} stay${trip.hotels.length !== 1 ? 's' : ''} planned` : 'No stay yet'}</p>
+          </div>
+        </div>
+        <div className="flex items-start gap-3 bg-navy-700/40 p-5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-success-500/25 bg-success-500/10 text-success-400">
+            <Car className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <p className="micro-label">Last mile</p>
+            <p className="mt-1 truncate text-sm font-medium capitalize text-ink">{(trip.lastMileStatus || actAssign?.status || 'not scheduled').replace(/_/g, ' ')}</p>
+            <p className="truncate text-xs text-ink-subtle">{actAssign ? actAssign.driverName : 'No driver assigned'}</p>
           </div>
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2 border-b border-navy-700/50 pb-2">
+      <div className="inline-flex max-w-full flex-nowrap gap-1 overflow-x-auto rounded-full border border-white/[0.07] bg-navy-800/60 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {tabs.map(tab => {
           const Icon = tab.icon;
+          const isActive = activeTab === tab.key;
           return (
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                activeTab === tab.key
-                  ? 'bg-teal-600/10 text-teal-400 border border-teal-500/20'
-                  : 'text-gray-400 hover:text-gray-200'
+              aria-pressed={isActive}
+              className={`flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-all ${
+                isActive ? 'bg-brand-500/15 text-brand-300 ring-1 ring-inset ring-brand-500/40' : 'text-ink-muted hover:text-ink'
               }`}
             >
               <Icon className="w-4 h-4" />
               {tab.label}
+              {tab.count !== undefined && (
+                <span className={`rounded-full px-1.5 py-0.5 font-display text-[10px] ${isActive ? 'bg-brand-500/20 text-brand-200' : 'bg-white/5 text-ink-subtle'}`}>
+                  {tab.count}
+                </span>
+              )}
             </button>
           );
         })}
@@ -462,111 +528,133 @@ ${rides.slice(0, 3).map(r => `- ${r.pickupLocation} → ${r.destination} (${r.st
         <>
           {/* Live Tracking Map */}
           {showMap && trackableAssign && (
-            <div className="card">
-              <div className="flex items-center gap-2 mb-3">
-                <Navigation className="w-5 h-5 text-teal-400" />
-                <h2 className="text-lg font-semibold text-white">Live Tracking</h2>
-                <span className="badge badge-yellow ml-2">LIVE</span>
-              </div>
+            <div className="panel">
+              <SectionHeader
+                title="Live tracking"
+                action={<span className="badge badge-yellow"><span className="h-1.5 w-1.5 rounded-full bg-warning-400 animate-pulse-dot" />Live</span>}
+              />
               <LiveMap assignment={trackableAssign} />
             </div>
           )}
-          
+
           {/* Quick Map Access Button */}
           {!showMap && actAssign && (
-            <div className="card">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-lg font-semibold text-white">Tracking Map</h2>
-                  <p className="text-sm text-gray-400 mt-1">Map will activate when the ride starts</p>
-                </div>
-                <span className="badge badge-gray">Waiting</span>
+            <div className="panel flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="section-title">Tracking map</h2>
+                <p className="mt-1 text-sm text-ink-muted">The map activates automatically when the driver starts the ride.</p>
               </div>
+              <span className="badge badge-gray">Waiting</span>
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="card">
-              <h2 className="text-lg font-semibold text-white mb-4">Trip Details</h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="text-xs text-gray-500 uppercase">Departure</label>
-                  <p className="text-white mt-1"><Calendar className="w-4 h-4 text-gray-400 inline" /> {formatDateTime(trip.departureTime)}</p>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <div className="panel">
+              <SectionHeader title="Trip details" />
+              <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4">
+                  <dt className="micro-label">Departure</dt>
+                  <dd className="mt-1.5 text-sm font-medium text-ink">{formatDateTime(trip.departureTime)}</dd>
                 </div>
-                <div>
-                  <label className="text-xs text-gray-500 uppercase">Arrival</label>
-                  <p className="text-white mt-1"><Clock className="w-4 h-4 text-gray-400 inline" /> {formatDateTime(trip.arrivalTime)}</p>
+                <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4">
+                  <dt className="micro-label">Arrival</dt>
+                  <dd className="mt-1.5 text-sm font-medium text-ink">{formatDateTime(trip.arrivalTime)}</dd>
+                </div>
+                <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4 sm:col-span-2">
+                  <dt className="micro-label">Route</dt>
+                  <dd className="mt-1.5 flex items-center gap-2 text-sm font-medium text-ink">
+                    <MapPin className="h-3.5 w-3.5 text-ink-subtle" />
+                    {trip.from} <span className="text-ink-subtle">→</span> {trip.to}
+                  </dd>
                 </div>
                 {trip.hotels && trip.hotels.length > 0 && (
-                  <div className="md:col-span-2">
-                    <label className="text-xs text-gray-500 uppercase">Hotel</label>
-                    <p className="text-white mt-1"><Hotel className="w-4 h-4 text-gray-400 inline" /> {trip.hotels[0].name || 'N/A'}</p>
+                  <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4 sm:col-span-2">
+                    <dt className="micro-label">Hotel</dt>
+                    <dd className="mt-1.5 flex items-center gap-2 text-sm font-medium text-ink">
+                      <Hotel className="h-3.5 w-3.5 text-ink-subtle" /> {trip.hotels[0].name || 'Not provided'}
+                    </dd>
                   </div>
                 )}
-              </div>
+              </dl>
             </div>
 
             {/* Current Assignment */}
-            <div className="card">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-2">
-                  <Car className="w-5 h-5 text-teal-400" />
-                  <h2 className="text-lg font-semibold text-white">Current Ride</h2>
-                </div>
-                {!actAssign && (
-                  <button onClick={() => navigate('/assignments/new/' + id)} className="btn-primary text-sm">
-                    Assign Driver
-                  </button>
-                )}
-              </div>
+            <div className="panel">
+              <SectionHeader
+                title="Current ride"
+                action={
+                  !actAssign ? (
+                    <button onClick={() => navigate('/assignments/new/' + id)} className="btn-primary text-xs">
+                      Assign driver
+                    </button>
+                  ) : (
+                    <span className="badge badge-blue">{actAssign.status.replace(/_/g, ' ')}</span>
+                  )
+                }
+              />
               {actAssign ? (
                 <div className="space-y-3">
-                  <div className="flex items-center gap-3 p-3 rounded-lg bg-teal-500/5">
-                    <User className="w-5 h-5 text-teal-400" />
-                    <div>
-                      <p className="text-white font-medium">{actAssign.driverName}</p>
-                      <p className="text-sm text-gray-400">{actAssign.vehicle} ({actAssign.plateNumber})</p>
+                  <div className="flex items-center gap-3 rounded-2xl border border-brand-500/20 bg-brand-500/[0.07] p-4">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-navy-800 text-brand-300">
+                      <User className="h-5 w-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-ink">{actAssign.driverName}</p>
+                      <p className="truncate text-xs text-ink-subtle">{actAssign.vehicle} · {actAssign.plateNumber}</p>
                     </div>
                   </div>
-                  {actAssign.driverPhone && (
-                    <a href={`https://wa.me/${actAssign.driverPhone.replace(/[^\d]/g, '')}`}
-                       target="_blank" rel="noopener noreferrer"
-                       className="flex items-center gap-2 text-sm text-green-400 hover:underline">
-                      <MessageCircle className="w-4 h-4" /> WhatsApp
-                    </a>
-                  )}
-                  <div className="grid grid-cols-2 gap-3 text-sm">
-                    <div className="flex justify-between p-2 rounded bg-navy-700/30">
-                      <span className="text-gray-400">Status</span>
-                      <span className="text-white font-medium capitalize">{actAssign.status.replace('_', ' ')}</span>
-                    </div>
+                  <div className="flex flex-wrap gap-2">
+                    {actAssign.driverPhone && (
+                      <>
+                        <a href={`tel:${actAssign.driverPhone}`} className="btn-glass flex-1 text-xs">
+                          <Phone className="h-3.5 w-3.5" /> Call
+                        </a>
+                        <a
+                          href={`https://wa.me/${actAssign.driverPhone.replace(/[^\d]/g, '')}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-glass flex-1 text-xs"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                        </a>
+                      </>
+                    )}
+                    <Link to="/live" className="btn-glass flex-1 text-xs">
+                      <Navigation className="h-3.5 w-3.5" /> Operations
+                    </Link>
+                  </div>
+                  <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4">
+                    <p className="micro-label">Pickup ETA</p>
+                    <p className="mt-1.5 text-sm font-medium text-ink">{actAssign.eta ? formatDateTime(actAssign.eta) : 'Not set'}</p>
+                    {actAssign.notes && <p className="mt-2 text-xs text-ink-muted">{actAssign.notes}</p>}
                   </div>
                 </div>
               ) : (
-                <div className="text-center py-6">
-                  <Car className="w-8 h-8 mx-auto text-gray-600 mb-2" />
-                  <p className="text-gray-500 text-sm">No active ride</p>
-                </div>
+                <EmptyState icon={Car} title="No active ride" description="Assign a driver to prepare the airport pickup." className="!py-8" />
               )}
             </div>
           </div>
 
           {/* Alerts */}
           {alerts.length > 0 && (
-            <div className="card">
-              <div className="flex items-center gap-2 mb-4">
-                <AlertTriangle className="w-5 h-5 text-red-400" />
-                <h2 className="text-lg font-semibold text-white">Active Alerts ({alerts.length})</h2>
-              </div>
-              <div className="space-y-2">
+            <div className="panel border-danger-500/20">
+              <SectionHeader
+                title="Active alerts"
+                caption={`${alerts.length} open`}
+                action={<span className="badge badge-red"><AlertTriangle className="h-3 w-3" />Attention</span>}
+              />
+              <div className="space-y-2.5">
                 {alerts.map((a) => (
-                  <div key={a.id} className="p-3 rounded-lg bg-red-500/5">
-                    <div className="flex items-start gap-3">
-                      <AlertTriangle className="w-4 h-4 text-red-400 mt-0.5" />
-                      <div>
-                        <p className="text-sm text-white">{a.explanation}</p>
-                        <p className="text-xs text-gray-400 mt-1">Severity: {a.severity} | Risk: {a.riskScore}/100</p>
-                      </div>
+                  <div key={a.id} className="flex items-start gap-3 rounded-2xl border border-danger-500/15 bg-danger-500/[0.06] p-4">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger-400" />
+                    <div className="min-w-0">
+                      <p className="text-sm text-ink">{a.explanation}</p>
+                      <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-subtle">
+                        <span className={`badge ${a.severity === 'critical' ? 'badge-red' : a.severity === 'warning' ? 'badge-yellow' : 'badge-blue'}`}>{a.severity}</span>
+                        <span>Risk {a.riskScore}/100</span>
+                        <span className="text-ink-subtle/70">·</span>
+                        <span>{a.type.replace(/_/g, ' ')}</span>
+                      </p>
                     </div>
                   </div>
                 ))}
@@ -575,27 +663,29 @@ ${rides.slice(0, 3).map(r => `- ${r.pickupLocation} → ${r.destination} (${r.st
           )}
 
           {/* AI Intelligence */}
-          <div className="card">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <Brain className="w-5 h-5 text-purple-400" />
-                <h2 className="text-lg font-semibold text-white">AI Travel Intelligence</h2>
-              </div>
-              <button
-                onClick={handleAskAI}
-                disabled={aiLoading}
-                className="btn-secondary text-sm flex items-center gap-2"
-              >
-                {aiLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Brain className="w-4 h-4" />}
-                {aiLoading ? 'Analyzing...' : 'Ask AI'}
-              </button>
+          <div className="panel">
+            <SectionHeader
+              title="AI travel intelligence"
+              caption="Generated from this trip's signals"
+              action={
+                <button onClick={handleAskAI} disabled={aiLoading} className="btn-secondary text-xs">
+                  {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Brain className="h-3.5 w-3.5" />}
+                  {aiLoading ? 'Analyzing…' : 'Ask AI'}
+                </button>
+              }
+            />
+            <div className="mb-3 flex items-center gap-2">
+              <span className="badge badge-purple">AI suggestion</span>
+              <span className="text-xs text-ink-subtle">Review before acting — not a confirmed booking.</span>
             </div>
             {aiSummary ? (
-              <div className="p-4 rounded-lg bg-navy-700/30">
-                <pre className="text-sm text-gray-300 whitespace-pre-wrap font-sans">{aiSummary}</pre>
+              <div className="rounded-2xl border border-white/[0.06] bg-navy-800/60 p-4">
+                <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-ink-muted">{aiSummary}</pre>
               </div>
             ) : (
-              <p className="text-sm text-gray-500 text-center py-4">Click "Ask AI" for intelligence summary</p>
+              <p className="rounded-2xl border border-dashed border-white/10 bg-navy-800/30 px-4 py-6 text-center text-sm text-ink-subtle">
+                Select “Ask AI” for a summary of alerts, rides, and timeline activity.
+              </p>
             )}
           </div>
         </>
@@ -603,69 +693,53 @@ ${rides.slice(0, 3).map(r => `- ${r.pickupLocation} → ${r.destination} (${r.st
 
       {/* MAP TAB */}
       {activeTab === 'map' && (
-        <div className="card">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2">
-              <Navigation className="w-5 h-5 text-teal-400" />
-              <h2 className="text-lg font-semibold text-white">Journey Map</h2>
-            </div>
-            {trackableAssign && (
-              <span className="badge badge-yellow">LIVE</span>
-            )}
-          </div>
+        <div className="panel">
+          <SectionHeader
+            title="Journey map"
+            action={trackableAssign ? <span className="badge badge-yellow"><span className="h-1.5 w-1.5 rounded-full bg-warning-400 animate-pulse-dot" />Live</span> : undefined}
+          />
           {trackableAssign ? (
             <LiveMap assignment={trackableAssign} />
           ) : (
-            <div className="text-center py-12">
-              <MapPin className="w-12 h-12 mx-auto text-gray-600 mb-3" />
-              <p className="text-gray-400">No active journey to display</p>
-              <p className="text-sm text-gray-500 mt-2">
-                The map will appear when a driver is assigned and the ride begins
-              </p>
-            </div>
+            <EmptyState
+              icon={MapPin}
+              title="No active journey"
+              description="The map appears once a driver is assigned and the ride begins."
+              action={<Link to="/live" className="btn-secondary">Open live operations</Link>}
+            />
           )}
         </div>
       )}
 
       {/* RIDE HISTORY TAB */}
       {activeTab === 'rides' && (
-        <div className="card">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold text-white">Ride History</h2>
-            <span className="text-sm text-gray-500">{rides.length} ride{rides.length !== 1 ? 's' : ''}</span>
-          </div>
+        <div className="panel">
+          <SectionHeader title="Ride history" caption={`${rides.length} ride${rides.length !== 1 ? 's' : ''}`} />
           {rides.length === 0 ? (
-            <div className="text-center py-8">
-              <Car className="w-8 h-8 mx-auto text-gray-600 mb-3" />
-              <p className="text-gray-500">No rides completed yet</p>
-            </div>
+            <EmptyState icon={Car} title="No rides completed yet" description="Completed airport transfers for this trip will appear here." />
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               {rides.map((ride) => (
-                <div key={ride.id} className="p-4 rounded-xl bg-navy-700/30 border border-navy-600/20">
+                <div key={ride.id} className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4">
                   <div className="flex items-start gap-3">
-                    <div className="w-2 h-2 rounded-full bg-teal-400 mt-2 shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-white font-medium text-sm truncate">
+                    <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-brand-400" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-ink">
                         {ride.pickupLocation} → {ride.destination}
                       </p>
-                      <div className="flex flex-wrap gap-3 mt-2 text-xs text-gray-400">
-                        <span>{formatDist(ride.distanceMeters)}</span>
-                        <span>{formatDuration(ride.durationSeconds)}</span>
+                      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted">
+                        <span className="flex items-center gap-1"><Route className="h-3 w-3 text-ink-subtle" />{formatDist(ride.distanceMeters)}</span>
+                        <span className="flex items-center gap-1"><Clock className="h-3 w-3 text-ink-subtle" />{formatDuration(ride.durationSeconds)}</span>
                         {ride.driverName && <span>Driver: {ride.driverName}</span>}
-                        {ride.vehicle && <span>{ride.vehicle} {ride.plateNumber ? `(${ride.plateNumber})` : ''}</span>}
+                        {ride.vehicle && <span>{ride.vehicle}{ride.plateNumber ? ` (${ride.plateNumber})` : ''}</span>}
                       </div>
-                      <div className="flex items-center gap-2 mt-2">
-                        <span className={`text-xs px-2 py-0.5 rounded-full ${
-                          ride.status === 'completed' ? 'bg-green-500/10 text-green-400' : 'bg-gray-500/10 text-gray-400'
-                        }`}>
-                          {ride.status}
-                        </span>
+                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                        <span className={`badge ${rideStatusBadge(ride.status)}`}>{ride.status}</span>
                         {ride.completedAt && (
-                          <span className="text-xs text-gray-500">
-                            {ride.completedAt?.toDate ? 
-                              new Date(ride.completedAt.toDate()).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric' }) :
-                              ''}
+                          <span className="text-xs text-ink-subtle">
+                            {ride.completedAt?.toDate
+                              ? new Date(ride.completedAt.toDate()).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric' })
+                              : ''}
                           </span>
                         )}
                       </div>
@@ -680,52 +754,41 @@ ${rides.slice(0, 3).map(r => `- ${r.pickupLocation} → ${r.destination} (${r.st
 
       {/* TRIP TIMELINE TAB */}
       {activeTab === 'timeline' && (
-        <div className="card">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold text-white">Trip Timeline</h2>
-            <span className="text-sm text-gray-500">{timeline.length} entries</span>
-          </div>
+        <div className="panel">
+          <SectionHeader title="Trip timeline" caption={`${timeline.length} entr${timeline.length === 1 ? 'y' : 'ies'}`} />
           {timeline.length === 0 ? (
-            <div className="text-center py-8">
-              <Route className="w-8 h-8 mx-auto text-gray-600 mb-3" />
-              <p className="text-gray-500">No timeline entries yet</p>
-              <p className="text-xs text-gray-600 mt-1">Activity will appear here as the trip progresses</p>
-            </div>
+            <EmptyState icon={Route} title="No timeline entries yet" description="Activity will appear here as the trip progresses." />
           ) : (
             <div className="relative">
-              {/* Timeline connector line */}
-              <div className="absolute left-4 top-2 bottom-2 w-0.5 bg-navy-600/50" />
-              
-              <div className="space-y-4">
+              <div className="absolute bottom-2 left-[15px] top-2 w-px bg-white/10" />
+              <div className="space-y-3">
                 {timeline.map((entry) => {
-                  const iconColor = entry.type === 'ride' ? 'text-teal-400' :
-                    entry.type === 'flight_arrival' ? 'text-blue-400' :
-                    entry.type === 'hotel_checkin' ? 'text-yellow-400' :
-                    entry.type === 'attraction' ? 'text-purple-400' :
-                    entry.type === 'meal' ? 'text-orange-400' : 'text-gray-400';
-                  
-                  const bgColor = entry.type === 'ride' ? 'bg-teal-500/10' :
-                    entry.type === 'flight_arrival' ? 'bg-blue-500/10' :
-                    entry.type === 'hotel_checkin' ? 'bg-yellow-500/10' :
-                    entry.type === 'attraction' ? 'bg-purple-500/10' :
-                    entry.type === 'meal' ? 'bg-orange-500/10' : 'bg-gray-500/10';
-                  
+                  const tone =
+                    entry.type === 'ride' ? 'border-brand-500/30 bg-brand-500/15 text-brand-300' :
+                      entry.type === 'flight_arrival' ? 'border-brand-500/30 bg-brand-500/15 text-brand-300' :
+                        entry.type === 'hotel_checkin' ? 'border-warning-500/30 bg-warning-500/15 text-warning-400' :
+                          entry.type === 'attraction' ? 'border-accent-500/30 bg-accent-500/15 text-accent-400' :
+                            entry.type === 'meal' ? 'border-warning-500/30 bg-warning-500/15 text-warning-400' :
+                              'border-white/15 bg-white/5 text-ink-subtle';
+
                   return (
                     <div key={entry.id} className="relative pl-10">
-                      <div className={`absolute left-2.5 w-3 h-3 rounded-full ${bgColor} border-2 border-navy-800 ${iconColor.replace('text-', 'bg-').replace('-400', '-400/30')}`} />
-                      <div className="p-3 rounded-xl bg-navy-700/20">
-                        <p className="text-white text-sm font-medium">{entry.title}</p>
-                        {entry.subtitle && <p className="text-gray-400 text-xs mt-0.5">{entry.subtitle}</p>}
+                      <span className={`absolute left-2.5 top-3 h-3 w-3 rounded-full border-2 border-navy-900 ${tone}`} />
+                      <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-sm font-medium text-ink">{entry.title}</p>
+                          {entry.timestamp && (
+                            <p className="text-xs text-ink-subtle">
+                              {entry.timestamp?.toDate
+                                ? new Date(entry.timestamp.toDate()).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+                                : ''}
+                            </p>
+                          )}
+                        </div>
+                        {entry.subtitle && <p className="mt-0.5 text-xs text-ink-muted">{entry.subtitle}</p>}
                         {entry.location && (
-                          <p className="text-gray-500 text-xs mt-1 flex items-center gap-1">
-                            <MapPin className="w-3 h-3" /> {entry.location}
-                          </p>
-                        )}
-                        {entry.timestamp && (
-                          <p className="text-gray-600 text-xs mt-1">
-                            {entry.timestamp?.toDate ? 
-                              new Date(entry.timestamp.toDate()).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) :
-                              ''}
+                          <p className="mt-1.5 flex items-center gap-1 text-xs text-ink-subtle">
+                            <MapPin className="h-3 w-3" /> {entry.location}
                           </p>
                         )}
                       </div>
@@ -740,13 +803,16 @@ ${rides.slice(0, 3).map(r => `- ${r.pickupLocation} → ${r.destination} (${r.st
 
       {/* Recommendations */}
       {recommendations.length > 0 && (
-        <div className="card">
-          <h3 className="text-white font-medium mb-3">Recommendations</h3>
-          <div className="space-y-2">
+        <div className="panel">
+          <SectionHeader
+            title="Recommendations"
+            action={<span className="badge badge-purple"><CheckCircle className="h-3 w-3" />AI suggestion</span>}
+          />
+          <div className="space-y-2.5">
             {recommendations.map((r) => (
-              <div key={r.id} className="p-3 rounded-lg bg-teal-500/5">
-                <p className="text-sm text-white font-medium">{r.title}</p>
-                <p className="text-xs text-gray-400 mt-1">{r.message}</p>
+              <div key={r.id} className="rounded-2xl border border-accent-500/15 bg-accent-500/[0.06] p-4">
+                <p className="text-sm font-medium text-ink">{r.title}</p>
+                <p className="mt-1 text-xs leading-relaxed text-ink-muted">{r.message}</p>
               </div>
             ))}
           </div>

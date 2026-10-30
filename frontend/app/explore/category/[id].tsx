@@ -9,6 +9,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ThemeProvider } from '@react-navigation/native';
 import { darkNavTheme } from '@/src/constants/theme';
 import { CategoryScreen } from '@/src/modules/explore/screens/CategoryScreen';
+import { logExploreDestinationNavigation } from '@/src/modules/explore/navigation/logExploreNavigation';
 import { ExploreService } from '@/src/modules/explore/services';
 import type { ExploreCategory } from '@/src/modules/explore/types';
 import { SafeText } from '@/src/components/responsive/SafeText';
@@ -42,6 +43,7 @@ export default function ExploreCategoryRoute() {
   }, [id]);
 
   const navigateToDestination = (destination: any) => {
+    logExploreDestinationNavigation(destination?.id, destination?.name);
     if (destination?.id) router.push(`/explore/destination/${destination.id}`);
   };
   const coordinateJourney = (destination: any) => {

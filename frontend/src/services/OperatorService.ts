@@ -10,6 +10,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -41,7 +42,40 @@ export async function fetchOperators(): Promise<(OperatorDoc & { id: string })[]
   })) as (OperatorDoc & { id: string })[];
 
   // Filter to only active operators (or those without active field for backward compatibility)
-  return operators.filter((op) => op.active !== false);
+  const activeOperators = operators.filter((op) => op.active !== false);
+
+  // Ratings are aggregated into `operators/{uid}` by the rating flow, while the
+  // operator profile lives in `users`. Merge the aggregates so every caller of
+  // this function sees the real average/count instead of an empty rating.
+  const ratingDocs = await Promise.all(
+    activeOperators.map(async (op) => {
+      try {
+        const ratingSnap = await getDoc(doc(db, 'operators', op.id));
+        if (!ratingSnap.exists()) return null;
+        const data = ratingSnap.data() as {
+          averageRating?: number;
+          totalRatings?: number;
+        };
+        return {
+          averageRating: data.averageRating,
+          totalRatings: data.totalRatings,
+        };
+      } catch {
+        // A missing/unreadable rating doc must not hide the operator
+        return null;
+      }
+    }),
+  );
+
+  return activeOperators.map((op, i) => {
+    const ratings = ratingDocs[i];
+    if (!ratings) return op;
+    return {
+      ...op,
+      averageRating: ratings.averageRating ?? op.averageRating,
+      totalRatings: ratings.totalRatings ?? op.totalRatings,
+    };
+  });
 }
 
 /* ── Select an operator for a trip ────────────────────────────────────────── */

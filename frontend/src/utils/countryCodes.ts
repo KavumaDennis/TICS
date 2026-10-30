@@ -117,6 +117,33 @@ export function countryNameToCode(countryName: string | null | undefined): strin
 }
 
 /**
+ * Convert an ISO 3166-1 alpha-2 code back to a display country name.
+ * Uses Intl.DisplayNames when available; falls back to the name→code table.
+ * Returns null when the code is missing or unknown.
+ */
+export function countryCodeToName(countryCode: string | null | undefined): string | null {
+  if (!countryCode) return null;
+  const code = countryCode.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code)) return null;
+
+  try {
+    const DisplayNamesCtor = (Intl as any).DisplayNames as
+      | (new (locales: string[], options: { type: string }) => { of(code: string): string | undefined })
+      | undefined;
+    if (DisplayNamesCtor) {
+      const display = new DisplayNamesCtor(['en'], { type: 'region' });
+      const name = display.of(code);
+      if (name && name !== code) return name;
+    }
+  } catch {
+    // Intl.DisplayNames unavailable on this runtime — fall through.
+  }
+
+  const match = Object.entries(COUNTRY_NAME_TO_CODE).find(([, c]) => c === code);
+  return match ? match[0].replace(/\b\w/g, (ch) => ch.toUpperCase()) : null;
+}
+
+/**
  * Resolve a country code from a destination-like object.
  * Checks countryCode first, then derives from country name.
  */

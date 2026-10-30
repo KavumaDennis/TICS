@@ -9,12 +9,14 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ThemeProvider } from '@react-navigation/native';
 import { darkNavTheme } from '@/src/constants/theme';
 import { SearchScreen } from '@/src/modules/explore/screens/SearchScreen';
+import { logExploreDestinationNavigation } from '@/src/modules/explore/navigation/logExploreNavigation';
 
 export default function ExploreSearchRoute() {
   const router = useRouter();
   const { q } = useLocalSearchParams<{ q?: string }>();
 
   const navigateToDestination = (destination: any) => {
+    logExploreDestinationNavigation(destination?.id, destination?.name);
     if (destination?.id) router.push(`/explore/destination/${destination.id}`);
   };
   const navigateToEvent = (eventId: string) => {

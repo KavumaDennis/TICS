@@ -275,21 +275,21 @@ export default function OperatorDetailsScreen() {
       ) : (
         <ScrollView contentContainerStyle={{ gap: 14, paddingHorizontal: 4, paddingBottom: 20 }} showsVerticalScrollIndicator={false}>
           {/* Logo / Name Card */}
-          <View className="rounded-4xl bg-tics-amber/25 border border-tics-amber/10" style={{ padding: 24, alignItems: 'center' }}>
+          <View className="" style={{  alignItems: 'center' }}>
             <View
               style={{
                 width: 80,
                 height: 80,
-                borderRadius: 24,
                 backgroundColor: 'rgba(59,130,246,0.15)',
                 alignItems: 'center',
                 justifyContent: 'center',
                 overflow: 'hidden',
                 marginBottom: 12,
               }}
+              className='rounded-full border border-tics-amber/20'
             >
               {hasLogo ? (
-                <View style={{ width: 80, height: 80, overflow: 'hidden' }}>
+                <View className='rounded-full border border-tics-amber/20' style={{ width: 80, height: 80, overflow: 'hidden' }}>
                   <Image source={{ uri: operator?.logoUrl || operator?.profileImage }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
                 </View>
               ) : (

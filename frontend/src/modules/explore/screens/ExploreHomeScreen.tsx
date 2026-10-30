@@ -8,7 +8,7 @@
  */
 
 import React, { useCallback, useState, useMemo } from 'react';
-import { View, Text, ScrollView, RefreshControl, TouchableOpacity, Image, FlatList, Pressable } from 'react-native';
+import { View, Text, ScrollView, RefreshControl, TouchableOpacity, FlatList, Pressable } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useExplore } from '@/src/modules/explore/hooks/useExplore';
 import { useExploreAnalytics } from '@/src/modules/explore/hooks/useExploreAnalytics';
@@ -24,9 +24,9 @@ import { EventCard } from '@/src/modules/explore/components/EventCard';
 import { AroundYouCard } from '@/src/modules/explore/components/AroundYouCard';
 import { WeekendEscapeCard } from '@/src/modules/explore/components/WeekendEscapeCard';
 import { TrendingBadge } from '@/src/modules/explore/components/TrendingBadge';
-import { AIDiscoveryButton } from '@/src/modules/explore/components/AIDiscoveryButton';
 import { SearchBar } from '@/src/modules/explore/components/SearchBar';
 import { ExploreScreenSkeleton } from '@/src/modules/explore/components/LoadingSkeleton';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import type { ExploreLoadingState } from '@/src/modules/explore/hooks/useExplore';
 import type {
   ExploreCategory,
@@ -123,6 +123,7 @@ export function ExploreHomeScreen({
   }, [analytics, onNavigateToEvent]);
 
   const handleCoordinateJourney = useCallback((item: Destination | Event | NearbyItem | WeekendEscape) => {
+    if (!item || typeof item !== 'object') return;
     const id = 'id' in item ? item.id : '';
     const name = 'name' in item ? item.name : 'title' in item ? item.title : '';
     analytics.trackCoordinateJourney(id, name);
@@ -159,11 +160,6 @@ export function ExploreHomeScreen({
     await refresh();
     setRefreshing(false);
   }, [refresh]);
-
-  const handleAIPress = useCallback(() => {
-    analytics.trackAIAssistantOpened();
-    onNavigateToAIDiscovery();
-  }, [analytics, onNavigateToAIDiscovery]);
 
   const handleAIDiscoveryPress = useCallback((rec: AIRecommendation, section: DiscoverySection) => {
     trackAIDiscovery('discovery_clicked', rec, section.type);
@@ -367,7 +363,7 @@ export function ExploreHomeScreen({
             <SectionHeader title="AI Discovery" subtitle="Personalized for you" onViewAll={onNavigateToAIDiscovery} />
             {aiSections.slice(0, 3).map((section) => (
               <View key={section.id} className="mb-4">
-                <SafeText className="text-tics-text text-base font-semibold mb-2 px-1 font-sharetech">{section.title}</SafeText>
+                <SafeText className="text-tics-text text-base font-semibold mb-2 px-2 font-sharetech">{section.title}</SafeText>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 4, paddingVertical: 4 }}>
                   {section.recommendations.slice(0, 5).map((rec) => (
                     <Pressable
@@ -375,13 +371,11 @@ export function ExploreHomeScreen({
                       onPress={() => handleAIDiscoveryPress(rec, section)}
                       className="w-56 mr-3 p-1 rounded-3xl border border-white/[0.02] bg-tics-amber/25 overflow-hidden active:opacity-80"
                     >
-                      {rec.imageUrl ? (
-                        <Image source={{ uri: rec.imageUrl }} className="w-full h-28 rounded-[17px]" />
-                      ) : (
-                        <View className="w-full h-28 bg-tics-amber/10 rounded-[17px] items-center justify-center">
-                          <Ionicons name="compass" size={28} color="#F59E0B" />
-                        </View>
-                      )}
+                      <FallbackImage
+                        uri={rec.imageUrl}
+                        className="w-full h-28 rounded-[17px]"
+                        resizeMode="cover"
+                      />
                       <View className="p-2 px-1 pb-1">
                         <View className="flex-row items-center gap-2 mb-1">
                           <View className="bg-tics-blue/10 rounded-full px-2 py-0.5">
@@ -559,10 +553,10 @@ export function ExploreHomeScreen({
                 }}
                 activeOpacity={0.9}
               >
-                <Image
-                  source={{ uri: item.imageUrl || 'https://images.unsplash.com/photo-1488646953014-85cb44e25828?w=400' }}
+                <FallbackImage
+                  uri={item.imageUrl}
                   className="w-full h-[160] rounded-[26px]"
-                  defaultSource={{ uri: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN8/+F9PQAI8wNPvd7POQAAAABJRU5ErkJggg==' }}
+                  resizeMode="cover"
                 />
                 {item.badge && (
                   <View className="absolute top-4 left-5">
@@ -610,11 +604,6 @@ export function ExploreHomeScreen({
 
         {/* <View className="h-[100]" /> */}
       </ScrollView>
-
-      {/* 12. AI Discovery Assistant (Floating Button) */}
-      <View className="absolute bottom-6 right-5">
-        <AIDiscoveryButton onPress={handleAIPress} size="medium" />
-      </View>
     </View>
   );
 }

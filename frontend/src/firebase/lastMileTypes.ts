@@ -28,6 +28,7 @@ export interface OperatorDoc {
   website?: string;
   availableDrivers?: number;
   active?: boolean;
+  services?: string[];
   contactPhone?: string;
   contactEmail?: string;
   location?: string;
@@ -51,10 +52,87 @@ export interface TravelerOperatorDoc {
   updatedAt?: any;
 }
 
+/* ── Trip Recovery Plans (traveler app ↔ operator portal) ────────────────── */
+
+export type RecoveryDisruptionType =
+  | 'flight_delayed'
+  | 'flight_cancelled'
+  | 'weather_severe'
+  | 'late_arrival'
+  | 'missed_pickup'
+  | 'traffic_delay'
+  | 'none';
+
+export type RecoveryBasis = 'verified' | 'estimate' | 'suggestion';
+
+export interface RecoveryActionDoc {
+  id: string;
+  label: string;
+  description: string;
+  target: 'traveler' | 'operator' | 'driver' | 'hotel';
+  completed: boolean;
+  icon: string;
+  /** verified = backed by live provider data; estimate = computed heuristic; suggestion = AI/template recommendation */
+  basis: RecoveryBasis;
+  estimatedMinutes: number | null;
+  estimatedCost: string | null;
+  feasibility: 'high' | 'medium' | 'low';
+}
+
+export type RecoveryPlanStatus =
+  | 'active'
+  | 'accepted'
+  | 'completed'
+  | 'dismissed'
+  | 'assistance_requested';
+
+/**
+ * Immutable snapshot of a plan generation, archived when a subsequent
+ * disruption supersedes the current plan (one plan doc per trip, history
+ * preserved — no duplicate plans, no lost actions).
+ */
+export interface RecoveryPlanSnapshot {
+  disruption: RecoveryPlanDoc['disruption'];
+  actions: RecoveryActionDoc[];
+  newETA: string | null;
+  summary: string;
+  status: RecoveryPlanStatus;
+  assistanceMessage?: string | null;
+  operatorResponse?: { note: string; respondedAt: any } | null;
+  archivedAt: any;
+}
+
+export interface RecoveryPlanDoc {
+  id?: string;
+  tripId: Id;
+  travelerId: Id;
+  /** Active tour operator for this trip, if one is assigned (portal reads via this). */
+  operatorId: Id | null;
+  disruption: {
+    type: RecoveryDisruptionType;
+    severity: 'critical' | 'warning' | 'info';
+    title: string;
+    message: string;
+    detectedAt: string;
+    /** verified = detected from provider data (aviationstack/openweather); suggestion = from AI/system alert */
+    basis: RecoveryBasis;
+    details: Record<string, any>;
+  };
+  actions: RecoveryActionDoc[];
+  newETA: string | null;
+  summary: string;
+  status: RecoveryPlanStatus;
+  assistanceMessage?: string | null;
+  operatorResponse?: { note: string; respondedAt: any } | null;
+  /** Prior plan generations, oldest first — appended on every plan refresh. */
+  history?: RecoveryPlanSnapshot[];
+  createdAt: any;
+  updatedAt?: any;
+}
+
 /* ── Ride Requests (traveler-initiated) ──────────────────────────────────── */
 
-export interface RideRequestDoc {
-  id?: string;
+export interface RideRequestDoc {  id?: string;
   travelerId: Id;
   operatorId: Id;
   tripId: Id;
@@ -143,7 +221,12 @@ export interface NotificationDoc {
     | 'traveler_arrived'
     | 'new_assignment'
     | 'ride_cancelled'
-    | 'destination_updated';
+    | 'destination_updated'
+    | 'travel_request'
+    | 'travel_request_response'
+    | 'recovery_plan'
+    | 'recovery_assistance'
+    | 'recovery_response';
   title: string;
   message: string;
   data?: Record<string, any>;

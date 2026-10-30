@@ -27,6 +27,7 @@ import type { AirportEntry } from '@/src/screens/TripInputScreen';
 import { searchAirports, getAirportByIATA } from '@/src/services/AirportService';
 import { TripClassificationService, trackTripEvent } from '@/src/services/trip';
 import { resolveCountryCode } from '@/src/utils/countryCodes';
+import { getTripStatus, type TripStatus } from '@/src/utils/tripStatus';
 
 /* ════════════════════════════════════════════════════════════════════════════ */
 /*  ENUMS                                                                      */
@@ -57,6 +58,15 @@ export enum JourneyAction {
   OPEN_EXISTING = 'open_existing',
   PROMPT_USER = 'prompt_user',
 }
+
+/** Computed statuses that mean the journey is happening right now. */
+const LIVE_TRIP_STATUSES: ReadonlySet<TripStatus> = new Set<TripStatus>([
+  'boarding',
+  'active',
+  'airborne',
+  'arriving',
+  'delayed',
+]);
 
 /* ════════════════════════════════════════════════════════════════════════════ */
 /*  TYPES                                                                      */
@@ -137,7 +147,8 @@ export class JourneyClassifier {
       if (!destinationCountryCode) {
         return {
           classification: null,
-          error: 'Destination country code is missing. Cannot classify trip.',
+          error:
+            'This destination has no country information, so the journey cannot be classified yet. Open the destination page and try again.',
         };
       }
 
@@ -435,13 +446,10 @@ export class JourneyCoordinator {
     const trip = decision.existingTrip;
     if (!trip) return;
 
-    const status = trip.status;
-    if (
-      status === 'active' ||
-      status === 'boarding' ||
-      status === 'airborne' ||
-      status === 'arriving'
-    ) {
+    // Use the computed lifecycle status, not the raw Firestore flag: a trip
+    // whose arrival has already passed must never open live monitoring.
+    const { status } = getTripStatus(trip);
+    if (LIVE_TRIP_STATUSES.has(status)) {
       console.log('[JourneyCoordinator] Opening active journey');
       navigateToMonitoring(trip.id);
     } else {
@@ -485,13 +493,17 @@ async function buildPrefillData(
   // Look up destination airport
   const destinationAirport = await findDestinationAirport(destination);
 
+  // Some callers build partial destination objects with a {0,0} placeholder.
+  // Treat those as "unknown" so distance/ETA are not computed from null island.
+  const destinationCoordinates = sanitizeCoordinates(destination.coordinates);
+
   // Calculate approximate distance (Haversine formula)
-  const estimatedDistance = classification.currentCoordinates && destination.coordinates
+  const estimatedDistance = classification.currentCoordinates && destinationCoordinates
     ? calculateHaversineDistance(
         classification.currentCoordinates.latitude,
         classification.currentCoordinates.longitude,
-        destination.coordinates.lat,
-        destination.coordinates.lng,
+        destinationCoordinates.lat,
+        destinationCoordinates.lng,
       )
     : undefined;
 
@@ -507,8 +519,8 @@ async function buildPrefillData(
     destinationName: destination.name || destination.city || '',
     destinationCountry: destination.country || '',
     destinationCountryCode: resolveCountryCode(destination.countryCode, destination.country) || '',
-    destinationLat: destination.coordinates?.lat,
-    destinationLng: destination.coordinates?.lng,
+    destinationLat: destinationCoordinates?.lat,
+    destinationLng: destinationCoordinates?.lng,
     destinationTimezone: destination.timezone || destination.timezoneOffset || '',
     destinationCurrency: destination.currency || '',
     destinationLanguage: destination.language || '',
@@ -633,8 +645,11 @@ async function checkExistingTrip(
     }
 
     const existing = trips.find((trip) => {
-      // Skip completed trips — allow multiple historical journeys
-      if (trip.status === 'completed' || trip.status === 'canceled') {
+      // Only a genuinely live trip may block a new journey. The stored
+      // `status` flag goes stale (records stay "active" long after arrival),
+      // so derive the lifecycle from the centralized status engine instead.
+      const statusInfo = getTripStatus(trip);
+      if (statusInfo.isCompleted || statusInfo.isCancelled) {
         return false;
       }
 
@@ -653,24 +668,14 @@ async function checkExistingTrip(
       return { exists: false, trip: null, lifecyclePhase: null };
     }
 
-    // Determine lifecycle phase from status
-    let phase: ExistingTripCheck['lifecyclePhase'] = 'planning';
-    const status = existing.status;
-    if (
-      status === 'active' ||
-      status === 'boarding' ||
-      status === 'airborne' ||
-      status === 'arriving'
-    ) {
-      phase = 'active';
-    } else if (status === 'completed' || status === 'canceled') {
-      phase = 'completed';
-    } else {
-      phase = 'planning';
-    }
+    // Determine lifecycle phase from the computed status
+    const status = getTripStatus(existing).status;
+    const phase: ExistingTripCheck['lifecyclePhase'] = LIVE_TRIP_STATUSES.has(status)
+      ? 'active'
+      : 'planning';
 
     console.log('[JourneyCoordinator] Existing trip found');
-    console.log(`[JourneyCoordinator] Status: ${existing.status}`);
+    console.log(`[JourneyCoordinator] Status: ${status} (stored: ${existing.status})`);
     console.log(`[JourneyCoordinator] Lifecycle Phase: ${phase}`);
 
     return { exists: true, trip: existing, lifecyclePhase: phase };
@@ -707,6 +712,20 @@ async function findDestinationAirport(
 }
 
 /* ── Haversine Distance ────────────────────────────────────────────────────── */
+
+/**
+ * Drop coordinates that cannot be trusted: missing, non-numeric, or the
+ * {0,0} placeholder used by partial destination objects.
+ */
+function sanitizeCoordinates(
+  coords?: { lat: number; lng: number } | null,
+): { lat: number; lng: number } | null {
+  if (!coords) return null;
+  const { lat, lng } = coords;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat === 0 && lng === 0) return null;
+  return coords;
+}
 
 /**
  * Calculate the great-circle distance between two points on Earth.
@@ -747,6 +766,8 @@ function toRad(deg: number): number {
  * The UI simply calls this method. All business logic is handled internally
  * by the layered architecture (Classifier → DecisionEngine → Coordinator).
  */
+let journeyInFlight = false;
+
 export async function coordinateJourney(
   destination: Destination,
   navigation: {
@@ -755,6 +776,15 @@ export async function coordinateJourney(
     navigateToTrips: () => void;
   },
 ): Promise<void> {
+  // Re-entrancy guard: classification (GPS + reverse geocode) can take
+  // several seconds. Without this, a second tap starts a parallel flow that
+  // creates duplicate trips and fires racing router.push calls.
+  if (journeyInFlight) {
+    console.log('[JourneyCoordinator] Ignoring tap — coordination already in progress');
+    return;
+  }
+  journeyInFlight = true;
+
   try {
     console.log('═══════════════════════════════════════════════════');
     console.log('[JourneyCoordinator] Starting journey coordination');
@@ -809,6 +839,8 @@ export async function coordinateJourney(
       'Unexpected Error',
       'An unexpected error occurred. Please try again later.',
     );
+  } finally {
+    journeyInFlight = false;
   }
 }
 

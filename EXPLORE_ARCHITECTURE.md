@@ -1,5 +1,119 @@
 # Explore Module - New Architecture Documentation
 
+## ⚠️ RELEASE MODE — FIRESTORE IS THE AUTHORITATIVE EXPLORE SOURCE
+
+This is the configuration shipped in the current APK release:
+
+```text
+Firestore       = PRIMARY AND AUTHORITATIVE (the complete Explore backend)
+Google Places   = DISABLED (API billing blocked)
+OpenStreetMap   = DISABLED (data quality)
+```
+
+Single switch: `frontend/src/modules/explore/config/exploreConfig.ts`
+(`EXPO_PUBLIC_TICS_EXPLORE_DATA_SOURCE=firestore` is the default; set it to
+`providers` to restore the API-first pipeline documented further below).
+
+### Firestore-mode data flow
+
+```text
+Firestore  destinations/{id}
+      │
+      ▼  FirestoreExploreNormalizer   (one image/normalization layer)
+ExploreDestination  (coverImage · imageUrls[] · rawCategories · coordinates …)
+      │
+      ▼  FirestoreExploreRepository   (ONE dataset load, memory + AsyncStorage cache, 12h TTL)
+Trending · Popular · Weekend Escapes · Categories · Category · View All
+Nearby (local haversine) · Search · Related
+      │
+      ▼  ExploreService / SearchService / DiscoveryOrchestrator
+Explore UI (cards · sections · detail screens)
+```
+
+Guarantees in Firestore mode:
+
+* **No Google Places / Overpass / Nominatim / Wikimedia API request is ever
+  issued** from any destination path — guards live in `ExploreService`,
+  `SearchService`, `DiscoveryOrchestrator`, `ExploreEngine`, `NearMeService`,
+  `CategoryDiscoveryEngine`, `DestinationImageService`, `PlacesProvider`,
+  `OpenStreetMapProvider`, `DestinationAggregator`, `ProviderDataCoordinator`,
+  `WikidataProvider` and `GeoNamesProvider`.
+  (Images referenced by a Firestore document are fetched by the image loader from
+  their stored URL — see *Image curation* — exactly like any other remote image;
+  no discovery/API call is made, and offline rendering uses the bundled asset.)
+* Destinations **without an image are never filtered out** — they render the
+  TICS fallback asset and are logged as
+  `[FirestoreExplore] Missing image: destination="…" id="…"`.
+* Cache-first rendering: the persisted Firestore dataset renders instantly and
+  the Firestore refresh happens in the background. If Firestore fails, the
+  cached Firestore dataset is the emergency fallback (never an API).
+* One canonical destination id everywhere: the Firestore document id
+  (`destinations/{id}`) travels card → View All → detail, so the detail screen
+  always resolves the full document.
+
+### Image curation
+
+`frontend/scripts/curateDestinationImages.js` (`npm run curate:images`) gives
+every destination its OWN photo, keyless, from a destination-specific source:
+
+1. Wikipedia geosearch around the destination's coordinates
+2. the destination's own page image
+3. the photos used inside the destination's own article (this is what resolves
+   country/region destinations whose page image is a flag, e.g. Maldives)
+4. `<name> <country>` Wikipedia search
+5. the photos inside the top search-result articles
+
+Non-photos are rejected by file name and type — flags, coats of arms, maps,
+scans, historic plates, logos, icons, transit/road pictures — so a country
+article's flag can never become a card image, and candidates whose file name
+contains the destination's own name lead the gallery (cover = landmark). Only
+sized Wikimedia thumbnails (≤1600px) are stored — never a 10–20MB original — so
+a card image stays in the hundreds of KB.
+
+The photo is uploaded to Firebase Storage at
+`destination_images/{destinationId}/cover.jpg` (+ `gallery_N.jpg`) and the
+resulting URLs are written to the Firestore document as `coverImage` +
+`images[]` (+ `imagesSource`, `imagesStoredIn`, `imagesUpdatedAt`).
+
+**Storage alternative (`--direct`).** Cloud Storage for Firebase requires the
+Blaze plan: on this project the billing account is disabled, so every upload
+fails with `403 The billing account for the owning project is disabled in state
+absent` (Firestore writes keep working). Those destinations are reported
+(`Storage unavailable: …`), never silently skipped, and `--direct` stores the
+resolved photo URLs in Firestore without uploading — `imagesStoredIn:
+"source-url"` marks such records. The app renders them the same way (both are
+plain `https` URLs) and still falls back to the bundled asset offline.
+
+Transient Wikimedia failures are retried, because a timeout must never be
+recorded as "this destination has no photo"; whatever still cannot be resolved
+is reported (never substituted with another destination's image) and falls back
+to the bundled TICS image at runtime.
+
+```bash
+npm run curate:images                          # curate every destination (Storage)
+npm run curate:images -- --direct              # …without Storage (stores source URLs)
+npm run curate:images -- --dry-run             # report only (no writes)
+npm run curate:images -- --dry-run --verbose   # …showing the chosen source photo
+npm run curate:images -- --id=FR_Paris         # one destination
+npm run curate:images -- --force               # re-curate destinations that have images
+```
+
+### Verification
+
+`npm run verify:firestore` runs the REAL Explore modules offline against a
+Firestore-schema fixture and proves every section → detail path, id consistency
+and the zero-Google/OSM-request constraint (see
+`frontend/scripts/verify-firestore-explore.ts`).
+
+`npm run explore:snapshot && npm run verify:prod` does the same against the
+**live production dataset**: the snapshot is read-only (no Firestore/Storage
+write) and `verify:prod` replays it through the real modules, asserting ids,
+coordinates, the image contract, Trending/Popular/Categories/View All/Search/
+Detail/Related/Near Me/Weekend Escapes/Journey Feed and zero blocked requests,
+then writes `scripts/.verify-prod-summary.json` for release sign-off.
+
+---
+
 ## Overview
 
 The Explore module has been transformed from a Firestore-centric approach to a dynamic, API-powered discovery platform. The existing UI components remain intact, but the underlying data sources and discovery logic have been completely replaced.

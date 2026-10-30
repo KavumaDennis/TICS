@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react';
-import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
 import { useAuthStore } from '../store/authStore';
-import { CheckCircle, Save, AlertCircle } from 'lucide-react';
+import { CheckCircle, Save, AlertCircle, UserCog, Building2, Phone, MapPin, Image as ImageIcon } from 'lucide-react';
+import PageHeader from '../components/ui/PageHeader';
 
 export default function OperatorProfilePage() {
-  const { user, operator, logout } = useAuthStore();
+  const { user, operator } = useAuthStore();
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,7 +51,7 @@ export default function OperatorProfilePage() {
     try {
       const db = getFirebaseFirestore();
       const userRef = doc(db, 'users', user.uid);
-      
+
       const updateData: any = {
         name: form.name,
         lodgeName: form.companyName,
@@ -77,7 +78,6 @@ export default function OperatorProfilePage() {
           });
         } else {
           // Create operator document in operators collection
-          const { setDoc } = await import('firebase/firestore');
           await setDoc(operatorsRef, {
             ...updateData,
             name: form.name,
@@ -122,142 +122,238 @@ export default function OperatorProfilePage() {
     }
   };
 
+  const initials = (form.companyName || form.name || 'TICS')
+    .split(' ')
+    .map((part) => part.charAt(0))
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-white">Edit Profile</h1>
-        <p className="text-gray-400 mt-1">Update your operator information</p>
-      </div>
+      <PageHeader
+        icon={UserCog}
+        eyebrow="Account"
+        title="Operator profile"
+        description="This information is what travelers see when they match with your operator."
+        actions={
+          <button onClick={handleSave} disabled={saving} className="btn-primary">
+            <Save className="h-4 w-4" />
+            {saving ? 'Saving…' : 'Save profile'}
+          </button>
+        }
+      />
 
       {error && (
-        <div className="flex items-center gap-2 p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-400">
-          <AlertCircle className="w-5 h-5" />
+        <div className="flex items-center gap-2 rounded-2xl border border-danger-500/25 bg-danger-500/10 p-4 text-danger-400" role="alert">
+          <AlertCircle className="h-5 w-5 shrink-0" />
           <span className="text-sm">{error}</span>
         </div>
       )}
 
       {saved && (
-        <div className="flex items-center gap-2 p-4 rounded-2xl bg-green-500/10 border border-green-500/20 text-green-400">
-          <CheckCircle className="w-5 h-5" />
-          <span className="text-sm">Profile updated successfully!</span>
+        <div className="flex items-center gap-2 rounded-2xl border border-success-500/25 bg-success-500/10 p-4 text-success-400" role="status">
+          <CheckCircle className="h-5 w-5 shrink-0" />
+          <span className="text-sm">Profile updated successfully.</span>
         </div>
       )}
 
-      <div className="card max-w-2xl">
-        <div className="space-y-6">
-          {/* Logo */}
-          <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">Logo URL</label>
-            <input
-              type="text"
-              value={form.logoUrl}
-              onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
-              placeholder="https://example.com/logo.png"
-              className="w-full bg-navy-700 border border-navy-600 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-teal-500/50 transition-colors"
-            />
-            {form.logoUrl && (
-              <div className="mt-2 w-16 h-16 rounded-lg overflow-hidden bg-navy-700">
-                <img src={form.logoUrl} alt="Logo preview" className="w-full h-full object-cover" onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} />
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[1fr_320px]">
+        <div className="space-y-5">
+          <section className="card">
+            <div className="mb-5 flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-brand-300" />
+              <h2 className="section-title text-base">Operator details</h2>
+            </div>
+
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div>
+                  <label htmlFor="profile-company" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                    Company / lodge name
+                  </label>
+                  <input
+                    id="profile-company"
+                    type="text"
+                    value={form.companyName}
+                    onChange={(e) => setForm({ ...form, companyName: e.target.value })}
+                    placeholder="Your company name"
+                    className="input-field"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="profile-name" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                    Contact person
+                  </label>
+                  <input
+                    id="profile-name"
+                    type="text"
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    placeholder="Full name"
+                    className="input-field"
+                  />
+                </div>
               </div>
-            )}
-          </div>
 
-          {/* Company Name */}
-          <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">Company Name</label>
-            <input
-              type="text"
-              value={form.companyName}
-              onChange={(e) => setForm({ ...form, companyName: e.target.value })}
-              placeholder="Your company name"
-              className="w-full bg-navy-700 border border-navy-600 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-teal-500/50 transition-colors"
-            />
-          </div>
+              <div>
+                <label htmlFor="profile-description" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  Description
+                </label>
+                <textarea
+                  id="profile-description"
+                  value={form.description}
+                  onChange={(e) => setForm({ ...form, description: e.target.value })}
+                  placeholder="Tell travelers about your services, fleet and experience…"
+                  rows={4}
+                  className="input-field resize-none"
+                />
+              </div>
 
-          {/* Description */}
-          <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">Description</label>
-            <textarea
-              value={form.description}
-              onChange={(e) => setForm({ ...form, description: e.target.value })}
-              placeholder="Tell travelers about your services..."
-              rows={4}
-              className="w-full bg-navy-700 border border-navy-600 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-teal-500/50 transition-colors resize-none"
-            />
-          </div>
-
-          {/* Location & Country */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">Location / City</label>
-              <input
-                type="text"
-                value={form.location}
-                onChange={(e) => setForm({ ...form, location: e.target.value })}
-                placeholder="e.g. Kampala, Entebbe"
-                className="w-full bg-navy-700 border border-navy-600 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-teal-500/50 transition-colors"
-              />
+              <div>
+                <label htmlFor="profile-logo" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  Logo URL
+                </label>
+                <div className="relative">
+                  <ImageIcon className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+                  <input
+                    id="profile-logo"
+                    type="url"
+                    value={form.logoUrl}
+                    onChange={(e) => setForm({ ...form, logoUrl: e.target.value })}
+                    placeholder="https://example.com/logo.png"
+                    className="input-field pl-11"
+                  />
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">Country</label>
-              <input
-                type="text"
-                value={form.country}
-                onChange={(e) => setForm({ ...form, country: e.target.value })}
-                placeholder="e.g. Uganda"
-                className="w-full bg-navy-700 border border-navy-600 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-teal-500/50 transition-colors"
-              />
-            </div>
-          </div>
+          </section>
 
-          {/* Contact Information */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">Contact Phone</label>
-              <input
-                type="tel"
-                value={form.contactPhone}
-                onChange={(e) => setForm({ ...form, contactPhone: e.target.value })}
-                placeholder="+256 700 000 000"
-                className="w-full bg-navy-700 border border-navy-600 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-teal-500/50 transition-colors"
-              />
+          <section className="card">
+            <div className="mb-5 flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-accent-400" />
+              <h2 className="section-title text-base">Location</h2>
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-300 mb-2">Contact Email</label>
-              <input
-                type="email"
-                value={form.contactEmail}
-                onChange={(e) => setForm({ ...form, contactEmail: e.target.value })}
-                placeholder="contact@example.com"
-                className="w-full bg-navy-700 border border-navy-600 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-teal-500/50 transition-colors"
-              />
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label htmlFor="profile-location" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  Location / city
+                </label>
+                <input
+                  id="profile-location"
+                  type="text"
+                  value={form.location}
+                  onChange={(e) => setForm({ ...form, location: e.target.value })}
+                  placeholder="e.g. Kampala, Entebbe"
+                  className="input-field"
+                />
+              </div>
+              <div>
+                <label htmlFor="profile-country" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  Country
+                </label>
+                <input
+                  id="profile-country"
+                  type="text"
+                  value={form.country}
+                  onChange={(e) => setForm({ ...form, country: e.target.value })}
+                  placeholder="e.g. Uganda"
+                  className="input-field"
+                />
+              </div>
             </div>
-          </div>
+          </section>
 
-          {/* Available Drivers */}
-          <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">Number of Available Drivers</label>
-            <input
-              type="number"
-              value={form.availableDrivers}
-              onChange={(e) => setForm({ ...form, availableDrivers: parseInt(e.target.value) || 0 })}
-              min={0}
-              className="w-full bg-navy-700 border border-navy-600 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-teal-500/50 transition-colors"
-            />
-          </div>
+          <section className="card">
+            <div className="mb-5 flex items-center gap-2">
+              <Phone className="h-4 w-4 text-success-400" />
+              <h2 className="section-title text-base">Contact & capacity</h2>
+            </div>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div>
+                <label htmlFor="profile-phone" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  Contact phone
+                </label>
+                <input
+                  id="profile-phone"
+                  type="tel"
+                  value={form.contactPhone}
+                  onChange={(e) => setForm({ ...form, contactPhone: e.target.value })}
+                  placeholder="+256 700 000 000"
+                  className="input-field"
+                />
+              </div>
+              <div>
+                <label htmlFor="profile-email" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  Contact email
+                </label>
+                <input
+                  id="profile-email"
+                  type="email"
+                  value={form.contactEmail}
+                  onChange={(e) => setForm({ ...form, contactEmail: e.target.value })}
+                  placeholder="contact@example.com"
+                  className="input-field"
+                />
+              </div>
+              <div>
+                <label htmlFor="profile-drivers" className="mb-1.5 block text-xs font-medium text-ink-muted">
+                  Available drivers
+                </label>
+                <input
+                  id="profile-drivers"
+                  type="number"
+                  value={form.availableDrivers}
+                  onChange={(e) => setForm({ ...form, availableDrivers: parseInt(e.target.value) || 0 })}
+                  min={0}
+                  className="input-field"
+                />
+              </div>
+            </div>
+          </section>
 
-          {/* Save Button */}
-          <div className="flex gap-3">
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              className="flex-1 flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-medium transition-all disabled:opacity-50"
-            >
-              <Save className="w-4 h-4" />
-              {saving ? 'Saving...' : 'Save Profile'}
+          <div className="flex justify-end">
+            <button onClick={handleSave} disabled={saving} className="btn-primary">
+              <Save className="h-4 w-4" />
+              {saving ? 'Saving…' : 'Save profile'}
             </button>
           </div>
         </div>
+
+        {/* Live preview */}
+        <aside className="xl:sticky xl:top-6 xl:self-start">
+          <div className="panel">
+            <p className="micro-label mb-4">Traveler preview</p>
+            <div className="flex flex-col items-center text-center">
+              {form.logoUrl ? (
+                <img
+                  src={form.logoUrl}
+                  alt=""
+                  className="h-16 w-16 rounded-2xl object-cover ring-1 ring-white/10"
+                  onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                />
+              ) : (
+                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500/30 to-accent-500/30 font-display text-xl text-brand-200 ring-1 ring-white/10">
+                  {initials}
+                </div>
+              )}
+              <h3 className="mt-4 font-display text-lg text-ink">{form.companyName || 'Your company'}</h3>
+              <p className="mt-1 text-xs text-ink-subtle">
+                {[form.location, form.country].filter(Boolean).join(', ') || 'Location not set'}
+              </p>
+              {form.description && (
+                <p className="mt-4 line-clamp-5 text-sm leading-relaxed text-ink-muted">{form.description}</p>
+              )}
+              <div className="mt-5 flex w-full items-center justify-between rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3 text-left">
+                <span className="micro-label">Drivers</span>
+                <span className="font-display text-lg text-ink">{form.availableDrivers}</span>
+              </div>
+            </div>
+            <p className="mt-4 text-center text-[11px] leading-relaxed text-ink-subtle">
+              Preview of the profile travelers use when choosing an operator.
+            </p>
+          </div>
+        </aside>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
+import { FlatList, Pressable, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,6 +11,7 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 import { isTripActive, isTripCompleted } from '@/src/utils/tripStatus';
 import { useAlertModal } from '@/src/components/AlertModal';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { SearchField } from '@/src/components/SearchField';
 
 export default function TripsScreen() {
   const router = useRouter();
@@ -95,21 +96,12 @@ export default function TripsScreen() {
       </View>
 
       {/* Search bar */}
-      <View className="mt-1 flex-row items-center gap-2 rounded-full border border-tics-amber/50 bg-white/[0.05] px-3 py-2">
-        <Ionicons name="search-outline" size={16} color="rgba(248,250,252,0.4)" />
-        <TextInput
-          style={{ fontFamily: 'ShareTech_400Regular', flex: 1, color: 'rgba(248,250,252,0.9)', fontSize: 13 }}
+      <View className="mt-1">
+        <SearchField
           value={search}
           onChangeText={setSearch}
           placeholder="Search trips, flights, cities…"
-          placeholderTextColor="rgba(248,250,252,0.3)"
-          returnKeyType="search"
         />
-        {search.length > 0 && (
-          <Pressable onPress={() => setSearch('')}>
-            <Ionicons name="close-circle" size={16} color="rgba(248,250,252,0.4)" />
-          </Pressable>
-        )}
       </View>
 
       {deleteModal}

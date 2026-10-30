@@ -9,11 +9,16 @@ import {
   Car,
   Clock,
   RefreshCw,
+  Map as MapIcon,
+  Loader2,
+  XCircle,
 } from 'lucide-react';
 import { collection, query, where, onSnapshot, doc, getDoc, getDocs } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
 import { useAuthStore } from '../store/authStore';
 import L from 'leaflet';
+import PageHeader from '../components/ui/PageHeader';
+import EmptyState from '../components/ui/EmptyState';
 
 // Fix Leaflet default icon issue with bundlers
 import iconUrl from 'leaflet/dist/images/marker-icon.png';
@@ -38,6 +43,13 @@ interface LiveTraveler {
   rideStatus?: string;
   phone?: string;
 }
+
+const LEGEND = [
+  { label: 'Live', color: 'bg-success-500' },
+  { label: 'En route', color: 'bg-accent-500' },
+  { label: 'Near destination', color: 'bg-warning-500' },
+  { label: 'Arrived', color: 'bg-brand-500' },
+];
 
 export default function LiveMapPage() {
   const { operator } = useAuthStore();
@@ -73,7 +85,7 @@ export default function LiveMapPage() {
       }
     };
   }, []);
-  
+
   // Store polylines for tracking routes
   const polylinesRef = useRef<Map<string, L.Polyline>>(new Map());
 
@@ -214,7 +226,6 @@ export default function LiveMapPage() {
         background: ${statusColor};
         border: 3px solid white;
         border-radius: 50%;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.3);
         cursor: pointer;
       "></div>`;
 
@@ -251,22 +262,22 @@ export default function LiveMapPage() {
             </div>
           `);
         markersRef.current.set(id, marker);
+
+        marker.on('click', () => {
+          const match = travelersList.find((t) => t.travelerId === traveler.travelerId);
+          if (match) setSelectedTraveler(match);
+        });
       }
-      
+
       // Draw tracking polyline from traveler to destination if both exist
       if (traveler.currentLat && traveler.currentLng) {
         const polylineCoords: [number, number][] = [[traveler.currentLat, traveler.currentLng]];
-        
+
         if (polylinesRef.current.has(id)) {
           // Update existing polyline
           const existingPoly = polylinesRef.current.get(id)!;
           existingPoly.setLatLngs(polylineCoords);
         }
-      }
-      
-      // Draw destination marker if we have stored it
-      if (traveler.destination && markersRef.current.get(id)?.getPopup()) {
-        // Destination info is shown in popup - no separate dest marker needed here
       }
     });
 
@@ -277,189 +288,191 @@ export default function LiveMapPage() {
     }
   }
 
+  const statusBadge = (rideStatus?: string) => {
+    if (!rideStatus || rideStatus === 'none') return null;
+    if (['ride_started', 'en_route'].includes(rideStatus)) return 'badge-green';
+    if (rideStatus === 'near_destination') return 'badge-yellow';
+    if (rideStatus === 'arrived' || rideStatus === 'driver_arrived') return 'badge-blue';
+    return 'badge-gray';
+  };
+
   return (
-    <div className="space-y-6 -mx-4 lg:-mx-6">
-      {/* Header + Stats */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-white">Live Travelers Map</h1>
-          <p className="text-gray-400 mt-1">Real-time location monitoring</p>
-        </div>
-        <div className="flex items-center gap-4">
-          <div className="text-center">
-            <p className="text-2xl font-bold text-green-400">{stats.online}</p>
-            <p className="text-xs text-gray-500">Online</p>
+    <div className="space-y-6">
+      <PageHeader
+        icon={MapIcon}
+        eyebrow="Live tracking"
+        title="Live Map"
+        description="Real-time positions of travelers assigned to your operation."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={stats.online > 0 ? 'badge-green' : 'badge-gray'}>{stats.online} online</span>
+            <span className="badge-blue">{stats.inRide} in ride</span>
+            <span className="badge-gray">{stats.active} active</span>
           </div>
-          <div className="text-center">
-            <p className="text-2xl font-bold text-blue-400">{stats.inRide}</p>
-            <p className="text-xs text-gray-500">In Ride</p>
-          </div>
-          <div className="text-center">
-            <p className="text-2xl font-bold text-white">{stats.active}</p>
-            <p className="text-xs text-gray-500">Active</p>
-          </div>
-        </div>
-      </div>
+        }
+      />
 
-      {/* Leaflet Map - Full span with more height */}
-      <div className="w-full overflow-hidden" style={{ height: 'calc(100vh - 180px)', minHeight: '500px' }}>
-        <div
-          ref={mapContainerRef}
-          className="w-full h-full"
-        />
-      </div>
-
-      {/* Travelers list */}
-      {loading ? (
-        <div className="flex items-center justify-center py-12">
-          <div className="w-8 h-8 border-3 border-teal-500 border-t-transparent rounded-full animate-spin" />
-        </div>
-      ) : travelers.length === 0 ? (
-        <div className="card text-center py-8">
-          <Users className="w-10 h-10 mx-auto text-gray-600 mb-2" />
-          <p className="text-gray-400">No travelers assigned</p>
-        </div>
-      ) : (
-        <div className="card">
-          <h2 className="text-lg font-semibold text-white mb-4">
-            All Travelers
-            <span className="text-sm text-gray-500 font-normal ml-2">({travelers.length})</span>
-          </h2>
-          <div className="space-y-3">
-            {travelers.map((traveler) => (
-              <div
-                key={traveler.travelerId}
-                className="flex items-center justify-between p-3 rounded-xl bg-navy-700/30 hover:bg-navy-700/50 transition-colors cursor-pointer"
-                onClick={() => setSelectedTraveler(
-                  selectedTraveler?.travelerId === traveler.travelerId ? null : traveler
-                )}
-              >
-                <div className="flex items-center gap-3">
-                  <div className="relative">
-                    <div className="w-10 h-10 rounded-full bg-navy-700 flex items-center justify-center">
-                      <Users className="w-5 h-5 text-gray-400" />
-                    </div>
-                    {traveler.online && (
-                      <span className="absolute -top-0.5 -right-0.5 w-3 h-3 bg-green-500 rounded-full border-2 border-navy-800" />
-                    )}
-                  </div>
-                  <div>
-                    <p className="text-white text-sm font-medium">{traveler.travelerName}</p>
-                    <div className="flex items-center gap-2 text-xs text-gray-500 mt-0.5">
-                      {traveler.currentLat ? (
-                        <span className="flex items-center gap-1">
-                          <MapPin className="w-3 h-3" />
-                          {traveler.currentLat.toFixed(3)}, {traveler.currentLng?.toFixed(3)}
-                        </span>
-                      ) : (
-                        <span className="text-gray-600">No location</span>
-                      )}
-                      {traveler.speed != null && traveler.speed > 0 && (
-                        <span>{(traveler.speed * 3.6).toFixed(0)} km/h</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  {traveler.rideStatus && traveler.rideStatus !== 'none' && (
-                    <span className={`text-xs px-2 py-1 rounded-full ${
-                      ['ride_started', 'en_route'].includes(traveler.rideStatus) ? 'bg-green-500/10 text-green-400' :
-                      traveler.rideStatus === 'near_destination' ? 'bg-yellow-500/10 text-yellow-400' :
-                      'bg-blue-500/10 text-blue-400'
-                    }`}>
-                      {traveler.rideStatus.replace('_', ' ')}
-                    </span>
-                  )}
-                  <span className={`text-xs px-2 py-1 rounded-full ${
-                    traveler.online ? 'bg-green-500/10 text-green-400' : 'bg-gray-500/10 text-gray-400'
-                  }`}>
-                    {traveler.online ? '● Live' : '○ Off'}
-                  </span>
-                </div>
-              </div>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+        {/* Map */}
+        <div className="relative overflow-hidden rounded-4xl border border-white/[0.07] bg-navy-800/60">
+          <div
+            ref={mapContainerRef}
+            className="h-[420px] w-full sm:h-[480px] xl:h-[calc(100vh-250px)] xl:min-h-[540px]"
+          />
+          <div className="pointer-events-none absolute right-3 top-3 z-[400] flex max-w-[calc(100%-4.5rem)] flex-wrap items-center justify-end gap-x-3 gap-y-1 rounded-2xl border border-white/10 bg-navy-900/85 px-3 py-1.5 backdrop-blur">
+            {LEGEND.map(({ label, color }) => (
+              <span key={label} className="flex items-center gap-1.5 font-display text-[10px] uppercase tracking-[0.1em] text-ink-muted">
+                <span className={`h-2 w-2 rounded-full ${color}`} />
+                {label}
+              </span>
             ))}
           </div>
         </div>
-      )}
 
-      {/* Selected traveler detail */}
-      {selectedTraveler && (
-        <div className="card">
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="text-white font-semibold">{selectedTraveler.travelerName}</h3>
-            <button
-              onClick={() => setSelectedTraveler(null)}
-              className="text-gray-500 hover:text-white text-sm"
-            >
-              Close
-            </button>
+        {/* Side panel */}
+        <aside className="flex min-w-0 flex-col gap-4">
+          {selectedTraveler && (
+            <div className="card animate-fade-up">
+              <div className="mb-3 flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="micro-label mb-1">Selected traveler</p>
+                  <h3 className="truncate font-display text-lg text-ink">{selectedTraveler.travelerName}</h3>
+                </div>
+                <button
+                  onClick={() => setSelectedTraveler(null)}
+                  aria-label="Clear selection"
+                  className="rounded-full p-1.5 text-ink-subtle transition-colors hover:bg-white/5 hover:text-ink"
+                >
+                  <XCircle className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="space-y-2 text-sm">
+                {selectedTraveler.driverName && (
+                  <p className="flex items-center gap-2 text-ink-muted">
+                    <Car className="h-4 w-4 text-brand-300" />
+                    {selectedTraveler.driverName}
+                  </p>
+                )}
+                {selectedTraveler.destination && (
+                  <p className="flex items-center gap-2 text-ink-muted">
+                    <MapPin className="h-4 w-4 text-accent-400" />
+                    {selectedTraveler.destination}
+                  </p>
+                )}
+                {selectedTraveler.currentLat != null && (
+                  <p className="flex items-center gap-2 font-display text-xs text-ink-subtle">
+                    <Navigation className="h-4 w-4" />
+                    {selectedTraveler.currentLat.toFixed(4)}, {selectedTraveler.currentLng?.toFixed(4)}
+                  </p>
+                )}
+                {selectedTraveler.speed != null && (
+                  <p className="flex items-center gap-2 text-ink-muted">
+                    <RefreshCw className="h-4 w-4 text-ink-subtle" />
+                    {(selectedTraveler.speed * 3.6).toFixed(1)} km/h
+                  </p>
+                )}
+                {selectedTraveler.lastUpdate && (
+                  <p className="flex items-center gap-2 text-xs text-ink-subtle">
+                    <Clock className="h-4 w-4" />
+                    Updated {selectedTraveler.lastUpdate}
+                  </p>
+                )}
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2 border-t border-white/[0.06] pt-4">
+                <Link to={`/travelers/${selectedTraveler.tripId}`} className="btn-secondary flex-1 px-3 py-2 text-xs">
+                  View trip
+                </Link>
+                {selectedTraveler.phone && (
+                  <a
+                    href={`tel:${selectedTraveler.phone}`}
+                    className="btn-secondary px-3 py-2 text-xs"
+                    aria-label="Call driver"
+                  >
+                    <Phone className="h-3.5 w-3.5" /> Call
+                  </a>
+                )}
+                {selectedTraveler.phone && (
+                  <a
+                    href={`https://wa.me/${selectedTraveler.phone.replace(/[^\d]/g, '')}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-success-500/25 bg-success-500/10 px-3 py-2 text-xs font-medium text-success-400 transition-colors hover:bg-success-500/20"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="card flex min-h-0 flex-1 flex-col">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="section-title text-base">All travelers</h2>
+              <span className="text-xs text-ink-subtle">{travelers.length}</span>
+            </div>
+
+            {loading ? (
+              <div className="flex flex-1 items-center justify-center py-10">
+                <Loader2 className="h-6 w-6 animate-spin text-brand-400" />
+              </div>
+            ) : travelers.length === 0 ? (
+              <EmptyState
+                icon={Users}
+                title="No travelers assigned"
+                description="Travelers assigned to your operation will appear here."
+                className="border-0 bg-transparent px-2 py-8"
+              />
+            ) : (
+              <div className="-mr-1 max-h-[420px] space-y-1.5 overflow-y-auto pr-1 xl:max-h-[calc(100vh-430px)]">
+                {travelers.map((traveler) => {
+                  const isSelected = selectedTraveler?.travelerId === traveler.travelerId;
+                  const badge = statusBadge(traveler.rideStatus);
+                  return (
+                    <button
+                      key={traveler.travelerId}
+                      onClick={() =>
+                        setSelectedTraveler(isSelected ? null : traveler)
+                      }
+                      aria-pressed={isSelected}
+                      className={`flex w-full items-center justify-between gap-2 rounded-2xl border p-2.5 text-left transition-all ${
+                        isSelected
+                          ? 'border-brand-500/40 bg-brand-500/10'
+                          : 'border-transparent hover:border-white/10 hover:bg-white/[0.03]'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-navy-800/80">
+                          <Users className="h-4 w-4 text-ink-subtle" />
+                          {traveler.online && (
+                            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-navy-700 bg-success-500" />
+                          )}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-medium text-ink">{traveler.travelerName}</span>
+                          <span className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-ink-subtle">
+                            <MapPin className="h-3 w-3 shrink-0" />
+                            {traveler.currentLat != null
+                              ? `${traveler.currentLat.toFixed(3)}, ${traveler.currentLng?.toFixed(3)}`
+                              : 'No location'}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 flex-col items-end gap-1">
+                        {badge && (
+                          <span className={badge}>{traveler.rideStatus!.replace(/_/g, ' ')}</span>
+                        )}
+                        <span className={`font-display text-[9px] uppercase tracking-[0.12em] ${traveler.online ? 'text-success-400' : 'text-ink-subtle'}`}>
+                          {traveler.online ? '● Live' : '○ Offline'}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
-          <div className="space-y-2 text-sm text-gray-400">
-            {selectedTraveler.driverName && (
-              <p className="flex items-center gap-2">
-                <Car className="w-4 h-4 text-teal-400" />
-                Driver: {selectedTraveler.driverName}
-              </p>
-            )}
-            {selectedTraveler.destination && (
-              <p className="flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-purple-400" />
-                Destination: {selectedTraveler.destination}
-              </p>
-            )}
-            {selectedTraveler.rideStatus && (
-              <p className="flex items-center gap-2">
-                <Navigation className="w-4 h-4 text-blue-400" />
-                Status: <span className="capitalize">{selectedTraveler.rideStatus.replace('_', ' ')}</span>
-              </p>
-            )}
-            {selectedTraveler.currentLat && (
-              <p className="flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-gray-500" />
-                Location: {selectedTraveler.currentLat.toFixed(4)}, {selectedTraveler.currentLng?.toFixed(4)}
-              </p>
-            )}
-            {selectedTraveler.speed != null && (
-              <p className="flex items-center gap-2">
-                <RefreshCw className="w-4 h-4 text-gray-500" />
-                Speed: {(selectedTraveler.speed * 3.6).toFixed(1)} km/h
-              </p>
-            )}
-            {selectedTraveler.lastUpdate && (
-              <p className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-gray-500" />
-                Last update: {selectedTraveler.lastUpdate}
-              </p>
-            )}
-          </div>
-          <div className="flex gap-2 mt-4 pt-3 border-t border-navy-700/50">
-            <Link
-              to={`/travelers/${selectedTraveler.tripId}`}
-              className="flex-1 text-center py-2 px-3 rounded-lg bg-teal-600/10 text-teal-400 text-sm hover:bg-teal-600/20 transition-colors"
-            >
-              View Profile
-            </Link>
-            {selectedTraveler.phone && (
-              <a
-                href={`tel:${selectedTraveler.phone}`}
-                className="flex items-center justify-center gap-1 flex-1 py-2 px-3 rounded-lg bg-blue-600/10 text-blue-400 text-sm hover:bg-blue-600/20 transition-colors"
-              >
-                <Phone className="w-4 h-4" /> Call
-              </a>
-            )}
-            {selectedTraveler.phone && (
-              <a
-                href={`https://wa.me/${selectedTraveler.phone.replace(/[^\d]/g, '')}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center justify-center gap-1 flex-1 py-2 px-3 rounded-lg bg-green-600/10 text-green-400 text-sm hover:bg-green-600/20 transition-colors"
-              >
-                <MessageCircle className="w-4 h-4" /> WhatsApp
-              </a>
-            )}
-          </div>
-        </div>
-      )}
+        </aside>
+      </div>
     </div>
   );
 }

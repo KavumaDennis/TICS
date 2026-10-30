@@ -12,7 +12,7 @@
  */
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { View, ScrollView, Pressable, TextInput, ActivityIndicator, Animated, Platform, Dimensions, KeyboardAvoidingView, RefreshControl, TouchableOpacity } from 'react-native';
+import { View, ScrollView, Pressable, ActivityIndicator, Animated, Platform, Dimensions, KeyboardAvoidingView, RefreshControl, TouchableOpacity } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -23,6 +23,8 @@ import { useAIDiscovery } from '@/src/modules/explore/hooks/useAIDiscovery';
 import { useAIDiscoveryFeed } from '@/src/modules/explore/hooks/useAIDiscoveryFeed';
 import type { AIRecommendation, DiscoverySection } from '@/src/modules/explore/services/ai-discovery/types';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
+import { SearchField } from '@/src/components/SearchField';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 
@@ -54,15 +56,13 @@ function RecCard({ rec, section, onPress, onSave, onDismiss }: {
   onPress: () => void; onSave: () => void; onDismiss: () => void;
 }) {
   return (
-    <Pressable onPress={onPress} className="rounded-3xl border border-white/[0.02] bg-white/[0.04] overflow-hidden active:opacity-80 mb-3">
+    <Pressable onPress={onPress} className="rounded-2xl border border-white/[0.02] bg-white/[0.04] overflow-hidden active:opacity-80 mb-3">
       <View className="flex-row">
-        {rec.imageUrl ? (
-          <Image source={{ uri: rec.imageUrl }} className="w-24" style={{ minHeight: 110 }} />
-        ) : (
-          <View className="w-24 min-h-[110px] bg-tics-amber/10 items-center justify-center">
-            <Ionicons name="compass" size={24} color="#F59E0B" />
-          </View>
-        )}
+        <FallbackImage
+          uri={rec.imageUrl}
+          style={{ width: 100, height: "100%", borderRadius: 16  }}
+          resizeMode="cover"
+        />
         <View className="flex-1 p-2">
           <View className="flex-row items-center gap-2 mb-1">
             <View className="bg-tics-blue/10 rounded-md px-2 py-0.5">
@@ -79,7 +79,7 @@ function RecCard({ rec, section, onPress, onSave, onDismiss }: {
           <SafeText className="text-gray-400 text-[11px] leading-4 mb-2 font-sharetech" numberOfLines={2}>{rec.description}</SafeText>
           {rec.reason ? (
             <View className="bg-tics-amber/10 self-start rounded-full px-2 py-1.5">
-              <SafeText className="text-tics-amber text-[10px] font-sharetech" numberOfLines={2}>💡 {rec.reason}</SafeText>
+              <SafeText className="text-tics-amber text-[10px] font-sharetech" numberOfLines={2}>{rec.reason}</SafeText>
             </View>
           ) : null}
           <View className="flex-row items-center gap-3 mt-2 p-1 bg-tics-amber/30 rounded-full">
@@ -109,7 +109,6 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
   const initialPrompt = typeof params.initialQuery === 'string' ? params.initialQuery : undefined;
 
   const [query, setQuery] = useState(initialPrompt || '');
-  const inputRef = useRef<TextInput>(null);
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const [dismissedError, setDismissedError] = useState(false);
 
@@ -291,7 +290,7 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
           )}
           {resAny.query && (
             <SafeText className="text-tics-amber text-sm italic mb-2 font-sharetech">
-              "{resAny.query}"
+              {`“${resAny.query}”`}
             </SafeText>
           )}
           <View className="flex-row items-center gap-2">
@@ -508,10 +507,10 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
           <Ionicons name="arrow-back" size={20} color="#F8FAFC" />
         </Pressable>
         <View className="flex-1">
-          <SafeText className="text-tics-amber text-lg font-bold font-sharetech">
+          <SafeText className="text-tics-amber text-lg font-sharetech">
             AI Discovery
           </SafeText>
-          <SafeText className="text-gray-500 text-xs font-sharetech">
+          <SafeText className="text-tics-muted text-xs font-sharetech">
             Personalized + Interactive
           </SafeText>
         </View>
@@ -585,39 +584,16 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
       </ScrollView>
 
       {/* Input Bar */}
-      <View className="p-2 rounded-full border border-tics-amber/20">
-        <View className="flex-row items-center gap-2">
-          <View className="flex-1 flex-row items-center rounded-full border border-tics-amber/20 bg-white/[0.06] px-4 py-2">
-            <Ionicons name="search" size={18} color="#64748b" />
-            <TextInput
-              ref={inputRef}
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Ask AI to explore..."
-              placeholderTextColor="#64748b"
-              onSubmitEditing={() => handleDiscover(query)}
-              returnKeyType="send"
-              className="flex-1 ml-2 text-white text-sm"
-              style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 14, maxHeight: 46 }}
-            />
-            {query.length > 0 && (
-              <Pressable onPress={() => setQuery('')} className="ml-1">
-                <Ionicons name="close-circle" size={18} color="#64748b" />
-              </Pressable>
-            )}
-          </View>
-          <Pressable
-            onPress={() => handleDiscover(query)}
-            disabled={!query.trim() || loading}
-            style={{
-              width: 46, height: 46,
-              alignItems: 'center', justifyContent: 'center',
-            }}
-            className="items-center justify-center rounded-full bg-tics-amber/35 active:opacity-70 "
-          >
-            <Ionicons name="send" size={20} color="#FFF" />
-          </Pressable>
-        </View>
+      <View className="p-2">
+        <SearchField
+          value={query}
+          onChangeText={setQuery}
+          onSubmit={() => handleDiscover(query)}
+          loading={loading}
+          placeholder="Ask AI to explore..."
+          submitIcon="send"
+          returnKeyType="send"
+        />
       </View>
     </KeyboardAvoidingView>
   );

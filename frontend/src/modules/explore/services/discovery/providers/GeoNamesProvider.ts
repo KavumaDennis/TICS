@@ -10,6 +10,7 @@
  */
 
 import { DestinationProvider, ProviderQueryOptions, TICSDestination } from './types';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 
 const GEONAMES_BASE = 'https://api.geonames.org/searchJSON';
 const REQUEST_TIMEOUT_MS = 5_000;
@@ -47,6 +48,9 @@ export const GeoNamesProvider: DestinationProvider = {
   kind: 'enrichment',
 
   isAvailable(): boolean {
+    // RELEASE GUARD: no enrichment provider runs while Firestore is the
+    // authoritative Explore source.
+    if (isExploreFirestoreMode()) return false;
     return Boolean(geonamesUsername());
   },
 

@@ -1,0 +1,15 @@
+{
+  "name": "tics-recovery-tests",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Reproducible validation for the TICS trip recovery system: Firestore authorization (emulator) + pure recovery-engine logic (seeded scenarios).",
+  "scripts": {
+    "test:logic": "node run-logic-tests.mjs",
+    "test:rules": "cd ../.. && firebase emulators:exec --project demo-tics --only firestore \"node --test firebase/tests/recovery.rules.test.mjs\"",
+    "test:e2e": "cd ../.. && firebase emulators:exec --project demo-tics --only firestore \"node firebase/tests/run-e2e-tests.mjs\""
+  },
+  "dependencies": {
+    "@firebase/rules-unit-testing": "^5.0.2",
+    "firebase": "^12.19.0"
+  }
+}

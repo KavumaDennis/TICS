@@ -12,7 +12,6 @@ import React, { memo, useCallback, useState } from 'react';
 import {
   View,
   Text,
-  Image,
   ScrollView,
   TouchableOpacity,
   Linking,
@@ -21,6 +20,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import type { NearbyPlace } from '@/src/modules/explore/types/nearme';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 
 /* ── Props ──────────────────────────────────────────────────────────────────── */
 
@@ -75,10 +75,14 @@ function NearMePlaceDetailComponent({
     <View className="flex-1 bg-[#0a0b1e] p-1">
       {/* Header */}
       <View className="relative">
-        <Image
-          source={{ uri: place.imageUrl }}
+        <FallbackImage
+          uri={
+            place.imageUrl ||
+            (place as unknown as { photoUrl?: string }).photoUrl ||
+            null
+          }
           className="w-full h-64 rounded-4xl"
-          defaultSource={{ uri: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN8/+F9PQAI8wNPvd7POQAAAABJRU5ErkJggg==' }}
+          resizeMode="cover"
         />
         <View className="absolute inset-0 bg-black/30 rounded-4xl" />
 

@@ -22,9 +22,11 @@ import { generateShareUpdate, refreshTripMonitoring } from '@/src/firebase/calla
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 import { createRideRequest, listenToTravelerRideRequests } from '@/src/services/RideRequestService';
+import { listenToTravelerTravelRequests } from '@/src/services/TravelRequestService';
 import { listenToActiveOperator, getActiveOperator } from '@/src/services/OperatorService';
 import type { RideRequestDoc } from '@/src/firebase/lastMileTypes';
 import type { TravelerOperatorDoc } from '@/src/firebase/lastMileTypes';
+import type { TravelRequestDoc } from '@/src/firebase/travelRequestTypes';
 import { SafeText } from '@/src/components/responsive/SafeText';
 
 /* ── Helpers ─────────────────────────────────────────────────────────── */
@@ -75,6 +77,9 @@ export default function LastMileCoordinationScreen() {
   // ── Ride request state ───────────────────────────────────────────────
   const [rideRequests, setRideRequests] = useState<(RideRequestDoc & { id: string })[]>([]);
   const [submittingRequest, setSubmittingRequest] = useState(false);
+
+  // ── Operator trip request state (described trip sent to an operator) ─
+  const [travelRequests, setTravelRequests] = useState<(TravelRequestDoc & { id: string })[]>([]);
 
   // ── Pickup / dropoff inputs for ride request ─────────────────────────
   const [pickupLocation, setPickupLocation] = useState('');
@@ -137,6 +142,16 @@ export default function LastMileCoordinationScreen() {
     );
     return () => unsub();
   }, [trip?.id, uid]);
+
+  // Listen to travel requests so the operator card can reflect whether the
+  // request sent to the operator is still awaiting confirmation.
+  useEffect(() => {
+    if (!uid) return;
+    const unsub = listenToTravelerTravelRequests(uid, (requests) => {
+      setTravelRequests(requests);
+    });
+    return () => unsub();
+  }, [uid]);
 
   // Listen to assignments for this trip
   useEffect(() => {
@@ -351,6 +366,36 @@ export default function LastMileCoordinationScreen() {
   const hasAssignedRide = latestRequest && ['assigned', 'in_progress', 'ride_started', 'started'].includes(latestRequest.status);
   const isRideCompleted = latestRequest && ['completed', 'cancelled', 'canceled'].includes(latestRequest.status);
 
+  // Latest described-trip request sent to the active operator. `pending` means
+  // the operator has not responded yet; `accepted` is a proposal the traveler
+  // has not confirmed yet — both count as "sent but not confirmed".
+  const operatorTravelRequest = useMemo(() => {
+    if (!activeOperator) return null;
+    const forOperator = travelRequests.filter(
+      (r) =>
+        String(r.operatorId) === String(activeOperator.operatorId) &&
+        ['pending', 'accepted', 'confirmed'].includes(r.status),
+    );
+    if (!forOperator.length) return null;
+    if (!trip?.id) return forOperator[0];
+    return (
+      forOperator.find((r) => r.tripId && String(r.tripId) === String(trip.id)) ??
+      forOperator.find((r) => !r.tripId) ??
+      null
+    );
+  }, [travelRequests, activeOperator, trip?.id]);
+
+  const operatorRequestUnconfirmed =
+    !!operatorTravelRequest && ['pending', 'accepted'].includes(operatorTravelRequest.status);
+
+  const operatorStatusLine = operatorRequestUnconfirmed
+    ? operatorTravelRequest!.status === 'accepted'
+      ? 'Proposal received — confirm to book'
+      : 'Request sent — awaiting confirmation'
+    : operatorTravelRequest?.status === 'confirmed'
+      ? 'Request confirmed'
+      : 'Managing your rides this trip';
+
   // Show driver card only if there's an assignment with active status AND ride is not completed/cancelled
   const assignmentStatus = (assignment as any)?.status?.toLowerCase() || '';
   const isAssignmentActive = ['assigned', 'in_progress', 'ride_started', 'started', 'driver_arrived', 'near_destination'].includes(assignmentStatus);
@@ -422,6 +467,16 @@ export default function LastMileCoordinationScreen() {
         >
           {refreshing ? <ActivityIndicator size={14} color="#fff" /> : <Ionicons name="refresh" size={17} color="#fff" />}
         </Pressable>
+        {/* View Map button → opens the trip route map */}
+        {trip && (
+          <Pressable
+            onPress={() => router.push({ pathname: `/trips/${trip.id}/map` as any, params: { id: trip.id } } as any)}
+            className="bg-tics-amber/35 border border-tics-amber/20 rounded-full"
+            style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <Ionicons name="map" size={17} color="#fff" />
+          </Pressable>
+        )}
       </View>
 
       <ScrollView
@@ -498,11 +553,15 @@ export default function LastMileCoordinationScreen() {
                   {activeOperator.operatorName || 'Operator'}
                 </SafeText>
                 <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, marginTop: 2 }}>
-                  Managing your rides this trip
+                  {operatorStatusLine}
                 </SafeText>
               </View>
               <Pressable
                 onPress={() => {
+                  if (operatorRequestUnconfirmed) {
+                    router.push('/operator/trip-requests' as any);
+                    return;
+                  }
                   const operatorId = activeOperator?.operatorId || assignment?.operatorId;
                   if (!operatorId) {
                     Alert.alert('No Operator', 'Please select an operator first');
@@ -516,7 +575,9 @@ export default function LastMileCoordinationScreen() {
                 className="rounded-full bg-tics-amber/35 border border-tics-amber/20"
                 style={{ paddingHorizontal: 14, paddingVertical: 8, borderWidth: 1, }}
               >
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#60A5FA', fontSize: 11 }}>Contact</SafeText>
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: operatorRequestUnconfirmed ? '#F59E0B' : '#60A5FA', fontSize: 11 }}>
+                  {operatorRequestUnconfirmed ? 'Track Request' : 'Contact'}
+                </SafeText>
               </Pressable>
             </View>
           </View>

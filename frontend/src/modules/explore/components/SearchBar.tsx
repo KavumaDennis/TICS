@@ -8,10 +8,11 @@
  */
 
 import React, { useState, useCallback } from 'react';
-import { View, Text, TextInput, TouchableOpacity, FlatList } from 'react-native';
+import { View, TouchableOpacity, FlatList } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { SearchSuggestion, SearchHistoryItem, PopularSearchItem } from '@/src/modules/explore/types';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { SearchField } from '@/src/components/SearchField';
 
 interface SearchBarProps {
   onSearch: (query: string) => void;
@@ -85,29 +86,14 @@ export function SearchBar({
 
   return (
     <View className="relative">
-      <View className="flex-row items-center gap-2.5 bg-[#121332] rounded-full px-1.5 py-1.5 border border-[#3B82F6]/30">
-        
-        <TextInput
-          className="flex-1 text-[#F8FAFC] text-[15px] font-sharetech"
-          placeholder="Where do you want to go?"
-          placeholderTextColor="#6B7280"
-          value={query}
-          onChangeText={setQuery}
-          onFocus={() => setShowSuggestions(true)}
-          onSubmitEditing={handleSearch}
-          returnKeyType="search"
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-        {query.length > 0 && (
-          <TouchableOpacity onPress={() => setQuery('')} className="p-1">
-            <Ionicons name="close-circle" size={20} color="#9CA3AF" />
-          </TouchableOpacity>
-        )}
-        <TouchableOpacity onPress={handleSearch} style={{width:46, height:46}} className="flex items-center justify-center bg-tics-amber/25 rounded-full">
-          <Ionicons name="search-outline" size={20} color="#3B82F6" />
-        </TouchableOpacity>
-      </View>
+      <SearchField
+        value={query}
+        onChangeText={setQuery}
+        onFocus={() => setShowSuggestions(true)}
+        onSubmit={handleSearch}
+        loading={loading}
+        placeholder="Where do you want to go?"
+      />
 
       {showSuggestions && (
         <View className="absolute top-full left-0 right-0 mt-2 bg-[#1a1b3a] rounded-2xl border border-white/10 shadow-xl z-50 max-h-[400]">

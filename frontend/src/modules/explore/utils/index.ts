@@ -88,7 +88,7 @@ export const DESTINATION_FALLBACK_IMAGE =
  */
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 export const DESTINATION_FALLBACK_ASSET: number = require(
-  '@/assets/images/destination-fallback.jpg'
+  '../../../../assets/images/destination-fallback.jpg'
 );
 
 /** Strings that look like URLs but are actually null/undefined artifacts. */

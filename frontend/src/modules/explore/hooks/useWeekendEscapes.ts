@@ -12,6 +12,8 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { ExploreEngine } from '@/src/modules/explore/services/ExploreEngine';
+import { FirestoreExploreRepository } from '@/src/modules/explore/services/firestore/FirestoreExploreRepository';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 import type { WeekendEscape, DestinationCoordinates } from '@/src/modules/explore/types';
 import { ExploreCacheService } from '@/src/modules/explore/services/ExploreCacheService';
 
@@ -63,6 +65,26 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
           }
         } catch {
           // cache miss is fine - proceed to network
+        }
+
+        // ── FIRESTORE MODE (this release) ────────────────────────────────────
+        // Weekend Escapes are derived from the Firestore dataset with LOCAL
+        // haversine distance. This is the "Weekend Escapes → View All" screen,
+        // so it must never fan out to Overpass / Google Places.
+        if (isExploreFirestoreMode()) {
+          const firestoreEscapes = await FirestoreExploreRepository.getWeekendEscapes(
+            { lat, lng },
+            { minKm: 5, maxKm: 300, limit: 20 }
+          );
+          if (requestId !== requestIdRef.current) return;
+          if (firestoreEscapes.length > 0) {
+            setEscapes(firestoreEscapes);
+            await ExploreCacheService.setCachedWeekendEscapes(firestoreEscapes, lat, lng);
+          }
+          console.log(
+            `[useWeekendEscapes] Firestore weekend escapes: ${firestoreEscapes.length}`
+          );
+          return;
         }
 
         // Fetch from engine (with timeout to prevent blocking)

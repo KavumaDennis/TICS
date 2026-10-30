@@ -20,6 +20,7 @@ import { NearMeScreen } from '@/src/modules/explore/screens/NearMeScreen';
 import { AIDiscoveryFeedScreen } from '@/src/modules/explore/screens/AIDiscoveryFeedScreen';
 import { WeekendEscapesScreen } from '@/src/modules/explore/screens/WeekendEscapesScreen';
 import { EventsScreen } from '@/src/modules/explore/screens/EventsScreen';
+import { logExploreDestinationNavigation } from '@/src/modules/explore/navigation/logExploreNavigation';
 
 /* ── Route Types ────────────────────────────────────────────────────────────── */
 
@@ -56,8 +57,10 @@ export function createExploreNavigationCallbacks(
       navigate({ name: 'Search', params: { initialQuery } }),
     onNavigateToCategory: (category: ExploreCategory) =>
       navigate({ name: 'Category', params: { category } }),
-    onNavigateToDestination: (destination: Destination) =>
-      navigate({ name: 'DestinationDetail', params: { destinationId: destination.id } }),
+    onNavigateToDestination: (destination: Destination) => {
+      logExploreDestinationNavigation(destination?.id, destination?.name);
+      navigate({ name: 'DestinationDetail', params: { destinationId: destination.id } });
+    },
     onNavigateToEvent: (eventId: string) =>
       navigate({ name: 'EventDetail', params: { eventId } }),
     onNavigateToJourneyFeed: () => navigate({ name: 'JourneyFeed' }),

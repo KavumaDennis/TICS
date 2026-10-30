@@ -134,6 +134,45 @@ export async function notifyDriverAssigned(
   });
 }
 
+/** New "Describe Your Trip" request sent to an operator. */
+export async function notifyOperatorTravelRequest(
+  operatorId: string,
+  travelerName: string,
+  destination: string,
+  requestId: string,
+): Promise<string> {
+  return createNotification({
+    userId: operatorId,
+    userType: 'operator',
+    type: 'travel_request',
+    title: 'New Trip Request',
+    message: `${travelerName} is looking for an operator for a trip to ${destination}. Review and respond to the request.`,
+    data: { requestId, destination, travelerName },
+    read: false,
+  });
+}
+
+/** Operator accepted or declined a traveler's trip request. */
+export async function notifyTravelerRequestResponse(
+  travelerId: string,
+  operatorName: string,
+  decision: 'accepted' | 'declined',
+  requestId: string,
+): Promise<string> {
+  return createNotification({
+    userId: travelerId,
+    userType: 'traveler',
+    type: 'travel_request_response',
+    title: decision === 'accepted' ? 'Request Accepted' : 'Request Declined',
+    message:
+      decision === 'accepted'
+        ? `${operatorName} responded to your trip request. Review their proposal.`
+        : `${operatorName} declined your trip request. You can try another operator.`,
+    data: { requestId, operatorName, decision },
+    read: false,
+  });
+}
+
 export async function notifyRideStarted(
   travelerId: string,
   destination: string,
@@ -332,6 +371,68 @@ export async function notifyDriverDestinationUpdated(
     title: 'Destination Updated',
     message: `${travelerName} has updated the destination to ${newDestination}.`,
     data: { tripId, travelerName, newDestination },
+    read: false,
+  });
+}
+
+/* ── Recovery plan notifications ─────────────────────────────────────────── */
+
+export async function notifyOperatorRecoveryPlan(input: {
+  operatorId: string;
+  travelerId: string;
+  tripId: string;
+  title: string;
+  severity: 'critical' | 'warning' | 'info';
+  /** True when this notification is about a superseding plan refresh. */
+  updated?: boolean;
+}): Promise<string> {
+  return createNotification({
+    userId: input.operatorId,
+    userType: 'operator',
+    type: 'recovery_plan',
+    title: input.updated ? 'Recovery Plan Updated' : 'Recovery Plan Generated',
+    message: input.updated
+      ? `${input.title} — the recovery plan for this trip was updated (severity: ${input.severity}).`
+      : `${input.title} — a recovery plan is ready for this trip (severity: ${input.severity}).`,
+    data: { tripId: input.tripId, travelerId: input.travelerId, severity: input.severity },
+    read: false,
+  });
+}
+
+export async function notifyOperatorRecoveryAssistance(input: {
+  operatorId: string | null | undefined;
+  travelerId: string;
+  tripId: string;
+  message?: string | null;
+}): Promise<void> {
+  if (!input.operatorId) return;
+  const note = input.message?.trim();
+  await createNotification({
+    userId: input.operatorId,
+    userType: 'operator',
+    type: 'recovery_assistance',
+    title: 'Assistance Requested',
+    message: note ? `Traveler: “${note}”` : 'The traveler requested assistance with a recovery plan.',
+    data: { tripId: input.tripId, travelerId: input.travelerId },
+    read: false,
+  });
+}
+
+export async function notifyTravelerRecoveryResponse(input: {
+  travelerId: string;
+  tripId: string;
+  note: string;
+  operatorName?: string | null;
+}): Promise<string> {
+  return createNotification({
+    userId: input.travelerId,
+    userType: 'traveler',
+    type: 'recovery_response',
+    title: 'Recovery Assistance Response',
+    message: input.operatorName
+      ? `${input.operatorName}: “${input.note.trim()}”`
+      : `Your operator responded: “${input.note.trim()}”`,
+    data: { tripId: input.tripId, operatorName: input.operatorName },
     read: false,
   });
 }

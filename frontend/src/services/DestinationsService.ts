@@ -42,6 +42,21 @@ export interface DestinationMetadata {
   lat: number;
   lng: number;
   updatedAt: Timestamp;
+
+  /* ── Explore release: images (Firebase Storage URLs) ─────────────────────── */
+  /**
+   * Primary curated image for the destination (Explore card + detail hero).
+   *
+   * `FirestoreExploreNormalizer` also accepts `images[]`, `imageUrl`, `image`,
+   * `photoUrl`, `photo`, `photos` and `gallery`, but `coverImage` + `images[]`
+   * is the canonical pair this release writes — see
+   * `frontend/scripts/curateDestinationImages.js`, which uploads each photo to
+   * `destination_images/{destinationId}/cover.jpg` and stores the resulting
+   * downloadable URL here.
+   */
+  coverImage?: string;
+  /** Gallery URLs (cover first). One image is valid; more is better. */
+  images?: string[];
 }
 
 export interface DestinationDocument {
@@ -128,6 +143,10 @@ export async function getDestinationsByCategories(
 /**
  * Bulk seed destinations into Firestore.
  * Useful for initial setup via admin tooling.
+ *
+ * The document id is the STABLE Explore destination id
+ * (`destinations/{countryCode}_{Name}`) — the same id every Explore card, View
+ * All screen, category screen and the Destination Detail screen use.
  */
 export async function seedDestinations(
   destinations: DestinationMetadata[]
@@ -135,7 +154,7 @@ export async function seedDestinations(
   const db = getFirebaseFirestore();
   const batch = destinations.map((dest) => {
     const ref = doc(db, 'destinations', `${dest.countryCode}_${dest.name.replace(/\s+/g, '_')}`);
-    return setDoc(ref, { ...dest, updatedAt: Timestamp.now() });
+    return setDoc(ref, { ...dest, updatedAt: Timestamp.now() }, { merge: true });
   });
   await Promise.all(batch);
 }

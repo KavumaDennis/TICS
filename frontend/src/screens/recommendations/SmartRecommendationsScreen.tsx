@@ -454,7 +454,8 @@ export default function SmartRecommendationsScreen() {
             <Pressable
               onPress={handleRefresh}
               disabled={refreshing}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(34,197,94,0.3)', backgroundColor: 'rgba(34,197,94,0.1)', paddingHorizontal: 20, paddingVertical: 12 }}
+              className='rounded-full p-5'
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20, borderWidth: 1, borderColor: 'rgba(34,197,94,0.3)', backgroundColor: 'rgba(34,197,94,0.1)',}}
             >
               {refreshing ? <ActivityIndicator size={14} color="#22C55E" /> : <Ionicons name="refresh" size={16} color="#22C55E" />}
               <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', fontSize: 13 }}>
@@ -468,7 +469,7 @@ export default function SmartRecommendationsScreen() {
       {/* Options Modal */}
       <Modal transparent visible={showOptions} animationType="fade">
         <View className="flex-1 bg-black/60 items-center justify-center px-2">
-          <View className="w-full bg-tics-bg2 rounded-4xl p-6 border border-[#96C7B3]/30">
+          <View className="w-full bg-tics-bg2 rounded-4xl p-6 border border-tics-navy2/30">
             <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-xl text-tics-red mb-2">
               Recommendations
             </SafeText>

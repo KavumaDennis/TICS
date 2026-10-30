@@ -16,7 +16,7 @@ import { ThemeProvider } from '@react-navigation/native';
 import { Stack } from 'expo-router';
 import { queryClient } from '@/src/modules/explore/utils/queryClient';
 import { StatusBar } from 'expo-status-bar';
-import { View, Text, ActivityIndicator, Platform } from "react-native";
+import { View, Text, ActivityIndicator, Platform, TouchableOpacity } from "react-native";
 import * as NavigationBar from "expo-navigation-bar";
 import 'react-native-reanimated';
 import '../src/nativewind';
@@ -42,6 +42,42 @@ import { useRatingStore } from '@/src/store/ratingStore';
 import { useTransportStore } from '@/src/store/transportStore';
 import AIHubTab from '@/src/components/AIHubButton';
 import AIHubBottomSheet from '@/src/components/AIHubBottomSheet';
+
+/**
+ * Run a listener start/stop function without letting a synchronous throw
+ * escape. These run inside the ROOT layout's effects — an uncaught error
+ * here unmounts the entire app, which on restart lands on the index route
+ * and redirects to /home (the "app refreshed back to home" symptom).
+ */
+function safeListener(label: string, fn: () => void) {
+  try {
+    fn();
+  } catch (err) {
+    console.warn(`[ROOT] ${label} failed:`, err);
+  }
+}
+
+/**
+ * Expo Router error boundary — catches render/lifecycle errors in any route
+ * below the root layout and shows a recoverable screen instead of letting the
+ * whole app crash and restart at Home.
+ */
+export function ErrorBoundary({ error, reset }: { error: Error; reset: () => void }) {
+  return (
+    <View className="flex-1 items-center justify-center p-8" style={{ backgroundColor: '#0a0b1e' }}>
+      <Text className="text-lg font-sharetech text-white mb-2">Something went wrong</Text>
+      <Text className="text-sm font-sharetech text-gray-400 text-center mb-6" numberOfLines={4}>
+        {error?.message || 'An unexpected error occurred.'}
+      </Text>
+      <TouchableOpacity
+        onPress={reset}
+        className="bg-tics-amber/35 border border-tics-amber/20 rounded-full px-8 py-4"
+      >
+        <Text className="text-white font-sharetech">Try Again</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}
 
 export default function RootLayout() {
   const [fontsLoaded] = useFonts({
@@ -124,33 +160,33 @@ export default function RootLayout() {
   // Auth-level listeners (start/stop on uid change)
   useEffect(() => {
     if (!uid) {
-      stopTripsListener();
-      stopUserAlertsListener();
-      stopUserDoc();
-      stopSaved();
+      safeListener('stopTripsListener', stopTripsListener);
+      safeListener('stopUserAlertsListener', stopUserAlertsListener);
+      safeListener('stopUserDoc', stopUserDoc);
+      safeListener('stopSaved', stopSaved);
       activeTripListeners.current.forEach((id) => {
-        stopAlertsListener(id);
-        stopRecsListener(id);
-        stopWeather(id);
-        stopFlight(id);
-        stopMobility(id);
-        stopTransport(id);
+        safeListener(`stopAlertsListener(${id})`, () => stopAlertsListener(id));
+        safeListener(`stopRecsListener(${id})`, () => stopRecsListener(id));
+        safeListener(`stopWeather(${id})`, () => stopWeather(id));
+        safeListener(`stopFlight(${id})`, () => stopFlight(id));
+        safeListener(`stopMobility(${id})`, () => stopMobility(id));
+        safeListener(`stopTransport(${id})`, () => stopTransport(id));
       });
       activeTripListeners.current.clear();
       return;
     }
 
-    startTripsListener(uid);
-    startUserAlertsListener(uid);
-    startUserDoc(uid);
-    startSaved(uid);
+    safeListener('startTripsListener', () => startTripsListener(uid));
+    safeListener('startUserAlertsListener', () => startUserAlertsListener(uid));
+    safeListener('startUserDoc', () => startUserDoc(uid));
+    safeListener('startSaved', () => startSaved(uid));
     loadRatings(uid).catch(() => { });
 
     return () => {
-      stopTripsListener();
-      stopUserAlertsListener();
-      stopUserDoc();
-      stopSaved();
+      safeListener('stopTripsListener', stopTripsListener);
+      safeListener('stopUserAlertsListener', stopUserAlertsListener);
+      safeListener('stopUserDoc', stopUserDoc);
+      safeListener('stopSaved', stopSaved);
     };
   }, [uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -166,12 +202,15 @@ export default function RootLayout() {
     // Start listeners for newly added trips
     currentIds.forEach((id) => {
       if (!activeTripListeners.current.has(id)) {
-        startAlertsListener(uid, id);
-        startRecsListener(uid, id);
-        startWeather(id);
-        startFlight(id);
-        startMobility(id);
-        startTransport(id);
+        // Each listener is guarded individually: a throw from one store's
+        // start function (e.g. malformed trip fields) must not crash the root
+        // layout effect — that unmounts the whole app and restarts it at Home.
+        safeListener(`startAlertsListener(${id})`, () => startAlertsListener(uid, id));
+        safeListener(`startRecsListener(${id})`, () => startRecsListener(uid, id));
+        safeListener(`startWeather(${id})`, () => startWeather(id));
+        safeListener(`startFlight(${id})`, () => startFlight(id));
+        safeListener(`startMobility(${id})`, () => startMobility(id));
+        safeListener(`startTransport(${id})`, () => startTransport(id));
         activeTripListeners.current.add(id);
       }
     });
@@ -179,12 +218,12 @@ export default function RootLayout() {
     // Stop listeners for removed trips
     activeTripListeners.current.forEach((id) => {
       if (!currentIds.has(id)) {
-        stopAlertsListener(id);
-        stopRecsListener(id);
-        stopWeather(id);
-        stopFlight(id);
-        stopMobility(id);
-        stopTransport(id);
+        safeListener(`stopAlertsListener(${id})`, () => stopAlertsListener(id));
+        safeListener(`stopRecsListener(${id})`, () => stopRecsListener(id));
+        safeListener(`stopWeather(${id})`, () => stopWeather(id));
+        safeListener(`stopFlight(${id})`, () => stopFlight(id));
+        safeListener(`stopMobility(${id})`, () => stopMobility(id));
+        safeListener(`stopTransport(${id})`, () => stopTransport(id));
         activeTripListeners.current.delete(id);
       }
     });

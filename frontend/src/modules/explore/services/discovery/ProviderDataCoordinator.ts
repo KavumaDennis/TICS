@@ -16,7 +16,7 @@
  */
 
 import type { NearbyItem } from '@/src/modules/explore/types';
-import { GooglePlacesProvider, googlePlacesAvailable } from './providers';
+import { GooglePlacesProvider, googlePlacesAvailable, openStreetMapAvailable } from './providers';
 import { DestinationAggregator } from './DestinationAggregator';
 import type { TICSDestination } from './providers';
 
@@ -145,6 +145,12 @@ export const ProviderDataCoordinator = {
     lng: number,
     radiusKm: number = 100
   ): Promise<OpenStreetMapProviderResult> {
+    // ── RELEASE GUARD ────────────────────────────────────────────────────────
+    // OpenStreetMap is DISABLED in Firestore mode. Return an empty result
+    // WITHOUT touching the aggregator so no provider request is ever issued.
+    if (!openStreetMapAvailable()) {
+      return { places: [], provider: 'openstreetmap', fetchedAt: Date.now() };
+    }
     const key = buildKey(lat, lng, radiusKm);
     return coalesceRequest(
       osmCache,

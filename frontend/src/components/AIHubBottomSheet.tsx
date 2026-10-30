@@ -88,7 +88,7 @@ function SuggestionPill({ text, onPress }: { text: string; onPress: () => void }
   return (
     <Pressable
       onPress={onPress}
-      className="rounded-full bg-tics-amber/15 border border-tics-amber/20 px-4 py-2 active:opacity-70"
+      className="rounded-full bg-tics-amber/15 border border-tics-amber/20 px-4 py-4 active:opacity-70"
     >
       <SafeText className='text-tics-muted' style={{ fontFamily: 'ShareTech_400Regular', fontSize: 11 }}>
         {text}

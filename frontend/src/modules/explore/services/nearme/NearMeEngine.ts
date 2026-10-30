@@ -159,8 +159,17 @@ class FilterEngine {
   ): NearbyPlace[] {
     let filtered = [...places];
 
-    // Distance filter
-    if (filters.maxDistance < NEARBY_CONFIG.MAX_RADIUS_KM) {
+    // Distance filter — same guard as the boolean filters below: only applied
+    // when at least one place satisfies it. The Firestore dataset is globally
+    // sparse and getNearby() may legitimately serve the NEAREST destinations
+    // beyond maxDistance when nothing is inside the radius; filtering those
+    // out here would silently blank Near Me (the "no places found" regression).
+    // When destinations DO exist within maxDistance, they narrow the list as
+    // before — genuinely close places always win.
+    if (
+      filters.maxDistance < NEARBY_CONFIG.MAX_RADIUS_KM &&
+      filtered.some((p) => p.distance <= filters.maxDistance)
+    ) {
       filtered = filtered.filter(p => p.distance <= filters.maxDistance);
     }
 
@@ -278,7 +287,16 @@ class CacheEngine {
       
       if (cached) {
         const cachedResult = cached as unknown as NearMeResult;
-        
+
+        // An EMPTY cached result is treated as a miss. The pre-fix Near Me
+        // pipeline could cache a zero-place result (radius/filter blanking);
+        // replaying it for the full 30min TTL would keep the screen empty
+        // after the fix — always refetch instead.
+        if (!cachedResult.places || cachedResult.places.length === 0) {
+          console.log('[DEBUG] Cached result has no places — treating as cache miss');
+          return null;
+        }
+
         // Verify cache key matches (category-specific)
         if (cachedResult.cacheKey !== cacheKey) {
           console.log('[DEBUG] Cache key mismatch:', cachedResult.cacheKey, '!==', cacheKey);

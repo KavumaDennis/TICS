@@ -3,20 +3,31 @@
  * ─────────────────────────────────────────────────────────────────────────────
  * Central provider configuration for TICS destination discovery.
  *
- * Google Places is now an OPTIONAL enrichment provider, never a required
- * dependency. OSM is the primary discovery source.
+ * RELEASE MODE (see src/modules/explore/config/exploreConfig.ts):
+ *   Firestore     = PRIMARY AND AUTHORITATIVE EXPLORE SOURCE
+ *   Google Places = DISABLED
+ *   OpenStreetMap = DISABLED
  *
- * Env controls:
- *   TICS_ENABLE_GOOGLE_PLACES   - when "false" or "0", zero Google Places
- *                                 requests are ever issued and the provider
- *                                 reports itself unavailable.
- *   EXPO_PUBLIC_GOOGLE_PLACES_API_KEY - when missing, Google Places is treated
- *                                 as disabled even if the flag is unset.
+ * Every helper below resolves to `false` in Firestore mode, so no Google Places
+ * or Overpass/Nominatim request can be issued — regardless of which module asks.
+ *
+ * Env controls (all optional; Firestore mode wins):
+ *   TICS_ENABLE_GOOGLE_PLACES / EXPO_PUBLIC_TICS_ENABLE_GOOGLE_PLACES
+ *   EXPO_PUBLIC_TICS_ENABLE_OPENSTREETMAP / TICS_ENABLE_OPENSTREETMAP
+ *   EXPO_PUBLIC_TICS_EXPLORE_DATA_SOURCE=firestore|providers
  *
  * Google Maps (map rendering) is tracked separately and intentionally NOT
  * gated by the Places flag so that map rendering keeps working.
  * ─────────────────────────────────────────────────────────────────────────────
  */
+
+import {
+  isExploreFirestoreMode,
+  isGooglePlacesExploreEnabled,
+  isOpenStreetMapEnabled,
+  logExploreSourceConfig,
+} from '@/src/modules/explore/config/exploreConfig';
+
 
 const FALSE_VALUES = new Set(['false', '0', 'no', 'off']);
 const TRUE_VALUES = new Set(['true', '1', 'yes', 'on']);
@@ -34,6 +45,7 @@ function explicitFlag(): boolean | undefined {
 }
 
 let loggedDisabled = false;
+let loggedOsmDisabled = false;
 
 /**
  * Google Places is OPT-IN. It resolves to false unless the developer
@@ -45,11 +57,14 @@ let loggedDisabled = false;
 export function isGooglePlacesEnabled(): boolean {
   const flag = explicitFlag();
   const key = process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY;
-  const enabled = flag === true && Boolean(key);
+  const enabled = flag === true && Boolean(key) && isGooglePlacesExploreEnabled();
 
   if (!enabled && !loggedDisabled) {
     loggedDisabled = true;
     console.log('[DestinationProviders] Google Places: DISABLED');
+    if (isExploreFirestoreMode()) {
+      logExploreSourceConfig();
+    }
   }
   return enabled;
 }
@@ -67,6 +82,26 @@ export function googlePlacesAvailable(): boolean {
 }
 
 /**
+ * OpenStreetMap (Overpass + Nominatim) availability.
+ *
+ * DISABLED in Firestore mode: every OSM entry point (provider, aggregator,
+ * coordinator, search) short-circuits before any network request is made.
+ */
+export function openStreetMapAvailable(): boolean {
+  try {
+    const enabled = isOpenStreetMapEnabled();
+    if (!enabled && !loggedOsmDisabled) {
+      loggedOsmDisabled = true;
+      console.log('[DestinationProviders] OpenStreetMap: DISABLED');
+    }
+    return enabled;
+  } catch {
+    return false;
+  }
+}
+
+
+/**
  * Google Maps is used only for rendering maps inside the UI (not for data).
  * It is kept independent of the Places flag by design.
  */
@@ -76,11 +111,13 @@ export function isGoogleMapsEnabled(): boolean {
 }
 
 /** Human-readable provider configuration for startup / diagnostic logging. */
-export function getProviderConfigSummary(): Record<string, boolean> {
+export function getProviderConfigSummary(): Record<string, boolean | string> {
   return {
-    openstreetmap: true,
-    geonames: Boolean(process.env.EXPO_PUBLIC_GEONAMES_USERNAME),
-    wikidata: true,
+    mode: isExploreFirestoreMode() ? 'firestore' : 'providers',
+    openstreetmap: openStreetMapAvailable(),
+    geonames:
+      Boolean(process.env.EXPO_PUBLIC_GEONAMES_USERNAME) && !isExploreFirestoreMode(),
+    wikidata: !isExploreFirestoreMode(),
     firestore: true,
     google_places: googlePlacesAvailable(),
     google_maps: isGoogleMapsEnabled(),

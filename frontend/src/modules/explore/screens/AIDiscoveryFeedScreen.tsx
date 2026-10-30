@@ -3,11 +3,12 @@
  * Shows personalized discovery sections from the AI engine.
  */
 import React, { useCallback } from 'react';
-import { View, ScrollView, TouchableOpacity, Image, Pressable, RefreshControl, ActivityIndicator } from 'react-native';
+import { View, ScrollView, TouchableOpacity, Pressable, RefreshControl, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { useAIDiscoveryFeed } from '@/src/modules/explore/hooks/useAIDiscoveryFeed';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import type { AIRecommendation, DiscoverySection } from '@/src/modules/explore/services/ai-discovery/types';
 
 interface Props { userLocation?: { lat: number; lng: number }; }
@@ -19,13 +20,11 @@ function RecCard({ rec, section, onPress, onSave, onDismiss }: {
   return (
     <Pressable onPress={onPress} className="rounded-3xl border border-white/[0.02] bg-white/[0.04] overflow-hidden active:opacity-80 mb-3">
       <View className="flex-row">
-        {rec.imageUrl ? (
-          <Image source={{ uri: rec.imageUrl }} className="w-24" style={{ minHeight: 110 }} />
-        ) : (
-          <View className="w-24 min-h-[110px] bg-tics-amber/10 items-center justify-center">
-            <Ionicons name="compass" size={24} color="#F59E0B" />
-          </View>
-        )}
+        <FallbackImage
+          uri={rec.imageUrl}
+          style={{ width: 96, height: 110 }}
+          resizeMode="cover"
+        />
         <View className="flex-1 p-2">
           <View className="flex-row items-center gap-2 mb-1">
             <View className="bg-tics-blue/10 rounded-md px-2 py-0.5">

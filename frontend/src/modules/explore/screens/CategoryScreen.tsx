@@ -26,6 +26,7 @@ import { SectionHeader } from '@/src/modules/explore/components/SectionHeader';
 import { ExploreScreenSkeleton } from '@/src/modules/explore/components/LoadingSkeleton';
 import { DestinationCache } from '@/src/modules/explore/services/discovery/DestinationCache';
 import { categoryMatchesKeywords } from '@/src/modules/explore/services/discovery/CategoryDiscoveryEngine';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 import type { ExploreCategory, Destination, Event } from '@/src/modules/explore/types';
 import { SafeText } from '@/src/components/responsive/SafeText';
 
@@ -112,7 +113,11 @@ export function CategoryScreen({
       // discover() run cached, so most categories start thin or empty. When
       // the merged result is thin, query OSM live around the user's real
       // location and keep the places that actually belong to this category.
-      if (combined.length < 5) {
+      //
+      // RELEASE GUARD — Firestore mode: NO live OSM fetch. The Firestore
+      // dataset is the complete category source, so a thin category simply
+      // shows what Firestore has (it never fans out to Overpass/Places).
+      if (combined.length < 5 && !isExploreFirestoreMode()) {
         try {
           const pos = await getCurrentPosition();
           if (pos) {

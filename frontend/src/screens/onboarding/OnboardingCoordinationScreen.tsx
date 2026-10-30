@@ -10,9 +10,14 @@ export default function OnboardingCoordinationScreen() {
   const router = useRouter();
   const completeOnboarding = useAppStore((s) => s.completeOnboarding);
 
-  async function onGetStarted() {
-    await completeOnboarding();
+  function onGetStarted() {
+    completeOnboarding().catch(() => {});
     router.replace('/auth/register' as any);
+  }
+
+  function onLogin() {
+    completeOnboarding().catch(() => {});
+    router.replace('/auth/login' as any);
   }
 
   return (
@@ -28,7 +33,7 @@ export default function OnboardingCoordinationScreen() {
       primaryLabel="Create an Account"
       onPrimary={onGetStarted}
       secondaryLabel="Log In"
-      onSecondary={() => router.replace('/auth/login' as any)}
+      onSecondary={onLogin}
       backgroundImage={require('../../../assets/images/slide5.jpg')}
       contextCards={
         <View className="gap-3 mt-2">

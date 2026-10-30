@@ -104,3 +104,86 @@ export interface RecommendationDoc {
   payload?: Record<string, any>;
   createdAt?: any;
 }
+
+/**
+ * Traveler "Describe Your Trip" request (collection: travelRequests).
+ * Created by the mobile app, responded to by the operator portal.
+ * Must stay in sync with frontend/src/firebase/travelRequestTypes.ts.
+ */
+export interface TravelRequest {
+  id: string;
+  travelerId: string;
+  travelerName?: string | null;
+  operatorId: string;
+  operatorName?: string;
+  tripId?: string | null;
+  destination: string;
+  destinationCountry?: string;
+  destinationId?: string | null;
+  departureDate: string;
+  returnDate?: string | null;
+  travelers: number;
+  tripType: string;
+  services: string[];
+  otherServiceDetails?: string;
+  budgetMin?: number | null;
+  budgetMax?: number | null;
+  currency?: string | null;
+  notes?: string;
+  status: 'pending' | 'accepted' | 'confirmed' | 'declined' | 'cancelled';
+  operatorResponse?: { decision: 'accepted' | 'declined'; message?: string | null; respondedAt: any } | null;
+  createdAt: any;
+  updatedAt?: any;
+}
+
+/**
+ * Traveler trip recovery plan (collection: recoveryPlans, doc id = tripId).
+ * Created by the mobile app from monitoring signals; the operator portal can
+ * only add an operatorResponse note — plan status/actions are traveler-owned.
+ * Must stay in sync with frontend/src/firebase/lastMileTypes.ts.
+ */
+export interface RecoveryPlanDoc {
+  id?: string;
+  tripId: string;
+  travelerId: string;
+  operatorId: string | null;
+  disruption: {
+    type: string;
+    severity: 'critical' | 'warning' | 'info';
+    title: string;
+    message: string;
+    detectedAt: string;
+    basis: 'verified' | 'estimate' | 'suggestion';
+    details?: Record<string, any>;
+  };
+  actions: Array<{
+    id: string;
+    label: string;
+    description: string;
+    target: string;
+    completed: boolean;
+    icon?: string;
+    basis: 'verified' | 'estimate' | 'suggestion';
+    estimatedMinutes: number | null;
+    estimatedCost: string | null;
+    feasibility: 'high' | 'medium' | 'low';
+  }>;
+  newETA: string | null;
+  summary: string;
+  status: 'active' | 'accepted' | 'completed' | 'dismissed' | 'assistance_requested';
+  assistanceMessage?: string | null;
+  operatorResponse?: { note: string; respondedAt: any } | null;
+  /** Prior plan generations, oldest first — appended on every plan refresh. */
+  history?: Array<{
+    disruption: RecoveryPlanDoc['disruption'];
+    actions: RecoveryPlanDoc['actions'];
+    newETA: string | null;
+    summary: string;
+    status: 'active' | 'accepted' | 'completed' | 'dismissed' | 'assistance_requested';
+    assistanceMessage?: string | null;
+    operatorResponse?: { note: string; respondedAt: any } | null;
+    archivedAt: any;
+  }>;
+  createdAt?: any;
+  updatedAt?: any;
+}

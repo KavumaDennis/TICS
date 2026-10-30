@@ -11,7 +11,11 @@ const RESTCOUNTRIES_API_KEY = process.env.EXPO_PUBLIC_RESTCOUNTRIES_API_KEY || '
 
 export interface DestinationInsight {
   countryName: string;
+  /** ISO 3166-1 alpha-2 code — required to coordinate a journey. */
+  countryCode: string;
   capital: string;
+  /** Capital coordinates from REST Countries (null when the API omits them). */
+  coordinates: { lat: number; lng: number } | null;
   flagUrl: string;
   flagEmoji: string;
   population: number;
@@ -36,7 +40,7 @@ export async function fetchDestinationInsights(
   try {
     // Step 1: Get country data from REST Countries API v5
     const countryResponse = await fetch(
-      `https://api.restcountries.com/countries/v5/names.common/${encodeURIComponent(query)}?fields=name,capital,flags,population,region,languages,currencies,timezones`,
+      `https://api.restcountries.com/countries/v5/names.common/${encodeURIComponent(query)}?fields=name,codes,capital,capitalInfo,latlng,flags,population,region,languages,currencies,timezones`,
       {
         headers: {
           'Authorization': `Bearer ${RESTCOUNTRIES_API_KEY}`,
@@ -51,7 +55,7 @@ export async function fetchDestinationInsights(
     if (!countryResponse.ok) {
       // Try searching by capital instead
       const capitalResponse = await fetch(
-        `https://api.restcountries.com/countries/v5/capitals/${encodeURIComponent(query)}?fields=name,capital,flags,population,region,languages,currencies,timezones`,
+        `https://api.restcountries.com/countries/v5/capitals/${encodeURIComponent(query)}?fields=name,codes,capital,capitalInfo,latlng,flags,population,region,languages,currencies,timezones`,
         {
           headers: {
             'Authorization': `Bearer ${RESTCOUNTRIES_API_KEY}`,
@@ -78,11 +82,29 @@ export async function fetchDestinationInsights(
 async function buildInsight(country: any): Promise<DestinationInsight> {
   // API v5 returns nested structure: names.common, capitals[0].name, etc.
   const countryName = country.names?.common || country.name?.common || 'Unknown';
+  // v5 exposes `codes.alpha_2`, v3 exposed `cca2` — read both.
+  const countryCode = (
+    country.codes?.alpha_2 ||
+    country.cca2 ||
+    country.codes?.alpha2 ||
+    ''
+  ).toUpperCase();
   const capital = country.capitals?.[0]?.name || country.capital?.[0] || 'N/A';
   const flagUrl = country.flags?.png || country.flag?.url_png || '';
   const flagEmoji = country.flags?.emoji || country.flag?.emoji || '';
   const population = country.population || 0;
   const region = country.region || 'N/A';
+
+  // Capital coordinates — never fabricated; null when the API omits them.
+  const rawCoords =
+    country.capitalInfo?.latlng ||
+    country.capitalInfo?.[0]?.latlng ||
+    country.latlng ||
+    null;
+  const coordinates =
+    Array.isArray(rawCoords) && rawCoords.length === 2 && rawCoords.every((n) => typeof n === 'number')
+      ? { lat: rawCoords[0], lng: rawCoords[1] }
+      : null;
   
   // Languages is an array of objects in v5: [{name: "English", ...}, ...]
   const languages = country.languages
@@ -129,7 +151,9 @@ async function buildInsight(country: any): Promise<DestinationInsight> {
 
   return {
     countryName,
+    countryCode,
     capital,
+    coordinates,
     flagUrl,
     flagEmoji,
     population,

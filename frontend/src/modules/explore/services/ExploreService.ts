@@ -36,6 +36,9 @@ import {
 } from '@/src/modules/explore/constants';
 import { EventsProvider } from '@/src/modules/explore/services/discovery/EventsProvider';
 import { getDestinationPrimaryImage, resolveDestinationImage } from '@/src/modules/explore/utils';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
+import { FirestoreExploreRepository } from '@/src/modules/explore/services/firestore/FirestoreExploreRepository';
+import { matchesCategorySlug } from '@/src/modules/explore/services/discovery/categoryMatching';
 import type {
   ExploreCategory,
   Destination,
@@ -161,7 +164,18 @@ function normalizeDestinationDoc(id: string, data: Record<string, any>): Destina
 
 /**
  * Load paginated destinations with optional category filter.
- * Uses simple queries where possible + client-side sorting/filtering.
+ *
+ * FIRESTORE MODE (this release): every destination read is served from the ONE
+ * canonical Firestore dataset (`destinations` collection) through
+ * FirestoreExploreRepository — cache-first, then background refresh. This means:
+ *   • one dataset load, locally derived sections (no per-screen queries)
+ *   • the normalized `ExploreDestination` model (coverImage / imageUrls /
+ *     rawCategories) so cards, View All and the detail screen agree
+ *   • the shared `matchesCategorySlug` predicate for category membership
+ *   • NO Google Places / OSM request, ever.
+ *
+ * `cursor` is an opaque offset into the already-loaded dataset, so "View All"
+ * screens page locally instead of hitting the network again.
  */
 async function loadDestinations(options?: {
   category?: string;
@@ -171,6 +185,38 @@ async function loadDestinations(options?: {
   trending?: boolean;
 }): Promise<PaginatedResponse<Destination>> {
   const pageSize = options?.pageSize ?? PAGINATION.DEFAULT_PAGE_SIZE;
+
+  if (isExploreFirestoreMode()) {
+    try {
+      const all = await FirestoreExploreRepository.getAllDestinations();
+      let pool: Destination[] = all.filter((d) => d.active !== false);
+      if (pool.length === 0) pool = all;
+
+      if (options?.featured) pool = pool.filter((d) => d.featured === true);
+      if (options?.trending) pool = pool.filter((d) => d.trending === true);
+      if (options?.category) {
+        pool = pool.filter((d) =>
+          matchesCategorySlug(d as unknown as Record<string, any>, options.category!)
+        );
+      }
+
+      const sorted = [...pool].sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0));
+      const offset = parseCursorOffset(options?.cursor);
+      const sliced = sorted.slice(offset, offset + pageSize);
+      const hasMore = sorted.length > offset + sliced.length;
+
+      return {
+        data: sliced,
+        total: sorted.length,
+        hasMore,
+        lastCursor: hasMore ? String(offset + sliced.length) : null,
+      };
+    } catch (err) {
+      console.error('[ExploreService] loadDestinations (Firestore) error:', err);
+      return { data: [], total: 0, hasMore: false, lastCursor: null };
+    }
+  }
+
   try {
     // Use simple query without composite index requirement
     // Fetch extra for client-side filtering
@@ -192,11 +238,9 @@ async function loadDestinations(options?: {
       destinations = destinations.filter((d) => d.trending === true);
     }
     if (options?.category) {
-      const categoryLower = options.category.toLowerCase();
-      destinations = destinations.filter((d) => {
-        const cats = (d.categories || []).map((c: string) => c.toLowerCase());
-        return cats.some((c: string) => c.includes(categoryLower) || categoryLower.includes(c));
-      });
+      destinations = destinations.filter((d) =>
+        matchesCategorySlug(d as unknown as Record<string, any>, options.category!)
+      );
     }
 
     // Client-side sorting by popularity
@@ -218,12 +262,48 @@ async function loadDestinations(options?: {
   }
 }
 
+/** Opaque local-pagination cursor: "12" → offset 12 (Firestore mode). */
+function parseCursorOffset(cursor?: string | null): number {
+  if (!cursor) return 0;
+  const n = Number.parseInt(String(cursor), 10);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 /**
  * Get full destination details by ID.
+ *
+ * FIRESTORE MODE: the id is the stable Firestore document id
+ * (`destinations/{id}`) — exactly the id every card in every section carries —
+ * so the detail screen always resolves the full canonical document.
  */
 async function getDestinationById(
   destinationId: string
 ): Promise<ServiceResponse<Destination>> {
+  if (!destinationId) {
+    return { data: null, loading: false, error: 'Destination not found' };
+  }
+
+  if (isExploreFirestoreMode()) {
+    try {
+      console.log(`[DestinationDetail]\nLoading Firestore destination:\nid=${destinationId}`);
+      const destination = await FirestoreExploreRepository.getDestinationById(destinationId);
+      if (!destination) {
+        console.warn(`[DestinationDetail] Firestore document not found: id=${destinationId}`);
+        return { data: null, loading: false, error: 'Destination not found' };
+      }
+      console.log(
+        '[DestinationDetail]\nLoaded:\n' +
+          `name=${destination.name}\n` +
+          `images=${destination.imageUrls?.length ?? 0}\n` +
+          `categories=${destination.categories?.length ?? 0}`
+      );
+      return { data: destination, loading: false, error: null };
+    } catch (err) {
+      console.error('[ExploreService] getDestinationById (Firestore) error:', err);
+      return { data: null, loading: false, error: 'Failed to load destination' };
+    }
+  }
+
   try {
     const d = await getDoc(docRef(FIRESTORE_COLLECTIONS.DESTINATIONS, destinationId));
     if (!d.exists()) {
@@ -242,35 +322,109 @@ async function getDestinationById(
 
 /**
  * Load trending destinations.
+ * FIRESTORE MODE: derived from the Firestore dataset (trending flag → featured →
+ * rating/reviews/signals) — never a provider request.
  */
 async function loadTrendingDestinations(): Promise<ServiceResponse<Destination[]>> {
+  if (isExploreFirestoreMode()) {
+    try {
+      const data = await FirestoreExploreRepository.getTrendingDestinations(
+        PAGINATION.TRENDING_LIMIT
+      );
+      return {
+        data,
+        loading: false,
+        error: data.length ? null : 'No trending destinations',
+      };
+    } catch (err) {
+      console.error('[ExploreService] loadTrendingDestinations (Firestore) error:', err);
+    }
+  }
   const result = await loadDestinations({ trending: true, pageSize: PAGINATION.TRENDING_LIMIT });
   return { data: result.data, loading: false, error: result.data.length ? null : 'No trending destinations' };
 }
 
 /**
  * Load popular destinations.
+ * FIRESTORE MODE: derived from the Firestore dataset (popularityScore → rating →
+ * reviewCount → description depth), location-independent.
  */
 async function loadPopularDestinations(): Promise<ServiceResponse<Destination[]>> {
+  if (isExploreFirestoreMode()) {
+    try {
+      const data = await FirestoreExploreRepository.getPopularDestinations(
+        PAGINATION.POPULAR_LIMIT
+      );
+      return {
+        data,
+        loading: false,
+        error: data.length ? null : 'No popular destinations',
+      };
+    } catch (err) {
+      console.error('[ExploreService] loadPopularDestinations (Firestore) error:', err);
+    }
+  }
   const result = await loadDestinations({ pageSize: PAGINATION.POPULAR_LIMIT });
   return { data: result.data, loading: false, error: result.data.length ? null : 'No popular destinations' };
 }
 
 /**
  * Load featured destinations.
+ * FIRESTORE MODE: `featured` flag from the Firestore dataset; if the curation
+ * flag is not set yet, fall back to the trending derivation so the section never
+ * renders empty.
  */
 async function loadFeaturedDestinations(): Promise<ServiceResponse<Destination[]>> {
+  if (isExploreFirestoreMode()) {
+    try {
+      const all = await FirestoreExploreRepository.getAllDestinations();
+      const featured = all
+        .filter((d) => d.featured === true)
+        .slice(0, PAGINATION.FEATURED_LIMIT);
+      const data = featured.length
+        ? featured
+        : await FirestoreExploreRepository.getTrendingDestinations(PAGINATION.FEATURED_LIMIT);
+      return { data, loading: false, error: data.length ? null : 'No featured destinations' };
+    } catch (err) {
+      console.error('[ExploreService] loadFeaturedDestinations (Firestore) error:', err);
+    }
+  }
   const result = await loadDestinations({ featured: true, pageSize: PAGINATION.FEATURED_LIMIT });
   return { data: result.data, loading: false, error: result.data.length ? null : 'No featured destinations' };
 }
 
 /**
- * Load destinations by category.
+ * Load destinations by category — the Category screen AND its View All screen.
+ *
+ * FIRESTORE MODE: the Firestore dataset is filtered locally with the shared
+ * category predicate. Tapping "Beaches"/"Wildlife"/… therefore never triggers a
+ * Google Places or OSM request; "View All" pages over the same dataset.
  */
 async function loadDestinationsByCategory(
   categorySlug: string,
   cursor?: string
 ): Promise<PaginatedResponse<Destination>> {
+  if (isExploreFirestoreMode()) {
+    const pageSize = PAGINATION.DEFAULT_PAGE_SIZE;
+    try {
+      const all = await FirestoreExploreRepository.getDestinationsByCategory(categorySlug);
+      const offset = parseCursorOffset(cursor);
+      const sliced = all.slice(offset, offset + pageSize);
+      const hasMore = all.length > offset + sliced.length;
+      console.log(
+        `[ExploreNavigation] Category "${categorySlug}" → ${all.length} Firestore destinations (showing ${sliced.length})`
+      );
+      return {
+        data: sliced,
+        total: all.length,
+        hasMore,
+        lastCursor: hasMore ? String(offset + sliced.length) : null,
+      };
+    } catch (err) {
+      console.error('[ExploreService] loadDestinationsByCategory (Firestore) error:', err);
+      return { data: [], total: 0, hasMore: false, lastCursor: null };
+    }
+  }
   return loadDestinations({ category: categorySlug, cursor });
 }
 

@@ -147,6 +147,56 @@ export interface Destination {
   updatedAt: Date;
 }
 
+/* ── Firestore Explore Destination Model ────────────────────────────────────── */
+
+/**
+ * NORMALIZED EXPLORE DESTINATION
+ *
+ * This is the single canonical shape every Explore screen consumes. It EXTENDS
+ * the existing project `Destination` model (so no screen has to change shape)
+ * with the extra Firestore fields required by the Explore release:
+ *
+ *   Firestore `destinations/{id}`
+ *        ↓  FirestoreExploreNormalizer
+ *   ExploreDestination
+ *        ↓  FirestoreExploreRepository
+ *   Trending / Popular / Weekend / Categories / View All / Detail / Search
+ *
+ * `id` is ALWAYS the stable Firestore document id, so the same destination
+ * keeps the same id in every section and in the Destination Detail screen.
+ */
+export interface ExploreDestination extends Destination {
+  /** Every Explore record is sourced from Firestore in this release. */
+  source: 'firestore';
+  /** Stable Firestore document id (`destinations/{firestoreId}`). */
+  firestoreId: string;
+
+  /** Normalized cover image (first valid entry of images[]) when available. */
+  coverImage?: string;
+  /** Normalized, validated gallery URLs (cover first). */
+  imageUrls?: string[];
+  /** All categories exactly as stored in Firestore (raw casing). */
+  rawCategories?: string[];
+
+  shortDescription?: string;
+  region?: string;
+  primaryCategory?: string;
+  latitude?: number;
+  longitude?: number;
+
+  address?: string;
+  openingHours?: unknown;
+  entryFee?: unknown;
+
+  /** Curated editorial lists. */
+  highlights?: string[];
+  activities?: string[];
+
+  /** Firestore ranking signals. */
+  popularityScore?: number;
+  featuredRank?: number;
+}
+
 /* ── Event Types ────────────────────────────────────────────────────────────── */
 
 export interface EventVenue {
@@ -293,6 +343,8 @@ export interface NearbyItem {
   description: string;
   imageUrl: string;
   coordinates: DestinationCoordinates;
+  country?: string;
+  countryCode?: string;
   distance: number;
   rating: number;
   reviewCount: number;

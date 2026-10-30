@@ -367,11 +367,7 @@ export default function DashboardScreen() {
         color: '#F59E0B',
         bgColor: 'rgba(245,158,11,0.15)',
         onPress: () => {
-          if (refTrip) {
-            router.push(({ pathname: `/last-mile/operator-details`, params: { tripId: refTrip.id } } as any));
-          } else {
-            router.push('/operator/select' as any);
-          }
+          router.push('/operator/describe-trip' as any);
         },
         disabled: !uid,
       },
@@ -435,14 +431,14 @@ export default function DashboardScreen() {
                   }}
                 >
                   <View
-                    className="w-10 h-10 rounded-full items-center justify-center"
+                    className="w-11 h-11 mb-2 rounded-full items-center justify-center"
                     style={{
                       backgroundColor: action.color.replace(')', ',0.2)').replace('rgb', 'rgba'),
                     }}
                   >
                     <IconComponent name={action.icon as any} size={20} color="#fff" />
                   </View>
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-tics-text py-2">
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-tics-text py-3">
                     {action.label}
                   </SafeText>
                   <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-tics-muted">

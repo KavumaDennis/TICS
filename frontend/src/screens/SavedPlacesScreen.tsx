@@ -161,7 +161,7 @@ export default function SavedPlacesScreen() {
       </View>
 
       <ScrollView
-        contentContainerStyle={{ gap: 12, paddingHorizontal: 4, paddingBottom: 40 }}
+        contentContainerStyle={{ gap: 12, paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
       >
         {savedPlaces.map((place) => {
@@ -171,8 +171,8 @@ export default function SavedPlacesScreen() {
           return (
             <Pressable
               key={place.id}
-              className="rounded-3xl p-1 overflow-hidden border border-tics-amber/20"
-              style={{ backgroundColor: 'rgba(255,255,255,0.04)' }}
+              className="rounded-3xl p-1 overflow-hidden bg-tics-amber/30 border border-tics-amber/20"
+              // style={{ backgroundColor: 'rgba(255,255,255,0.04)' }}
               onPress={() => {
                 if (place.destinationId) {
                   // API-derived places are not in the destinations collection.
@@ -219,14 +219,14 @@ export default function SavedPlacesScreen() {
                 }
               }}
             >
-              <View style={{ height: 160, position: 'relative' }}>
+              <View className='rounded-3xl overflow-hidden' style={{ height: 160, position: 'relative' }}>
                 <Image
                   source={{ uri: displayImage }}
                   className='rounded-[17px]'
-                  style={{ width: '100%', height: '100%' }}
+                  style={{ width: '100%', height: '100%', overflow: 'hidden' }}
                   contentFit="cover"
                 />
-                <View className='rounded-[17px]' style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.3)' }} />
+                <View className='rounded-3xl' style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.3)' }} />
                 <View style={{ position: 'absolute', bottom: 12, left: 12, right: 12 }}>
                   <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 16 }}>
                     {place.name}

@@ -64,11 +64,13 @@ const BOOKING_PROVIDERS: BookingProvider[] = [
 
 /* ─── Booking Data Patterns ───────────────────────────────────────────────── */
 
-// Flight segments in booking confirmations
-const FLIGHT_SEGMENT_REGEX = /(?:flight|segment|leg|departure|outbound|going\s+there)\s*(?::|#)?\s*(\d+)?/gi;
-
-// Confirmation number / booking ID patterns
-const CONFIRMATION_REGEX = /(?:confirmation\s*(?:#|number|code|id|no\.?|no)?|booking\s*(?:ref|reference|code|id|no\.?|no)?)\s*:?\s*([A-Z0-9]{5,8})\b/i;
+// Confirmation number / booking ID patterns. The label must be followed by
+// ":" or "#" (optionally by a qualifier), otherwise ordinary prose such as
+// "Reservation confirmation\nHotel: ..." captures the next word ("HOTEL").
+const CONFIRMATION_REGEX =
+  /\b(?:confirmation|booking)\b(?:\s+(?:number|code|reference|ref|id|no\.?))?\s*(?::|#)\s*([A-Z0-9]{5,10})\b/i;
+const CONFIRMATION_LABEL_REGEX =
+  /\b(?:confirmation|booking)\s+(?:number|code|reference|ref|id)\b\s+([A-Z0-9]{5,10})\b/i;
 
 // Total price patterns
 const PRICE_REGEX = /(?:total|price|amount|cost|paid|charged)\s*(?::|\s)\s*(?:USD|EUR|GBP|KES|RWF|UGX|TZS|ZAR)?\s*\$?([0-9,]+(?:\.[0-9]{1,2})?)/i;
@@ -81,16 +83,43 @@ const CHECK_IN_REGEX = /\bcheck[- ]?in\s*(?::|date)?\s*(\d{1,2}\s+(?:Jan|Feb|Mar
 const CHECK_OUT_REGEX = /\bcheck[- ]?out\s*(?::|date)?\s*(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4}|\d{4}[-/]\d{2}[-/]\d{2}|\d{1,2}[-/]\d{1,2}[-/]\d{4})\b/i;
 
 // Hotel name patterns
-const HOTEL_NAME_REGEX = /\bhotel\s*(?::|name)?\s*([A-Za-z0-9\s&'-]+?)(?:,|\.|\sat\s|\son\s|\sin\s|\s-|\s–|$)/i;
+const HOTEL_NAME_REGEX = /\bhotel\s*(?::|name)?\s*([A-Za-z0-9\s&'-]+?)(?:,|\.|\n|\sat\s|\son\s|\sin\s|\s-|\s–|$)/i;
 
-// Itinerary/route patterns
-const ROUTE_PATTERN = /(?:from|departing|leaving)\s+([A-Za-z\s-]+?)\s*(?:to|for|arriving|-\s*>|→|➡️)\s+([A-Za-z\s-]+?)(?:\s+(?:on|at|,)|$)/i;
+// Itinerary/route patterns. Each city capture is lazy but must end at a real
+// boundary (optional airport code, keyword, punctuation or end of text), so a
+// match can never collapse to a single letter.
+const CITY = /([A-Za-z][A-Za-z .'-]*?)/;
+const CITY_TAIL = /(?=\s+(?:on|at|departing|returning|from)\b|[,.;\n]|\s*\d|\s*$)/;
 
-const ROUTE_PATTERN_SYMBOL = /([A-Za-z\s-]+?)\s*(?:[→➡️>])\s*([A-Za-z\s-]+)/i;
+const ROUTE_PATTERN = new RegExp(
+  `\\b(?:from|departing(?:\\s+from)?|leaving(?:\\s+from)?)\\s+${CITY.source}` +
+    `(?:\\s*\\([A-Z]{3}\\))?\\s+(?:to|for|arriving(?:\\s+(?:in|at))?|-+>|→|➡️)\\s+${CITY.source}` +
+    `(?:\\s*\\([A-Z]{3}\\))?${CITY_TAIL.source}`,
+  'i',
+);
+
+// Arrow itineraries: "Nairobi → Entebbe" or "Nairobi ➡️ Entebbe"
+const ROUTE_PATTERN_SYMBOL = new RegExp(
+  `${CITY.source}(?:\\s*\\([A-Z]{3}\\))?\\s*(?:→|➡️)\\s*${CITY.source}(?:\\s*\\([A-Z]{3}\\))?${CITY_TAIL.source}`,
+  'i',
+);
+
+// Airport-code itineraries: "NBO > EBB", "NBO -> EBB", "NBO to EBB"
+const ROUTE_CODE_PATTERN = /\b([A-Z]{3})\s*(?:→|➡️|->|>|to)\s*([A-Z]{3})\b/;
 
 // Date ranges: "March 15-18, 2026" or "15-18 Mar 2026"
 const DATE_RANGE_REGEX = /(\d{1,2})\s*(?:[-–])\s*(\d{1,2})\s+(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{4})\b/i;
 const DATE_RANGE_MONTH_FIRST_REGEX = /(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2})\s*(?:[-–])\s*(\d{1,2}),?\s*(\d{4})\b/i;
+
+// Single date (flight confirmations usually only carry a departure date)
+const SINGLE_DATE_REGEX =
+  /\b(\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}|\d{4}[-/]\d{2}[-/]\d{2}|\d{1,2}[-/]\d{1,2}[-/]\d{4})\b/i;
+
+// Labelled clocks: "Departure: 14:30", "Arrives 16:05"
+const DEPART_TIME_REGEX =
+  /\b(?:depart(?:s|ure|ing|ed)?|take-?off|outbound)\b(?:(?!\b(?:arriv|landing)\b)[^\n]){0,40}?(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i;
+const ARRIVAL_TIME_REGEX =
+  /\b(?:arriv(?:al|ing|e|es|ed)|landing|inbound)\b(?:(?!\b(?:depart|take-?off)\b)[^\n]){0,40}?(\d{1,2}:\d{2}\s*(?:AM|PM)?)/i;
 
 /* ─── Provider Detection ──────────────────────────────────────────────────── */
 
@@ -166,6 +195,68 @@ function parseDateString(dateStr: string): Date | null {
   return null;
 }
 
+/** Build an ISO timestamp for "Mon DD YYYY" at a fixed UTC hour. */
+function dateAt(month?: string, day?: string, year?: string, hour = 8): string | null {
+  if (!month || !day || !year) return null;
+  const date = new Date(`${month} ${day}, ${year} ${hour}:00:00 UTC`);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+}
+
+function clockFrom(raw?: string): { hours: number; minutes: number } | null {
+  if (!raw) return null;
+  const match = /(\d{1,2}):(\d{2})\s*(AM|PM)?/i.exec(raw);
+  if (!match) return null;
+  let hours = parseInt(match[1]!, 10);
+  const minutes = parseInt(match[2]!, 10);
+  const ampm = (match[3] ?? '').toUpperCase();
+  if (ampm === 'PM' && hours < 12) hours += 12;
+  if (ampm === 'AM' && hours === 12) hours = 0;
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return { hours, minutes };
+}
+
+function withUtcTime(
+  iso: string,
+  clock: { hours: number; minutes: number },
+  plusDays = 0,
+): string {
+  const date = new Date(iso);
+  if (plusDays) date.setUTCDate(date.getUTCDate() + plusDays);
+  date.setUTCHours(clock.hours, clock.minutes, 0, 0);
+  return date.toISOString();
+}
+
+// Tokens that look like "XX123" but are money or tax lines, not flights.
+const NON_FLIGHT_CODES = new Set([
+  'USD', 'EUR', 'GBP', 'KES', 'RWF', 'UGX', 'TZS', 'ZAR',
+  'CAD', 'AUD', 'JPY', 'CHF', 'AED', 'INR', 'VAT', 'GST',
+  'PST', 'HST', 'TAX',
+]);
+
+function extractFlightNumber(
+  text: string,
+  confirmationNumber?: string,
+): string | undefined {
+  const labeled = /\bflight\s*(?:number|no\.?|#)?\s*:?\s*([A-Z]{2,3})\s*(\d{1,4})\b/i.exec(text);
+  if (labeled) {
+    const candidate = `${labeled[1]}${labeled[2]}`.toUpperCase();
+    if (!confirmationNumber || candidate !== confirmationNumber) {
+      return candidate;
+    }
+  }
+
+  const generic = /\b([A-Z]{2,3})\s*(\d{1,4})\b/g;
+  let match: RegExpExecArray | null;
+  while ((match = generic.exec(text)) !== null) {
+    const code = match[1]!.toUpperCase();
+    if (NON_FLIGHT_CODES.has(code)) continue;
+    const candidate = `${code}${match[2]}`;
+    if (confirmationNumber && candidate === confirmationNumber) continue;
+    return candidate;
+  }
+  return undefined;
+}
+
 /* ─── Main Parse Function ─────────────────────────────────────────────────── */
 
 export function parseBookingConfirmation(
@@ -187,66 +278,98 @@ export function parseBookingConfirmation(
   let from = 'Unknown';
   let to = 'Unknown';
 
-  const routeMatch = ROUTE_PATTERN.exec(text) || ROUTE_PATTERN_SYMBOL.exec(text);
+  const routeMatch =
+    ROUTE_PATTERN.exec(text) ??
+    ROUTE_PATTERN_SYMBOL.exec(text) ??
+    ROUTE_CODE_PATTERN.exec(text);
   if (routeMatch) {
     from = routeMatch[1]?.trim() ?? from;
     to = routeMatch[2]?.trim() ?? to;
   }
 
-  // Extract dates
-  const dateRangeMatch = DATE_RANGE_REGEX.exec(text) || DATE_RANGE_MONTH_FIRST_REGEX.exec(text);
-  let departureTime: string;
-  let arrivalTime: string;
+  // Extract dates. The two range formats put the month in different capture
+  // positions, so they are handled separately instead of sharing indexes.
+  let departureTime: string | null = null;
+  let arrivalTime: string | null = null;
+  // A single date means "one flight", so a later arrival clock stays on the
+  // same day unless it wraps past midnight.
+  let sameDayArrival = false;
 
-  if (dateRangeMatch) {
-    // Range found: "15-18 Mar 2026" or "Mar 15-18, 2026"
-    if (dateRangeMatch[1] && dateRangeMatch[2] && dateRangeMatch[3] && dateRangeMatch[4]) {
-      // DD-DD Mon YYYY format
-      const startDay = dateRangeMatch[1]!;
-      const endDay = dateRangeMatch[2]!;
-      const month = dateRangeMatch[3]!;
-      const year = dateRangeMatch[4]!;
-      departureTime = new Date(`${month} ${startDay}, ${year} 08:00:00 UTC`).toISOString();
-      arrivalTime = new Date(`${month} ${endDay}, ${year} 18:00:00 UTC`).toISOString();
-    } else if (dateRangeMatch[1] && dateRangeMatch[2] && dateRangeMatch[3] && !dateRangeMatch[4]) {
-      // Mon DD-DD, YYYY format
-      const month = dateRangeMatch[1]!;
-      const startDay = dateRangeMatch[2]!;
-      const endDay = dateRangeMatch[3]!;
-      // Year may be at position 4, but this pattern was caught by the MONTH_FIRST variant
-      departureTime = new Date(`${month} ${startDay}, ${new Date().getFullYear()} 08:00:00 UTC`).toISOString();
-      arrivalTime = new Date(`${month} ${endDay}, ${new Date().getFullYear()} 18:00:00 UTC`).toISOString();
-    } else {
-      // Fallback
-      departureTime = new Date().toISOString();
-      const arr = new Date();
-      arr.setDate(arr.getDate() + 1);
-      arrivalTime = arr.toISOString();
-    }
-  } else {
-    // Try extracting individual dates
+  const dayFirstRange = DATE_RANGE_REGEX.exec(text);
+  const monthFirstRange = DATE_RANGE_MONTH_FIRST_REGEX.exec(text);
+
+  if (dayFirstRange) {
+    // "15-18 Mar 2026"
+    const [, startDay, endDay, month, year] = dayFirstRange;
+    departureTime = dateAt(month, startDay, year, 8);
+    arrivalTime = dateAt(month, endDay, year, 18);
+  } else if (monthFirstRange) {
+    // "Mar 15-18, 2026"
+    const [, month, startDay, endDay, year] = monthFirstRange;
+    departureTime = dateAt(month, startDay, year, 8);
+    arrivalTime = dateAt(month, endDay, year, 18);
+  }
+
+  if (!departureTime) {
+    // Fall back to explicit check-in / check-out dates (hotels, car rentals)
     const checkInMatch = CHECK_IN_REGEX.exec(text);
     const checkOutMatch = CHECK_OUT_REGEX.exec(text);
+    const checkIn = checkInMatch?.[1] ? parseDateString(checkInMatch[1]) : null;
+    const checkOut = checkOutMatch?.[1] ? parseDateString(checkOutMatch[1]) : null;
 
-    if (checkInMatch) {
-      const d = parseDateString(checkInMatch[1]!);
-      departureTime = d ? d.toISOString() : new Date().toISOString();
-    } else {
-      departureTime = new Date().toISOString();
+    if (checkIn) {
+      departureTime = checkIn.toISOString();
+      if (checkOut) {
+        arrivalTime = checkOut.toISOString();
+      } else {
+        const arr = new Date(checkIn);
+        arr.setDate(arr.getDate() + 1);
+        arrivalTime = arr.toISOString();
+      }
     }
+  }
 
-    if (checkOutMatch) {
-      const d = parseDateString(checkOutMatch[1]!);
-      arrivalTime = d ? d.toISOString() : new Date(Date.now() + 86400000).toISOString();
-    } else {
-      const arr = new Date(departureTime);
+  if (!departureTime) {
+    // Fall back to a single explicit date (most flight confirmations)
+    const singleDateMatch = SINGLE_DATE_REGEX.exec(text);
+    const singleDate = singleDateMatch?.[1] ? parseDateString(singleDateMatch[1]) : null;
+    if (singleDate) {
+      departureTime = singleDate.toISOString();
+      sameDayArrival = true;
+      const arr = new Date(singleDate);
       arr.setDate(arr.getDate() + 1);
       arrivalTime = arr.toISOString();
     }
   }
 
+  if (!departureTime) {
+    logger.info('parseBookingConfirmation: no usable dates found');
+    return null;
+  }
+  if (!arrivalTime) {
+    const arr = new Date(departureTime);
+    arr.setDate(arr.getDate() + 1);
+    arrivalTime = arr.toISOString();
+  }
+
+  // Overlay labelled clock times when the confirmation states them
+  const departureClock = clockFrom(DEPART_TIME_REGEX.exec(text)?.[1]);
+  const arrivalClock = clockFrom(ARRIVAL_TIME_REGEX.exec(text)?.[1]);
+  if (departureClock) {
+    departureTime = withUtcTime(departureTime, departureClock);
+  }
+  if (arrivalClock) {
+    const base = sameDayArrival ? departureTime : arrivalTime;
+    let arrivalIso = withUtcTime(base, arrivalClock);
+    if (Date.parse(arrivalIso) <= Date.parse(departureTime)) {
+      arrivalIso = withUtcTime(base, arrivalClock, 1);
+    }
+    arrivalTime = arrivalIso;
+  }
+
   // Extract confirmation number
-  const confirmationMatch = CONFIRMATION_REGEX.exec(text);
+  const confirmationMatch =
+    CONFIRMATION_REGEX.exec(text) ?? CONFIRMATION_LABEL_REGEX.exec(text);
   const confirmationNumber = confirmationMatch?.[1]?.toUpperCase();
 
   // Extract price
@@ -282,9 +405,13 @@ export function parseBookingConfirmation(
     }
   }
 
-  // Extract flight number
-  const flightMatch = /\b([A-Z]{2,3})\s*(\d{1,4})\b/.exec(text);
-  const flightNumber = flightMatch ? `${flightMatch[1]}${flightMatch[2]}` : undefined;
+  // Extract flight number — never treat a currency/fee code or the booking
+  // confirmation number as a flight number.
+  const flightNumber = extractFlightNumber(text, confirmationNumber);
+
+  if (to === 'Unknown' && hotelName) {
+    to = hotelName;
+  }
 
   // Build title
   const titleParts: string[] = [];

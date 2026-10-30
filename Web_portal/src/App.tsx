@@ -15,6 +15,9 @@ import DriverDetailPage from './pages/DriverDetailPage';
 import LiveOperationsPage from './pages/LiveOperationsPage';
 import LiveMapPage from './pages/LiveMapPage';
 import RideRequestsPage from './pages/RideRequestsPage';
+import RideHistoryPage from './pages/RideHistoryPage';
+import TravelRequestsPage from './pages/TravelRequestsPage';
+import RecoveryPlansPage from './pages/RecoveryPlansPage';
 function AppContent() {
   const { checkAuth, initialized, user, operator } = useAuthStore();
   useEffect(() => { checkAuth(); }, []);
@@ -22,8 +25,8 @@ function AppContent() {
     return (
       <div className="min-h-screen bg-navy-900 flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
-          <div className="w-10 h-10 border-4 border-teal-500 border-t-transparent rounded-full animate-spin" />
-          <p className="text-gray-400 text-sm">Initializing...</p>
+          <div className="w-10 h-10 border-4 border-brand-500 border-t-transparent rounded-full animate-spin" />
+          <p className="text-sm text-ink-muted">Initializing…</p>
         </div>
       </div>
     );
@@ -41,6 +44,9 @@ function AppContent() {
         <Route path="/travelers" element={<ProtectedRoute><Layout><TravelerManagementPage /></Layout></ProtectedRoute>} />
         <Route path="/live-map" element={<ProtectedRoute><Layout><LiveMapPage /></Layout></ProtectedRoute>} />
         <Route path="/ride-requests" element={<ProtectedRoute><Layout><RideRequestsPage /></Layout></ProtectedRoute>} />
+        <Route path="/ride-history" element={<ProtectedRoute><Layout><RideHistoryPage /></Layout></ProtectedRoute>} />
+        <Route path="/travel-requests" element={<ProtectedRoute><Layout><TravelRequestsPage /></Layout></ProtectedRoute>} />
+        <Route path="/recovery" element={<ProtectedRoute><Layout><RecoveryPlansPage /></Layout></ProtectedRoute>} />
         <Route path="/live" element={<ProtectedRoute><Layout><LiveOperationsPage /></Layout></ProtectedRoute>} />
         <Route path="/profile" element={<ProtectedRoute><Layout><OperatorProfilePage /></Layout></ProtectedRoute>} />
         <Route path="/" element={<Navigate to="/dashboard" replace />} />

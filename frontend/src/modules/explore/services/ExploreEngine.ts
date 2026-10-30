@@ -25,6 +25,8 @@ import { NearMeService } from './nearme/NearMeService';
 import { ExploreCacheService } from './ExploreCacheService';
 import { SearchService } from './SearchService';
 import { DiscoveryOrchestrator } from './discovery/DiscoveryOrchestrator';
+import { FirestoreExploreRepository } from './firestore/FirestoreExploreRepository';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 import type {
   ExploreCategory,
   Destination,
@@ -179,6 +181,10 @@ class NearbyEngine {
    * implementation read the Firestore `nearby_places` collection, which
    * dynamic OSM data never populates — so weekend-escapes "View All"
    * rendered nothing. Firestore remains a fallback if OSM fails.
+   *
+   * FIRESTORE MODE (this release): nearby places are the Firestore
+   * destinations that carry valid coordinates, ordered by a LOCAL haversine
+   * distance. Neither OSM nor Google Places is contacted.
    */
   async getNearbyPlaces(options: {
     lat: number;
@@ -189,6 +195,24 @@ class NearbyEngine {
     pageSize?: number;
   }): Promise<NearbyItem[]> {
     const radiusKm = Math.min(Math.max(options.radiusKm || 25, 1), 300);
+
+    if (isExploreFirestoreMode()) {
+      const items = await FirestoreExploreRepository.getNearby(
+        options.lat,
+        options.lng,
+        radiusKm,
+        options.pageSize || 20
+      );
+      if (items.length > 0) {
+        if (options.sortBy === 'rating') {
+          return [...items].sort((a, b) => (b.rating || 0) - (a.rating || 0));
+        }
+        return items;
+      }
+      console.log('[ExploreEngine] Firestore nearby: 0 destinations with coordinates in range');
+      return [];
+    }
+
     try {
       const osm = await NearMeService.searchNearby(options.lat, options.lng, {
         radius: radiusKm * 1000,

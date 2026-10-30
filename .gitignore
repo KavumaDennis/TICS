@@ -39,3 +39,6 @@ Web_portal/node_modules/
 Web_portal/dist/
 Web_portal/node_modules/.vite/
 Web_portal/tsconfig.tsbuildinfo
+# Recovery test harness artifacts
+firebase/tests/node_modules/
+firebase/tests/.build/
