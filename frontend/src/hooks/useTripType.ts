@@ -184,12 +184,19 @@ export function useTripType(
       return buildInfo(tripType, classification);
     }
 
-    // Determine origin and destination country codes
-    const originCode = originCountryOverride || guessCountryCode(trip.from) || 'UG';
-    const destCode = destinationCountryOverride || guessCountryCode(trip.to) || '';
+    // Determine origin and destination country codes from structured airport metadata first
+    const originCode =
+      originCountryOverride ||
+      trip.departureAirport?.countryCode ||
+      guessCountryCode(trip.from) ||
+      '';
+    const destCode =
+      destinationCountryOverride ||
+      trip.destinationAirport?.countryCode ||
+      guessCountryCode(trip.to) ||
+      '';
 
-    if (!destCode) {
-      // Fallback: if we can't determine country, assume LOCAL for same-city trips
+    if (!originCode || !destCode) {
       const isSameCity = trip.from?.toLowerCase() === trip.to?.toLowerCase();
       const fallbackType = isSameCity ? TripType.LOCAL : TripType.INTERNATIONAL;
       return createEmptyInfo(fallbackType);

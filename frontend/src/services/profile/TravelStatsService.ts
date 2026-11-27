@@ -4,7 +4,7 @@
  * Uses the app's centralized trip status engine (tripStatus.ts)
  * for consistent active/completed classification across the entire app.
  */
-import { collection, getDocs, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 import { tripsCollection } from '@/src/firebase/collections';
 import { isTripCompleted } from '@/src/utils/tripStatus';
@@ -98,14 +98,20 @@ export const TravelStatsService = {
     const tripsSnap = await getDocs(tripsQuery);
     const trips: Trip[] = tripsSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Trip));
 
-    // Load saved destinations from user doc
+    // Load saved items count from canonical `users/{uid}/saved` + legacy `savedPlaces`
     let savedPlaces = 0;
     try {
-      const userDocSnap = await getDocs(collection(db, 'users'));
-      const userDoc = userDocSnap.docs.find((d) => d.id === uid);
-      if (userDoc?.exists()) {
-        const data = userDoc.data();
-        // Try multiple possible field names
+      const [userSnap, savedSubSnap, legacySavedSnap] = await Promise.all([
+        getDoc(doc(db, 'users', uid)),
+        getDocs(collection(db, 'users', uid, 'saved')).catch(() => null),
+        getDocs(query(collection(db, 'savedPlaces'), where('userId', '==', uid))).catch(() => null),
+      ]);
+      const subCount = savedSubSnap?.size ?? 0;
+      const legacyCount = legacySavedSnap?.size ?? 0;
+      if (subCount > 0 || legacyCount > 0) {
+        savedPlaces = subCount + legacyCount;
+      } else if (userSnap.exists()) {
+        const data = userSnap.data();
         const saved = data?.savedDestinations || data?.savedPlaces || data?.saved || [];
         savedPlaces = Array.isArray(saved) ? saved.length : 0;
       }

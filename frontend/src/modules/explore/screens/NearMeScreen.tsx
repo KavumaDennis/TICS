@@ -20,16 +20,15 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useState, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
-  Text,
   FlatList,
   TouchableOpacity,
   RefreshControl,
-  Animated,
   Platform,
   Linking,
+  Share,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useNearby } from '@/src/modules/explore/hooks/useNearby';
@@ -40,9 +39,14 @@ import { ExploreScreenSkeleton } from '@/src/modules/explore/components/LoadingS
 import type { NearbyPlace, NearMeCategory } from '@/src/modules/explore/types/nearme';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { useAuthStore } from '@/src/store/useAuthStore';
-import { ExploreService } from '@/src/modules/explore/services';
 import { useSavedPlaces } from '@/src/modules/explore/hooks/useSavedPlaces';
 import { useAlertModal } from '@/src/components/AlertModal';
+import {
+  FilterChip,
+  HeaderIconButton,
+  ScreenHeader,
+  StateView,
+} from '@/src/components/ui/TicsPrimitives';
 
 /* ── Props ──────────────────────────────────────────────────────────────────── */
 
@@ -112,12 +116,8 @@ export function NearMeScreen({
     trackMapViewOpened,
   } = useNearby();
 
-  console.log('[DEBUG] Step 7: NearMeScreen render - places:', places.length, 'location:', location);
-
   const [selectedPlace, setSelectedPlace] = useState<NearbyPlace | null>(null);
   const [showFilters, setShowFilters] = useState(false);
-  const [showPermissionPrompt, setShowPermissionPrompt] = useState(false);
-  const scrollY = useRef(new Animated.Value(0)).current;
 
   /* ── Place Selection ──────────────────────────────────────────────────────── */
 
@@ -185,10 +185,20 @@ export function NearMeScreen({
     }
   }, [trackSavePlace, userId, toggleSave, showAlert]);
 
-  const handleShare = useCallback((place: NearbyPlace) => {
+  const handleShare = useCallback(async (place: NearbyPlace) => {
     trackSharePlace(place);
-    const url = `https://www.google.com/maps/search/?api=1&query=${place.coordinates.lat},${place.coordinates.lng}&query_place_id=${place.placeId}`;
-    Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.name)}`);
+    const mapsUrl = place.coordinates
+      ? `https://www.google.com/maps/search/?api=1&query=${place.coordinates.lat},${place.coordinates.lng}`
+      : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place.name)}`;
+    const details = [place.name, place.vicinity, mapsUrl].filter(Boolean).join('\n');
+    try {
+      await Share.share({
+        title: place.name,
+        message: details,
+      });
+    } catch (err) {
+      console.warn('[NearMeScreen] Share failed:', err);
+    }
   }, [trackSharePlace]);
 
   const handleDirections = useCallback((place: NearbyPlace, mode: 'walking' | 'driving') => {
@@ -204,7 +214,6 @@ export function NearMeScreen({
   const handleRequestPermission = useCallback(async () => {
     const granted = await requestLocationPermission();
     if (granted) {
-      setShowPermissionPrompt(false);
       refresh();
     }
   }, [requestLocationPermission, refresh]);
@@ -257,39 +266,19 @@ export function NearMeScreen({
   if (gpsStatus === 'denied' || gpsStatus === 'blocked') {
     return (
       <View className="flex-1 bg-[#0a0b1e]">
-        <View className="p-2 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full mb-3">
-          <TouchableOpacity onPress={onBack} style={{ height: 46, width: 46 }} className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
-            <Ionicons name="arrow-back" size={24} color="#F8FAFC" />
-          </TouchableOpacity>
-          <SafeText className="text-tics-text text-lg font-sharetech">Near Me</SafeText>
-          <View className="w-10" />
-        </View>
-
-        <View className="flex-1 items-center justify-center px-8">
-          <View className="bg-[#1a1b2e] rounded-2xl p-8 items-center w-full max-w-sm">
-            <View className="w-16 h-16 rounded-full bg-red-500/20 items-center justify-center mb-4">
-              <Ionicons name="location-outline" size={32} color="#EF4444" />
-            </View>
-            <SafeText className="text-white text-xl font-bold text-center font-sharetech">Location Access Needed</SafeText>
-            <SafeText className="text-gray-400 text-sm text-center mt-2 leading-5 font-sharetech">
-              {gpsStatus === 'denied'
-                ? 'We need your location to discover amazing places near you.'
-                : 'Location access is blocked. Please enable it in your device settings.'}
-            </SafeText>
-            <TouchableOpacity
-              className="bg-[#3B82F6] rounded-xl py-3 px-8 mt-6 w-full items-center"
-              onPress={handleRequestPermission}
-            >
-              <SafeText className="text-white text-[15px] font-semibold font-sharetech">Enable Location</SafeText>
-            </TouchableOpacity>
-            <TouchableOpacity
-              className="mt-3 py-2"
-              onPress={onBack}
-            >
-              <SafeText className="text-gray-400 text-[13px] font-sharetech">Go Back</SafeText>
-            </TouchableOpacity>
-          </View>
-        </View>
+        <ScreenHeader title="Near Me" subtitle="Location permission needed" onBack={onBack} />
+        <StateView
+          icon="location-outline"
+          variant="error"
+          title="Location Access Needed"
+          message={
+            gpsStatus === 'denied'
+              ? 'We need your location to discover places near you.'
+              : 'Location access is blocked. Please enable it in your device settings.'
+          }
+          actionLabel="Enable Location"
+          onAction={handleRequestPermission}
+        />
       </View>
     );
   }
@@ -299,13 +288,7 @@ export function NearMeScreen({
   if (loading && places.length === 0) {
     return (
       <View className="flex-1 bg-[#0a0b1e]">
-        <View className="p-2 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full mb-3">
-          <TouchableOpacity onPress={onBack} style={{ height: 46, width: 46 }} className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
-            <Ionicons name="arrow-back" size={24} color="#F8FAFC" />
-          </TouchableOpacity>
-          <SafeText className="text-tics-text text-lg font-sharetech">Near Me</SafeText>
-          <View className="w-10" />
-        </View>
+        <ScreenHeader title="Near Me" subtitle="Detecting nearby places..." onBack={onBack} />
         <ExploreScreenSkeleton />
       </View>
     );
@@ -328,66 +311,56 @@ export function NearMeScreen({
       ) : (
         <>
           {/* ── Header ──────────────────────────────────────────────────────── */}
-          <View className="p-1 pb-3 border-b border-white/[0.08]">
-            <View className=" p-2 flex-row items-center justify-between gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full mb-3">
-              <View className="flex-row items-center justify-between gap-2">
-                <TouchableOpacity onPress={onBack} style={{ height: 46, width: 46 }} className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
-                  <Ionicons name="arrow-back" size={22} color="#F8FAFC" />
-                </TouchableOpacity>
-                <View>
-
-                  <SafeText className="text-tics-text font-sharetech">Discover amazing places around you</SafeText>
-                </View>
-              </View>
-
+          <ScreenHeader
+            title="Near Me"
+            subtitle={location ? `${location.city}, ${location.country}` : 'Detecting location...'}
+            onBack={onBack}
+            rightActions={
               <View className="flex-row items-center gap-2">
-                {/* GPS Status */}
-                <View className={`w-2 h-2 rounded-full ${gpsStatus === 'granted' || gpsStatus === 'undetermined' ? 'bg-green-500' : 'bg-red-500'}`} />
-
-                {/* Refresh button */}
-                <TouchableOpacity
-                  style={{ height: 46, width: 46 }}
-                  className="rounded-full bg-tics-amber/35 border border-tics-amber/20 items-center justify-center"
+                <View
+                  className={`w-2 h-2 rounded-full ${
+                    gpsStatus === 'granted' || gpsStatus === 'undetermined'
+                      ? 'bg-green-500'
+                      : 'bg-red-500'
+                  }`}
+                />
+                <HeaderIconButton
+                  icon="refresh-outline"
                   onPress={handleRefresh}
-                >
-                  <Ionicons name="refresh-outline" size={18} color="#F8FAFC" />
-                </TouchableOpacity>
+                  accessibilityLabel="Refresh nearby places"
+                />
               </View>
-            </View>
+            }
+          />
 
+          <View className="px-3 pb-2.5 border-b border-white/[0.08]">
             {/* Location and view toggle */}
             <View className="flex-row items-center justify-between">
-              <View className="flex-row items-center gap-1.5">
-                <Ionicons name="location-outline" size={14} color="#3B82F6" />
-                <SafeText className="text-[#3B82F6] text-[13px] font-medium font-sharetech">
+              <View className="flex-row items-center gap-1.5 flex-1 mr-2">
+                <Ionicons name="location-outline" size={14} color="#60A5FA" />
+                <SafeText className="text-blue-300 text-[12px] font-sharetech" numberOfLines={1}>
                   {location ? `${location.city}, ${location.country}` : 'Detecting location...'}
                 </SafeText>
               </View>
 
-              {__DEV__ && location && (
-                <SafeText className="text-gray-600 text-[10px] font-sharetech">
-                  ({location.lat.toFixed(4)}, {location.lng.toFixed(4)})
-                </SafeText>
-              )}
-
-              <View className="flex-row items-center gap-1.5">
+              <View className="flex-row items-center gap-2">
                 {/* Filters button */}
                 <TouchableOpacity
-                  className="flex-row items-center px-3 py-1.5 rounded-full bg-tics-amber/25 border border-tics-amber/10 relative"
+                  className="flex-row items-center px-3 py-1.5 rounded-full bg-tics-amber/25 border border-tics-amber/20 relative"
                   onPress={() => setShowFilters(true)}
                 >
                   <Ionicons name="funnel-outline" size={14} color="#F8FAFC" />
-                  <SafeText className="text-gray-300 text-[12px] ml-1 font-sharetech">Filters</SafeText>
+                  <SafeText className="text-slate-200 text-[12px] ml-1 font-sharetech">Filters</SafeText>
                   {activeFilterCount > 0 && (
-                    <View className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#3B82F6] items-center justify-center">
-                      <SafeText className="text-white text-[9px] font-bold font-sharetech">{activeFilterCount}</SafeText>
+                    <View className="ml-1.5 px-1.5 py-0.5 rounded-full bg-[#3B82F6] items-center justify-center">
+                      <SafeText className="text-white text-[9px] font-sharetech">{activeFilterCount}</SafeText>
                     </View>
                   )}
                 </TouchableOpacity>
 
                 {/* Map/List Toggle */}
                 <TouchableOpacity
-                  className="w-8 h-8 rounded-full bg-tics-amber/25 border border-tics-amber/10 items-center justify-center"
+                  className="w-8 h-8 rounded-full bg-tics-amber/25 border border-tics-amber/20 items-center justify-center"
                   onPress={handleToggleView}
                 >
                   <Ionicons
@@ -409,27 +382,12 @@ export function NearMeScreen({
               keyExtractor={(item) => item.key}
               contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8, gap: 6 }}
               renderItem={({ item }) => (
-                <TouchableOpacity
-                  key={item.key}
-                  className={`flex-row items-center px-3.5 py-3 rounded-full ${activeCategory === item.key
-                    ? 'bg-tics-amber/35 border border-tics-amber/20'
-                    : 'border border-tics-amber/20'
-                    }`}
+                <FilterChip
+                  label={item.label}
+                  icon={item.icon as keyof typeof Ionicons.glyphMap}
+                  active={activeCategory === item.key}
                   onPress={() => setActiveCategory(item.key)}
-                  activeOpacity={0.7}
-                >
-                  <Ionicons
-                    name={item.icon as any}
-                    size={16}
-                    color={activeCategory === item.key ? '#FFF' : '#888'}
-                  />
-                  <SafeText
-                    className={`text-[12px] font-medium ml-1.5 ${activeCategory === item.key ? 'text-tics-text' : 'text-tics-muted'
-                      } font-sharetech`}
-                  >
-                    {item.label}
-                  </SafeText>
-                </TouchableOpacity>
+                />
               )}
             />
           </View>

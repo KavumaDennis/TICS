@@ -30,6 +30,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     "expo-router",
     "expo-notifications",
     [
+      "expo-location",
+      {
+        locationWhenInUsePermission:
+          "TICS shows your live position to your selected operator while the app is open.",
+        isAndroidBackgroundLocationEnabled: false,
+        isAndroidForegroundServiceEnabled: false,
+      },
+    ],
+    [
       "expo-splash-screen",
       {
         image: "./assets/images/splash-icon.png",
@@ -46,7 +55,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       "expo-build-properties",
       {
         android: {
-          usesCleartextTraffic: true,
+          usesCleartextTraffic: false,
           compilerArgs: [
             "-D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES",
           ],

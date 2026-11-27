@@ -350,11 +350,29 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
         throw new Error('No conversation ID available');
       }
 
-      await assistantChat({
+      const chatRes = await assistantChat({
         message: trimmed,
         tripId,
         conversationId,
       });
+
+      // If Gemini is temporarily degraded, surface the message locally without persisting error noise
+      if (chatRes.degraded && chatRes.answer) {
+        set((state) => ({
+          messages: [
+            ...state.messages,
+            {
+              id: `local_degraded_${Date.now()}`,
+              role: 'assistant',
+              text: chatRes.answer,
+              createdAt: Date.now(),
+            },
+          ],
+          sending: false,
+          thinking: false,
+        }));
+        return;
+      }
 
       console.log('[assistantStore] assistantChat succeeded');
 

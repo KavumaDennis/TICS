@@ -1,22 +1,19 @@
 /**
- * SmartRecommendationsScreen
+ * SmartRecommendationsScreen.tsx
+ * ─────────────────────────────────────────────────────────────────────────────
  * Real-time trip-scoped recommendations from the TICS monitoring engine.
- * All content is derived from live flight, weather, and timing data.
- * No static/placeholder content.
+ * Features:
+ *  - Trip switcher + category filter tabs + Priority/Confidence/Newest sort
+ *  - Expired recommendation filtering + local dismiss/reset controls
+ *  - Clear urgency, confidence, and freshness metadata
+ *  - Consistent TICS dark design system & Ionicons (zero emojis)
+ * ─────────────────────────────────────────────────────────────────────────────
  */
+
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  ScrollView,
-  Share,
-  Text,
-  View,
-} from 'react-native';
+import { Pressable, RefreshControl, ScrollView, Share, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { Recommendation } from '@/src/store/recommendationStore';
 import { useTripStore } from '@/src/store/tripStore';
@@ -31,48 +28,71 @@ import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 import { collection, getDocs, query, where, writeBatch } from 'firebase/firestore';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import BottomSheet from '@/src/components/ui/BottomSheet';
+import {
+  FilterChip,
+  HeaderIconButton,
+  ScreenHeader,
+  StateView,
+  StatusBadge,
+  type IoniconName,
+  type SemanticTone,
+} from '@/src/components/ui/TicsPrimitives';
+import {
+  filterAndSortRecommendations,
+  formatRelativeFreshness,
+  type RecSortOption,
+  type RecTabId,
+} from '@/src/utils/moduleFilters';
 
-/* ── Kind metadata ──────────────────────────────────────────────────────────── */
-
-const KIND_META: Record<string, { label: string; icon: string; color: string; bg: string }> = {
-  action: { label: 'Action', icon: 'flash-outline', color: '#F59E0B', bg: 'rgba(245,158,11,0.12)' },
-  smart_tip: { label: 'Smart tip', icon: 'bulb-outline', color: '#22C55E', bg: 'rgba(34,197,94,0.12)' },
-  alternative_flight: { label: 'Alt. flight', icon: 'airplane-outline', color: '#3B82F6', bg: 'rgba(59,130,246,0.12)' },
-  alternative_route: { label: 'Alt. route', icon: 'map-outline', color: '#8B5CF6', bg: 'rgba(139,92,246,0.12)' },
-  transport: { label: 'Transport', icon: 'car-outline', color: '#14B8A6', bg: 'rgba(20,184,166,0.12)' },
-  weather_advisory: { label: 'Weather', icon: 'rainy-outline', color: '#F97316', bg: 'rgba(249,115,22,0.12)' },
-  time_optimization: { label: 'Timing', icon: 'timer-outline', color: '#EC4899', bg: 'rgba(236,72,153,0.12)' },
+const KIND_META: Record<string, { label: string; icon: IoniconName; color: string; bg: string; border: string }> = {
+  action: { label: 'Action', icon: 'flash-outline', color: '#F59E0B', bg: 'rgba(245,158,11,0.10)', border: 'rgba(245,158,11,0.30)' },
+  smart_tip: { label: 'Smart tip', icon: 'bulb-outline', color: '#22C55E', bg: 'rgba(34,197,94,0.10)', border: 'rgba(34,197,94,0.28)' },
+  alternative_flight: { label: 'Alt. flight', icon: 'airplane-outline', color: '#60A5FA', bg: 'rgba(59,130,246,0.10)', border: 'rgba(59,130,246,0.30)' },
+  alternative_route: { label: 'Alt. route', icon: 'map-outline', color: '#A78BFA', bg: 'rgba(139,92,246,0.10)', border: 'rgba(139,92,246,0.30)' },
+  transport: { label: 'Transport', icon: 'car-outline', color: '#2DD4BF', bg: 'rgba(20,184,166,0.10)', border: 'rgba(20,184,166,0.30)' },
+  weather_advisory: { label: 'Weather', icon: 'rainy-outline', color: '#FB923C', bg: 'rgba(249,115,22,0.10)', border: 'rgba(249,115,22,0.30)' },
+  time_optimization: { label: 'Timing', icon: 'timer-outline', color: '#F472B6', bg: 'rgba(236,72,153,0.10)', border: 'rgba(236,72,153,0.30)' },
 };
 
-const URGENCY_CFG = {
-  high: { label: 'URGENT', color: '#EF4444', bg: 'rgba(239,68,68,0.15)' },
-  medium: { label: 'SOON', color: '#F59E0B', bg: 'rgba(245,158,11,0.15)' },
-  low: { label: 'INFO', color: '#22C55E', bg: 'rgba(34,197,94,0.15)' },
+const URGENCY_TONE: Record<string, { label: string; tone: SemanticTone }> = {
+  high: { label: 'URGENT', tone: 'critical' },
+  medium: { label: 'SOON', tone: 'warning' },
+  low: { label: 'INFO', tone: 'info' },
 };
 
-type TabId = 'all' | 'weather' | 'flight' | 'timing' | 'tips';
-
-const TABS: Array<{ id: TabId; label: string; kinds: string[] }> = [
-  { id: 'all', label: 'All', kinds: [] },
-  { id: 'weather', label: 'Weather', kinds: ['weather_advisory'] },
-  { id: 'flight', label: 'Flight', kinds: ['action', 'alternative_flight'] },
-  { id: 'timing', label: 'Timing', kinds: ['time_optimization', 'transport'] },
-  { id: 'tips', label: 'Tips', kinds: ['smart_tip', 'alternative_route'] },
+const TABS: Array<{ id: RecTabId; label: string; icon: IoniconName }> = [
+  { id: 'all', label: 'All', icon: 'apps-outline' },
+  { id: 'flight', label: 'Flight', icon: 'airplane-outline' },
+  { id: 'weather', label: 'Weather', icon: 'cloud-outline' },
+  { id: 'timing', label: 'Timing', icon: 'time-outline' },
+  { id: 'tips', label: 'Tips', icon: 'bulb-outline' },
 ];
 
-/* ── Component ─────────────────────────────────────────────────────────────── */
+const SORT_LABELS: Record<RecSortOption, string> = {
+  priority: 'Priority',
+  confidence: 'Confidence',
+  newest: 'Newest',
+};
+
+const NEXT_SORT: Record<RecSortOption, RecSortOption> = {
+  priority: 'confidence',
+  confidence: 'newest',
+  newest: 'priority',
+};
 
 export default function SmartRecommendationsScreen() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const [tab, setTab] = useState<TabId>('all');
+  const [tab, setTab] = useState<RecTabId>('all');
+  const [sortBy, setSortBy] = useState<RecSortOption>('priority');
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
   const [refreshing, setRefreshing] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const uid = useAuthStore((s) => s.token);
   const { modal: alertModal, showAlert: showAlertModal } = useAlertModal();
 
-  // Trip switcher — user can flip between trips
   const trips = useTripStore((s) => s.trips);
   const storedActiveId = useTripStore((s) => s.activeTripId);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
@@ -81,50 +101,44 @@ export default function SmartRecommendationsScreen() {
     return id ? trips.find((t) => t.id === id) ?? trips[0] ?? null : trips[0] ?? null;
   }, [selectedTripId, storedActiveId, trips]);
 
-  // Trip status awareness — completed trips show archived recommendations
-  const { isCompleted, isCancelled, showLiveRecommendations } = useTripStatus(trip);
+  const { isCompleted, isCancelled } = useTripStatus(trip);
   const isCompletedOrCancelled = isCompleted || isCancelled;
 
   const byTripId = useRecommendationStore((s) => s.byTripId);
+  const storeError = useRecommendationStore((s) => s.error);
   const items = useMemo(() => (trip ? byTripId[trip.id] ?? [] : []), [byTripId, trip]);
-  const { save, isSaved } = useSaveStore();
+  const { toggleSave, isSaved } = useSaveStore();
 
-  // Filter + sort: urgency high → medium → low
-  const filtered = useMemo(() => {
-    const tabMeta = TABS.find((t) => t.id === tab);
-    const base = tabMeta?.kinds.length
-      ? items.filter((r) => tabMeta.kinds.includes(r.kind))
-      : items;
-    return [...base].sort((a, b) => {
-      const o = { high: 0, medium: 1, low: 2 };
-      return (o[a.urgency ?? 'low'] ?? 2) - (o[b.urgency ?? 'low'] ?? 2);
-    });
-  }, [items, tab]);
+  const filtered = useMemo(
+    () => filterAndSortRecommendations(items, { tab, sort: sortBy, dismissedIds }),
+    [items, tab, sortBy, dismissedIds],
+  );
 
-  const counts = useMemo(() => ({
-    all: items.length,
-    weather: items.filter((r) => r.kind === 'weather_advisory').length,
-    flight: items.filter((r) => ['action', 'alternative_flight'].includes(r.kind)).length,
-    timing: items.filter((r) => ['time_optimization', 'transport'].includes(r.kind)).length,
-    tips: items.filter((r) => ['smart_tip', 'alternative_route'].includes(r.kind)).length,
-  }), [items]);
+  const counts = useMemo(() => {
+    const activeItems = filterAndSortRecommendations(items, { tab: 'all', dismissedIds });
+    return {
+      all: activeItems.length,
+      weather: activeItems.filter((r) => r.kind === 'weather_advisory').length,
+      flight: activeItems.filter((r) => ['action', 'alternative_flight'].includes(r.kind)).length,
+      timing: activeItems.filter((r) => ['time_optimization', 'transport'].includes(r.kind)).length,
+      tips: activeItems.filter((r) => ['smart_tip', 'alternative_route'].includes(r.kind)).length,
+    };
+  }, [items, dismissedIds]);
 
-  // ── Auto-load recommendations when screen mounts and none exist yet ──
   const autoLoadedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!trip || !uid || refreshing || isCompletedOrCancelled) return;
-    // Only auto-load once per trip session to avoid repeated calls
     if (autoLoadedRef.current.has(trip.id)) return;
-    // Only auto-load when there's no data yet
     if (items.length > 0) return;
 
     autoLoadedRef.current.add(trip.id);
     (async () => {
       setRefreshing(true);
+      setLoadError(null);
       try {
         await refreshTripMonitoring(trip.id);
-      } catch {
-        // Silently fail — user can still tap the refresh button
+      } catch (e: any) {
+        setLoadError(e?.message ?? null);
       } finally {
         setRefreshing(false);
       }
@@ -134,15 +148,16 @@ export default function SmartRecommendationsScreen() {
   async function handleRefresh() {
     if (!trip || !uid || refreshing || isCompletedOrCancelled) return;
     setRefreshing(true);
+    setLoadError(null);
     try {
       await refreshTripMonitoring(trip.id);
     } catch (e: any) {
-      // If Firebase function is unavailable, do a local refresh of recommendations
-      if (e?.message === 'Unavailable' || e?.code === 'unavailable') {
-        showAlertModal('Refresh limited', 'Could not reach server. Showing cached recommendations.', [{ text: 'OK', style: 'primary' }]);
-      } else {
-        showAlertModal('Refresh failed', e?.message ?? 'Please try again.', [{ text: 'OK', style: 'primary' }]);
-      }
+      const msg =
+        e?.message === 'Unavailable' || e?.code === 'unavailable'
+          ? 'Could not reach server. Showing cached recommendations.'
+          : (e?.message ?? 'Please try again.');
+      setLoadError(msg);
+      showAlertModal('Refresh limited', msg, [{ text: 'OK', style: 'primary' }]);
     } finally {
       setRefreshing(false);
     }
@@ -155,29 +170,25 @@ export default function SmartRecommendationsScreen() {
       const { shareText } = await generateShareUpdate(trip.id);
       await Share.share({ message: shareText, title: trip.title });
     } catch {
-      // Fallback: share without Firebase function
       const fallbackMessage = [
-        `📍 ${trip.title}`,
-        `From: ${trip.from || 'Origin'} → To: ${trip.to || 'Destination'}`,
-        trip.departureTime ? `📅 ${new Date(trip.departureTime).toLocaleDateString()}` : '',
+        trip.title,
+        `Route: ${trip.from || 'Origin'} to ${trip.to || 'Destination'}`,
+        trip.departureTime ? `Departure: ${new Date(trip.departureTime).toLocaleDateString()}` : '',
         '',
-        'Powered by TICS — Travel Intelligence & Coordination System',
-      ].filter(Boolean).join('\n');
-      
+        'Shared via TICS',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
       try {
-        await Share.share({
-          message: fallbackMessage,
-          title: trip?.title ?? 'TICS Trip',
-        });
+        await Share.share({ message: fallbackMessage, title: trip?.title ?? 'TICS Trip' });
       } catch {
-        // User cancelled share - do nothing
+        // User cancelled share
       }
     } finally {
       setSharing(false);
     }
   }
-
-  const { toggleSave } = useSaveStore();
 
   async function handleToggleSave(rec: Recommendation) {
     try {
@@ -196,11 +207,14 @@ export default function SmartRecommendationsScreen() {
     }
   }
 
-  async function handleAskAIDestinationTips(rec: Recommendation) {
-    // Navigate to assistant with destination tips via store
-    const msg = `[Destination Tips Request]\nI'm traveling to ${trip?.to ?? 'my destination'}${trip?.departureTime ? ` on ${new Date(trip.departureTime).toLocaleDateString()}` : ''}. Can you provide personalized advice including:\n1. Local transportation tips\n2. Weather preparation based on current conditions\n3. Safety considerations\n4. Cultural etiquette and local customs\n5. Packing suggestions\n6. Nearby attractions or things to do`;
+  function handleDismiss(recId: string) {
+    setDismissedIds((prev) => new Set(prev).add(recId));
+  }
+
+  function handleAskAIDestinationTips(rec: Recommendation) {
+    const msg = `[Recommendation Follow-Up]\nTrip: ${trip?.title ?? 'My trip'} (${trip?.from ?? ''} to ${trip?.to ?? ''})\nRecommendation: ${rec.title}\n${rec.message}\n\nPlease explain how I should act on this recommendation.`;
     useAssistantStore.getState().setPendingMessage(msg, rec.tripId);
-    router.push('/assistant' as any);
+    router.push('/(tabs)/assistant' as any);
   }
 
   async function handleClearCompleted() {
@@ -208,17 +222,12 @@ export default function SmartRecommendationsScreen() {
     try {
       const db = getFirebaseFirestore();
       const batch = writeBatch(db);
-
-      // Clear recommendations for this trip from flat collection (trip-scoped query)
       const recSnap = await getDocs(
         query(collection(db, 'recommendations'), where('tripId', '==', trip.id)),
       );
       recSnap.docs.forEach((d) => batch.delete(d.ref));
-
-      // Clear from trip subcollection
       const tripRecSnap = await getDocs(collection(db, 'trips', trip.id, 'recommendations'));
       tripRecSnap.docs.forEach((d) => batch.delete(d.ref));
-
       await batch.commit();
       showAlertModal('Cleared', `Recommendations cleared for "${trip.title}".`, [{ text: 'OK', style: 'primary' }]);
     } catch (e: any) {
@@ -227,247 +236,289 @@ export default function SmartRecommendationsScreen() {
   }
 
   return (
-    <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+    <View className="flex-1 bg-[#0a0b1e]">
+      <ScreenHeader
+        title="Recommendations"
+        subtitle={
+          trip
+            ? `${trip.title} · ${counts.all} insight${counts.all !== 1 ? 's' : ''}`
+            : 'No trip selected'
+        }
+        onBack={() => router.back()}
+        rightActions={
+          <>
+            <HeaderIconButton
+              icon="share-social-outline"
+              onPress={handleShare}
+              loading={sharing}
+              disabled={!trip}
+              accessibilityLabel="Share trip update"
+            />
+            <HeaderIconButton
+              icon="refresh-outline"
+              onPress={handleRefresh}
+              loading={refreshing}
+              disabled={!trip || isCompletedOrCancelled}
+              accessibilityLabel="Refresh recommendations"
+            />
+            <HeaderIconButton
+              icon="ellipsis-horizontal"
+              onPress={() => setShowOptions(true)}
+              accessibilityLabel="Recommendation options"
+            />
+          </>
+        }
+      />
 
-      {/* ── Header ── */}
-      <View className='bg-tics-amber/25 border border-tics-amber/10 rounded-full p-2' style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Pressable
-          onPress={() => router.back()}
-          style={{
-            height: 46, width: 46,
-            alignItems: 'center', justifyContent: 'center'
-          }}
-          className='bg-tics-amber/35 border border-tics-amber/20 rounded-full'>
-
-          <Ionicons name="chevron-back" size={22} color="#f8fafc" />
-        </Pressable>
-
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <Pressable
-            onPress={() => setShowOptions(true)}
-            style={{
-              height: 46, width: 46,
-              alignItems: 'center', justifyContent: 'center'
-            }}
-            className='bg-tics-amber/35 border border-tics-amber/20 rounded-full'
-          >
-            <Ionicons name="ellipsis-horizontal" size={18} color="#f8fafc" />
-          </Pressable>
-          <Pressable
-            onPress={handleShare}
-            disabled={sharing}
-            style={{
-              height: 46, width: 46,
-              alignItems: 'center', justifyContent: 'center'
-            }}
-            className='bg-tics-amber/35 border border-tics-amber/20 rounded-full'>
-            {sharing ? <ActivityIndicator size={14} color="rgba(248,250,252,0.7)" /> : <Ionicons name="share-social-outline" size={18} color="rgba(248,250,252,0.7)" />}
-          </Pressable>
-          <Pressable
-            onPress={handleRefresh}
-            disabled={refreshing}
-            style={{
-              height: 46, width: 46,
-              alignItems: 'center', justifyContent: 'center'
-            }}
-            className='bg-tics-amber/35 border border-tics-amber/20 rounded-full'
-          >
-            {refreshing ? <ActivityIndicator size={14} color="#fff" /> : <Ionicons name="refresh" size={18} color="#fff" />}
-          </Pressable>
-        </View>
-      </View>
-
-      <View className="mt-2 px-1" style={{ flex: 1, maxHeight: 50 }} >
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 18 }}>Smart Recommendations</SafeText>
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 12, marginTop: 1 }}>
-          {trip?.title ?? 'No trip selected'} · {items.length} insight{items.length !== 1 ? 's' : ''}
-        </SafeText>
-      </View>
-
-      {/* ── Trip switcher ── */}
+      {/* Trip switcher */}
       {trips.length > 1 && (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           style={{ maxHeight: 44 }}
-          className="px-1"
-          contentContainerStyle={{ gap: 8, alignItems: 'center' }}
+          contentContainerStyle={{ paddingHorizontal: 10, gap: 8, alignItems: 'center' }}
         >
-          {trips.map((t) => {
-            const sel = t.id === trip?.id;
-            return (
-              <Pressable key={t.id} onPress={() => setSelectedTripId(t.id)}>
-                <View
-                  className={`p-4 rounded-full ${sel ? "bg-tics-amber/35 border border-tics-amber/20" : ""} border border-tics-amber/20`}>
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', fontSize: 12, color: sel ? '#fff' : 'rgba(148,163,184,0.7)' }}>
-                    {t.title}
-                  </SafeText>
-                </View>
-              </Pressable>
-            );
-          })}
+          {trips.map((t) => (
+            <FilterChip
+              key={t.id}
+              label={t.title}
+              active={t.id === trip?.id}
+              icon="airplane-outline"
+              onPress={() => setSelectedTripId(t.id)}
+            />
+          ))}
         </ScrollView>
       )}
 
-      {/* ── Tab filters ── */}
+      {/* Category & Sort chips */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        style={{ maxHeight: 50, marginBottom: 8 }}
-        className="px-1"
-        contentContainerStyle={{ gap: 8, alignItems: 'center' }}
+        style={{ maxHeight: 48 }}
+        contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: 6, gap: 8, alignItems: 'center' }}
       >
-        {TABS.map((t) => {
-          const active = tab === t.id;
-          const count = counts[t.id];
-          return (
-            <Pressable key={t.id} onPress={() => setTab(t.id)}>
-              <View
-                className={`rounded-full p-3 px-4 mt-1 ${active ? "bg-tics-green/35 border border-tics-green/20" : ""} border border-tics-amber/20`}
-              >
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular', fontSize: 12, color: active ? '#fff' : 'rgba(148,163,184,0.7)' }}>
-                  {t.label}{count > 0 ? ` (${count})` : ''}
-                </SafeText>
-              </View>
-            </Pressable>
-          );
-        })}
+        {TABS.map((t) => (
+          <FilterChip
+            key={t.id}
+            label={t.label}
+            icon={t.icon}
+            count={counts[t.id]}
+            active={tab === t.id}
+            tone={tab === t.id ? 'success' : 'accent'}
+            onPress={() => setTab(t.id)}
+          />
+        ))}
+        <View className="w-px h-5 bg-white/10 mx-0.5" />
+        <FilterChip
+          label={`Sort: ${SORT_LABELS[sortBy]}`}
+          active
+          tone="neutral"
+          icon="swap-vertical-outline"
+          onPress={() => setSortBy(NEXT_SORT[sortBy])}
+        />
       </ScrollView>
 
-      {/* ── Cards ── */}
+      {/* Active filter / dismissed info bar */}
+      {(tab !== 'all' || dismissedIds.size > 0) && (
+        <View className="mx-3 mb-2 px-3 py-2 rounded-full bg-white/[0.04] border border-white/10 flex-row items-center justify-between">
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-tics-muted">
+            {filtered.length} shown{dismissedIds.size > 0 ? ` · ${dismissedIds.size} hidden` : ''}
+          </SafeText>
+          <Pressable
+            onPress={() => {
+              setTab('all');
+              setDismissedIds(new Set());
+            }}
+            className="px-2.5 py-0.5 rounded-full bg-white/10"
+          >
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[10px] text-tics-blue">
+              Reset
+            </SafeText>
+          </Pressable>
+        </View>
+      )}
+
+      {(loadError || storeError) && (
+        <View className="mx-3 mb-2 px-3.5 py-2.5 rounded-2xl border border-tics-red/30 bg-tics-red/10 flex-row items-center gap-2">
+          <Ionicons name="cloud-offline-outline" size={16} color="#EF4444" />
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[12px] text-red-300 flex-1">
+            {loadError || storeError}
+          </SafeText>
+          {!isCompletedOrCancelled && (
+            <Pressable onPress={handleRefresh} className="px-2.5 py-1 rounded-full bg-tics-red/20">
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-red-200">
+                Retry
+              </SafeText>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      {/* Cards */}
       <ScrollView
-        className="px-1"
-        style={{ flex: 1 }}
-        contentContainerStyle={{ gap: 14, paddingBottom: 14 }}
+        className="flex-1 px-3"
+        contentContainerStyle={{ gap: 14, paddingBottom: 32, paddingTop: 4 }}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#3B82F6" />
+        }
       >
         {filtered.map((rec) => {
-          const meta = KIND_META[rec.kind] ?? KIND_META.smart_tip!;
-          const urgency = URGENCY_CFG[rec.urgency ?? 'low'] ?? URGENCY_CFG.low;
+          const meta = KIND_META[rec.kind] ?? KIND_META.smart_tip;
+          const urgency = URGENCY_TONE[rec.urgency ?? 'low'] ?? URGENCY_TONE.low;
           const saved = isSaved(rec.id);
+          const freshness = formatRelativeFreshness(rec.createdAt);
 
           return (
             <View
               key={rec.id}
-              className='rounded-4xl'
               style={{
                 backgroundColor: meta.bg,
-                overflow: 'hidden',
+                borderColor: meta.border,
+                borderWidth: 1,
               }}
+              className="rounded-3xl p-4"
             >
-              {/* Top color accent */}
-
-              <View style={{ padding: 16 }}>
-                {/* Kind + urgency row */}
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <View className='rounded-full' style={{ width: 34, height: 34, backgroundColor: `${meta.color}20`, alignItems: 'center', justifyContent: 'center' }}>
-                      <Ionicons name={meta.icon as any} size={17} color={meta.color} />
-                    </View>
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: meta.color, fontSize: 10, letterSpacing: 0.8 }}>
-                      {meta.label.toUpperCase()}
-                    </SafeText>
+              {/* Kind + urgency + dismiss row */}
+              <View className="flex-row items-center justify-between mb-3">
+                <View className="flex-row items-center gap-2">
+                  <View
+                    style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: `${meta.color}22` }}
+                    className="items-center justify-center"
+                  >
+                    <Ionicons name={meta.icon} size={17} color={meta.color} />
                   </View>
-                  {rec.urgency && (
-                    <View className='rounded-full' style={{ paddingHorizontal: 9, paddingVertical: 3, backgroundColor: urgency.bg }}>
-                      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: urgency.color, fontSize: 9, letterSpacing: 0.5 }}>
-                        {urgency.label}
-                      </SafeText>
-                    </View>
-                  )}
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: meta.color }} className="text-[11px] tracking-wider uppercase">
+                    {meta.label}
+                  </SafeText>
                 </View>
 
-                {/* Title */}
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 15, lineHeight: 22 }}>
-                  {rec.title}
-                </SafeText>
+                <View className="flex-row items-center gap-2">
+                  {rec.urgency && <StatusBadge label={urgency.label} tone={urgency.tone} />}
+                  <Pressable
+                    onPress={() => handleDismiss(rec.id)}
+                    hitSlop={8}
+                    accessibilityLabel="Dismiss recommendation"
+                    className="w-7 h-7 rounded-full bg-white/[0.06] items-center justify-center"
+                  >
+                    <Ionicons name="close" size={14} color="#94A3B8" />
+                  </Pressable>
+                </View>
+              </View>
 
-                {/* Message */}
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 13, lineHeight: 20, marginTop: 6 }} numberOfLines={3}>
-                  {rec.message}
-                </SafeText>
+              {/* Title & message */}
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[15px] leading-6">
+                {rec.title}
+              </SafeText>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[13px] leading-5 mt-1.5" numberOfLines={3}>
+                {rec.message}
+              </SafeText>
 
-                {/* Confidence bar */}
-                {rec.confidenceScore != null && (
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 }}>
-                    <View style={{ flex: 1, height: 4, borderRadius: 99, backgroundColor: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
-                      <View style={{ width: `${Math.round(rec.confidenceScore * 100)}%`, height: '100%', backgroundColor: meta.color, borderRadius: 99 }} />
-                    </View>
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: 'rgba(148,163,184,0.5)', fontSize: 10 }}>
-                      {Math.round(rec.confidenceScore * 100)}%
+              {/* Relevance / Confidence + Freshness */}
+              <View className="flex-row items-center justify-between mt-3 pt-2.5 border-t border-white/10">
+                {rec.confidenceScore != null ? (
+                  <View className="flex-row items-center gap-1.5">
+                    <Ionicons name="analytics-outline" size={13} color={meta.color} />
+                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-slate-300">
+                      {Math.round(Math.min(1, Math.max(0, rec.confidenceScore)) * 100)}% relevance
                     </SafeText>
                   </View>
-                )}
-
-                {/* Category tag */}
-                {rec.category && (
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: 'rgba(148,163,184,0.5)', fontSize: 10, marginTop: 8 }}>
-                    {rec.category.toUpperCase()}
+                ) : (
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-slate-400">
+                    {rec.category ? rec.category.toUpperCase() : 'TRIP INSIGHT'}
                   </SafeText>
                 )}
+                {freshness && (
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[10px] text-slate-400">
+                    {freshness}
+                  </SafeText>
+                )}
+              </View>
 
-                {/* Action row */}
-                <View style={{ flexDirection: 'row', gap: 8, marginTop: 14 }}>
-                  <Pressable
-                    onPress={() => router.push(({ pathname: `/recommendations/${rec.id}` } as any))}
-                    className='rounded-full'
-                    style={{ flex: 1, backgroundColor: meta.color, paddingVertical: 11, alignItems: 'center', justifyContent: 'center' }}
-                  >
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: meta.color === '#F59E0B' ? 'rgba(10,11,30,0.9)' : '#fff', fontSize: 12 }}>
-                      {rec.actionText ?? 'View details'}
-                    </SafeText>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => handleToggleSave(rec)}
-                    className='rounded-full'
-                    style={{ width: 46, height: 46, borderWidth: 1, borderColor: saved ? 'rgba(34,197,94,0.3)' : 'rgba(255,255,255,0.12)', backgroundColor: saved ? 'rgba(34,197,94,0.12)' : 'rgba(255,255,255,0.04)', alignItems: 'center', justifyContent: 'center' }}
-                  >
-                    <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={17} color={saved ? '#22C55E' : 'rgba(248,250,252,0.6)'} />
-                  </Pressable>
-                  <Pressable
-                    onPress={() => handleAskAIDestinationTips(rec)}
-                    className='rounded-full'
-                    style={{ width: 46, height: 46, borderWidth: 1, borderColor: 'rgba(34,197,94,0.25)', backgroundColor: 'rgba(34,197,94,0.07)', alignItems: 'center', justifyContent: 'center' }}
-                  >
-                    <Ionicons name="compass-outline" size={17} color="#22C55E" />
-                  </Pressable>
-                </View>
+              {/* Action row */}
+              <View className="flex-row items-center gap-2 mt-3.5">
+                <Pressable
+                  onPress={() => router.push({ pathname: `/recommendations/${rec.id}` } as any)}
+                  style={{ backgroundColor: `${meta.color}28`, borderColor: `${meta.color}55`, borderWidth: 1 }}
+                  className="flex-1 rounded-full py-3 px-4 items-center justify-center flex-row gap-1.5 active:opacity-80"
+                >
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F8FAFC' }} className="text-[12px]">
+                    {rec.actionText ?? 'View details'}
+                  </SafeText>
+                  <Ionicons name="arrow-forward" size={14} color="#F8FAFC" />
+                </Pressable>
+
+                <Pressable
+                  onPress={() => handleToggleSave(rec)}
+                  accessibilityLabel={saved ? 'Unsave recommendation' : 'Save recommendation'}
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderColor: saved ? 'rgba(34,197,94,0.4)' : 'rgba(255,255,255,0.14)',
+                    backgroundColor: saved ? 'rgba(34,197,94,0.14)' : 'rgba(255,255,255,0.05)',
+                    borderWidth: 1,
+                  }}
+                  className="rounded-full items-center justify-center active:opacity-80"
+                >
+                  <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={17} color={saved ? '#22C55E' : '#CBD5E1'} />
+                </Pressable>
+
+                <Pressable
+                  onPress={() => handleAskAIDestinationTips(rec)}
+                  accessibilityLabel="Ask AI about this recommendation"
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderColor: 'rgba(139,92,246,0.35)',
+                    backgroundColor: 'rgba(139,92,246,0.12)',
+                    borderWidth: 1,
+                  }}
+                  className="rounded-full items-center justify-center active:opacity-80"
+                >
+                  <Ionicons name="sparkles-outline" size={17} color="#A78BFA" />
+                </Pressable>
               </View>
             </View>
           );
         })}
 
-        {/* ── Empty state ── */}
-        {!filtered.length && (
-          <View style={{ alignItems: 'center', paddingTop: 40, paddingHorizontal: 32 }}>
-            <LinearGradient
-              colors={['rgba(34,197,94,0.2)', 'rgba(34,197,94,0.04)']}
-              style={{ width: 80, height: 80, borderRadius: 40, alignItems: 'center', justifyContent: 'center', marginBottom: 20, borderWidth: 1, borderColor: 'rgba(34,197,94,0.25)' }}
-            >
-              <Ionicons name="analytics-outline" size={36} color="#4ade80" />
-            </LinearGradient>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 17, textAlign: 'center' }}>
-              {tab === 'all'
-                ? 'Monitoring is warming up'
-                : `No ${tab} recommendations yet`}
-            </SafeText>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 13, lineHeight: 20, textAlign: 'center', marginTop: 10 }}>
-              {trip
-                ? `TICS generates ${tab === 'all' ? 'personalized' : tab} recommendations from live ${tab === 'weather' ? 'weather conditions' : tab === 'flight' ? 'flight data' : tab === 'timing' ? 'departure timing' : 'travel intelligence'} for ${trip.title}. Tap refresh to run a monitoring cycle now.`
-                : 'Add a trip to receive AI-powered recommendations based on real-time flight and weather data.'}
-            </SafeText>
-            <Pressable
-              onPress={handleRefresh}
-              disabled={refreshing}
-              className='rounded-full p-5'
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20, borderWidth: 1, borderColor: 'rgba(34,197,94,0.3)', backgroundColor: 'rgba(34,197,94,0.1)',}}
-            >
-              {refreshing ? <ActivityIndicator size={14} color="#22C55E" /> : <Ionicons name="refresh" size={16} color="#22C55E" />}
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', fontSize: 13 }}>
-                {refreshing ? 'Running monitoring cycle…' : 'Run monitoring cycle'}
-              </SafeText>
-            </Pressable>
-          </View>
+        {/* Empty State */}
+        {filtered.length === 0 && (
+          <StateView
+            variant="empty"
+            icon={tab === 'all' ? 'analytics-outline' : 'options-outline'}
+            title={
+              tab === 'all'
+                ? dismissedIds.size > 0
+                  ? 'All recommendations hidden'
+                  : 'No recommendations yet'
+                : `No ${tab} recommendations`
+            }
+            message={
+              dismissedIds.size > 0
+                ? 'Restore hidden recommendations or run a fresh monitoring cycle.'
+                : trip
+                  ? `TICS generates recommendations from live flight, weather, and schedule data for ${trip.title}.`
+                  : 'Add a trip to receive personalized recommendations based on live flight and weather monitoring.'
+            }
+            actionLabel={
+              dismissedIds.size > 0
+                ? 'Show hidden'
+                : tab !== 'all'
+                  ? 'Show all'
+                  : trip && !isCompletedOrCancelled
+                    ? refreshing
+                      ? 'Checking…'
+                      : 'Run monitoring cycle'
+                    : 'Explore Destinations'
+            }
+            onAction={() => {
+              if (dismissedIds.size > 0) setDismissedIds(new Set());
+              else if (tab !== 'all') setTab('all');
+              else if (trip && !isCompletedOrCancelled) void handleRefresh();
+              else router.push('/explore' as any);
+            }}
+          />
         )}
       </ScrollView>
 
@@ -476,9 +527,21 @@ export default function SmartRecommendationsScreen() {
         visible={showOptions}
         onClose={() => setShowOptions(false)}
         title="Recommendations"
-        description="Actions"
+        description="Manage trip recommendations"
         maxHeightRatio={0.6}
         actions={[
+          ...(dismissedIds.size > 0
+            ? [
+                {
+                  label: `Restore ${dismissedIds.size} hidden`,
+                  variant: 'secondary' as const,
+                  onPress: () => {
+                    setShowOptions(false);
+                    setDismissedIds(new Set());
+                  },
+                },
+              ]
+            : []),
           ...(isCompletedOrCancelled
             ? [
                 {
@@ -486,7 +549,14 @@ export default function SmartRecommendationsScreen() {
                   variant: 'destructive' as const,
                   onPress: () => {
                     setShowOptions(false);
-                    handleClearCompleted();
+                    showAlertModal(
+                      'Clear Recommendations?',
+                      `This will permanently remove archived recommendations for "${trip?.title}".`,
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        { text: 'Clear', style: 'destructive', onPress: () => void handleClearCompleted() },
+                      ],
+                    );
                   },
                 },
               ]
@@ -494,9 +564,10 @@ export default function SmartRecommendationsScreen() {
           {
             label: 'Refresh monitoring',
             variant: 'primary',
+            disabled: !trip || isCompletedOrCancelled || refreshing,
             onPress: () => {
               setShowOptions(false);
-              handleRefresh();
+              void handleRefresh();
             },
           },
           {

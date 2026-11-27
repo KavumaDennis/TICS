@@ -1,11 +1,21 @@
+/**
+ * AlertsCenterScreen.tsx
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Unified Alerts & Coordination Inbox.
+ * Features:
+ *  - Trip switcher for multi-trip travelers
+ *  - Real status (All / Active / Unread / Resolved), severity, category & sort filters
+ *  - Deduplication, expiry & staleness indicators, source attribution
+ *  - Reactive coordination notifications inbox (useNotificationStore)
+ *  - Direct deep links to alert details, recovery plans, and trip details
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LinearGradient } from 'expo-linear-gradient';
 
-import Card from '@/src/components/Card';
 import type { Alert } from '@/src/store/alertStore';
 import { useAlertStore } from '@/src/store/alertStore';
 import { useTripStore } from '@/src/store/tripStore';
@@ -14,134 +24,175 @@ import { useTripStatus } from '@/src/hooks/useTripStatus';
 import { useAlertModal } from '@/src/components/AlertModal';
 import { refreshTripMonitoring } from '@/src/firebase/callables';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { useNotificationStore } from '@/src/store/notificationStore';
+import {
+  FilterChip,
+  HeaderIconButton,
+  ScreenHeader,
+  StateView,
+  StatusBadge,
+  type IoniconName,
+  type SemanticTone,
+} from '@/src/components/ui/TicsPrimitives';
+import {
+  dedupeAlerts,
+  filterAndSortAlerts,
+  formatRelativeFreshness,
+  isAlertEffectivelyActive,
+  isAlertExpired,
+  isAlertStale,
+  normalizeAlertCategory,
+  type AlertCategoryFilter,
+  type AlertSeverityFilter,
+  type AlertSortOption,
+  type AlertStatusFilter,
+} from '@/src/utils/moduleFilters';
 
-type TabKey = 'all' | 'active' | 'updates';
+const SOURCE_LABELS: Record<string, string> = {
+  openweather: 'OpenWeather',
+  aviationstack: 'AviationStack',
+  ai: 'TICS AI',
+  system: 'TICS Monitoring',
+};
 
-/* ── Per-severity styling ─────────────────────────────────────────────────── */
+const CATEGORY_ICONS: Record<string, IoniconName> = {
+  flight: 'airplane-outline',
+  weather: 'cloud-outline',
+  transport: 'car-outline',
+  general: 'information-circle-outline',
+};
 
-function severityStyles(sev: Alert['severity'] | string) {
+function severityMeta(sev: Alert['severity'] | string, isResolved: boolean): {
+  tone: SemanticTone;
+  icon: IoniconName;
+  color: string;
+  surfaceBg: string;
+  borderColor: string;
+  label: string;
+} {
+  if (isResolved) {
+    return {
+      tone: 'neutral',
+      icon: 'checkmark-circle-outline',
+      color: '#94A3B8',
+      surfaceBg: 'rgba(255,255,255,0.04)',
+      borderColor: 'rgba(255,255,255,0.10)',
+      label: 'RESOLVED',
+    };
+  }
   switch (sev) {
     case 'critical':
       return {
-        icon: 'alert-circle' as const,
+        tone: 'critical',
+        icon: 'alert-circle-outline',
         color: '#EF4444',
-        cardBg: 'rgba(239,68,68,0.30)',
-        tagBg: '#EF4444',
-        tagText: '#fff',
-        iconGradient: ['rgba(239,68,68,0.18)', 'rgba(239,68,68,0.06)'] as [string, string],
+        surfaceBg: 'rgba(239,68,68,0.12)',
+        borderColor: 'rgba(239,68,68,0.35)',
         label: 'CRITICAL',
       };
     case 'warning':
       return {
-        icon: 'warning' as const,
+        tone: 'warning',
+        icon: 'warning-outline',
         color: '#F59E0B',
-        cardBg: 'rgba(245,158,11,0.30)',
-        tagBg: '#F59E0B',
-        tagText: '#000',
-        iconGradient: ['rgba(245,158,11,0.18)', 'rgba(245,158,11,0.06)'] as [string, string],
+        surfaceBg: 'rgba(245,158,11,0.10)',
+        borderColor: 'rgba(245,158,11,0.32)',
         label: 'WARNING',
       };
     case 'info':
       return {
-        icon: 'information-circle' as const,
-        color: '#3B82F6',
-        cardBg: 'rgba(59,130,246,0.30)',
-        tagBg: '#3B82F6',
-        tagText: '#fff',
-        iconGradient: ['rgba(59,130,246,0.18)', 'rgba(59,130,246,0.06)'] as [string, string],
+        tone: 'info',
+        icon: 'information-circle-outline',
+        color: '#60A5FA',
+        surfaceBg: 'rgba(255,255,255,0.05)',
+        borderColor: 'rgba(59,130,246,0.22)',
         label: 'INFO',
       };
     default:
-      // low / unknown
       return {
-        icon: 'checkmark-circle' as const,
+        tone: 'success',
+        icon: 'checkmark-circle-outline',
         color: '#22C55E',
-        cardBg: 'rgba(34,197,94,0.30)',
-        tagBg: '#22C55E',
-        tagText: '#000',
-        iconGradient: ['rgba(34,197,94,0.18)', 'rgba(34,197,94,0.06)'] as [string, string],
+        surfaceBg: 'rgba(255,255,255,0.04)',
+        borderColor: 'rgba(34,197,94,0.20)',
         label: 'LOW',
       };
   }
 }
 
-/* ── Screen ───────────────────────────────────────────────────────────────── */
-
 export default function AlertsCenterScreen() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const [tab, setTab] = useState<TabKey>('all');
+  const [statusFilter, setStatusFilter] = useState<AlertStatusFilter>('all');
+  const [severityFilter, setSeverityFilter] = useState<AlertSeverityFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<AlertCategoryFilter>('all');
+  const [sortBy, setSortBy] = useState<AlertSortOption>('severity');
   const [refreshing, setRefreshing] = useState(false);
   const [markingRead, setMarkingRead] = useState(false);
-  const uid = useAuthStore((s) => s.token);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
+  const uid = useAuthStore((s) => s.token);
   const { modal: alertModal, showAlert: showRefreshAlert } = useAlertModal();
   const { modal: optionsModal, showAlert: showOptionsAlert } = useAlertModal();
 
-  // Allow switching between trips in this screen
+  // Reactive subscriptions (never stale .getState() during render)
   const trips = useTripStore((s) => s.trips);
   const storedActiveTripId = useTripStore((s) => s.activeTripId);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+  const alertsByTripId = useAlertStore((s) => s.alertsByTripId);
+  const storeError = useAlertStore((s) => s.error);
+  const notifications = useNotificationStore((s) => s.notifications);
+  const markNotifRead = useNotificationStore((s) => s.markAsRead);
 
-  // Resolve which trip to show — prefer local selection, fall back to active
   const trip = useMemo(() => {
     const id = selectedTripId ?? storedActiveTripId;
     return id ? trips.find((t) => t.id === id) ?? trips[0] ?? null : trips[0] ?? null;
   }, [selectedTripId, storedActiveTripId, trips]);
 
-  // Trip status awareness
-  const { isCompleted, isCancelled, showLiveAlerts } = useTripStatus(trip);
-  const isCompletedOrCancelled = isCompleted || isCancelled;
+  const { isCompleted, isCancelled } = useTripStatus(trip);
+  const tripEnded = isCompleted || isCancelled;
 
-  const alertsByTripId = useAlertStore((s) => s.alertsByTripId);
-  const alerts = useMemo(() => {
+  const rawAlerts = useMemo(() => {
     if (!trip) return [];
     return alertsByTripId[trip.id] ?? [];
   }, [alertsByTripId, trip]);
 
-  // For completed trips, only show historical alerts (mark all as read/not active)
-  const adjustedAlerts = useMemo(() => {
-    if (isCompletedOrCancelled) {
-      return alerts.map((a) => ({ ...a, active: false }));
-    }
-    return alerts;
-  }, [alerts, isCompletedOrCancelled]);
+  const uniqueAlerts = useMemo(() => dedupeAlerts(rawAlerts), [rawAlerts]);
 
-  // ── Auto-load alerts when screen mounts and no alerts exist yet ──
+  // Auto-load monitoring once per trip when no alerts are loaded yet
   const autoLoadedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
-    if (!trip || !uid || refreshing || isCompletedOrCancelled) return;
-    // Only auto-load once per trip session to avoid repeated calls
+    if (!trip || !uid || refreshing || tripEnded) return;
     if (autoLoadedRef.current.has(trip.id)) return;
-    // Only auto-load when there's no data yet
-    if (alerts.length > 0) return;
+    if (rawAlerts.length > 0) return;
 
     autoLoadedRef.current.add(trip.id);
     (async () => {
       setRefreshing(true);
+      setLoadError(null);
       try {
         await refreshTripMonitoring(trip.id);
-        if (uid && trip) useAlertStore.getState().startAlertsListener(uid, trip.id);
-      } catch {
-        // Silently fail — user can still tap the refresh button
+        useAlertStore.getState().startAlertsListener(uid, trip.id);
+      } catch (e: any) {
+        setLoadError(e?.message ?? null);
       } finally {
         setRefreshing(false);
       }
     })();
-  }, [trip?.id, uid, alerts.length, isCompletedOrCancelled]);
+  }, [trip?.id, uid, rawAlerts.length, tripEnded]);
 
   async function handleRefresh() {
-    if (!trip || !uid || refreshing || isCompletedOrCancelled) return;
+    if (!trip || !uid || refreshing || tripEnded) return;
     setRefreshing(true);
+    setLoadError(null);
     try {
       await refreshTripMonitoring(trip.id);
-      if (uid && trip) useAlertStore.getState().startAlertsListener(uid, trip.id);
+      useAlertStore.getState().startAlertsListener(uid, trip.id);
     } catch (e: any) {
-      if (e?.message === 'Unavailable' || e?.code === 'unavailable') {
-        showRefreshAlert('Refresh limited', 'Could not reach server. Showing cached data.', [{ text: 'OK', style: 'primary' }]);
-      } else {
-        showRefreshAlert('Refresh failed', e?.message ?? 'Please try again.', [{ text: 'OK', style: 'primary' }]);
-      }
+      const msg = e?.message === 'Unavailable' || e?.code === 'unavailable'
+        ? 'Could not reach server. Showing cached data.'
+        : (e?.message ?? 'Please try again.');
+      setLoadError(msg);
+      showRefreshAlert('Refresh limited', msg, [{ text: 'OK', style: 'primary' }]);
     } finally {
       setRefreshing(false);
     }
@@ -163,213 +214,354 @@ export default function AlertsCenterScreen() {
     }
   }
 
-  const counts = useMemo(() => ({
-    all: adjustedAlerts.length,
-    active: adjustedAlerts.filter((a) => a.active && !a.read).length,
-    updates: adjustedAlerts.filter((a) => a.read || !a.active).length,
-  }), [adjustedAlerts]);
+  const resetFilters = () => {
+    setStatusFilter('all');
+    setSeverityFilter('all');
+    setCategoryFilter('all');
+    setSortBy('severity');
+  };
 
-  // Tab filter only — no severity filter row
-  const filtered = useMemo(() => {
-    if (tab === 'active') return adjustedAlerts.filter((a) => a.active && !a.read);
-    if (tab === 'updates') return adjustedAlerts.filter((a) => a.read || !a.active);
-    return adjustedAlerts;
-  }, [adjustedAlerts, tab]);
+  const hasActiveFilters =
+    statusFilter !== 'all' || severityFilter !== 'all' || categoryFilter !== 'all';
 
-  function TabChip({ id, label, count }: { id: TabKey; label: string; count: number }) {
-    const isActive = tab === id;
-    return (
-      <Pressable onPress={() => setTab(id)} className="active:opacity-90">
-        <View
-          className={[
-            'rounded-full border px-6 py-3',
-            isActive ? 'border-tics-red bg-tics-red' : 'border border-tics-amber/20',
-          ].join(' ')}
-        >
-          <SafeText
-            style={{ fontFamily: 'ShareTech_400Regular' }}
-            className={`text-[11px] ${isActive ? 'text-white' : 'text-tics-muted'}`}
-          >
-            {label}{count > 0 ? ` (${count})` : ''}
-          </SafeText>
-        </View>
-      </Pressable>
-    );
-  }
+  const counts = useMemo(() => {
+    const active = uniqueAlerts.filter((a) => isAlertEffectivelyActive(a, tripEnded)).length;
+    const unread = uniqueAlerts.filter((a) => !a.read).length;
+    const resolved = uniqueAlerts.length - active;
+    return { all: uniqueAlerts.length, active, unread, resolved };
+  }, [uniqueAlerts, tripEnded]);
+
+  const filtered = useMemo(
+    () =>
+      filterAndSortAlerts(uniqueAlerts, {
+        status: statusFilter,
+        severity: severityFilter,
+        category: categoryFilter,
+        sort: sortBy,
+        tripEnded,
+      }),
+    [uniqueAlerts, statusFilter, severityFilter, categoryFilter, sortBy, tripEnded],
+  );
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications],
+  );
 
   return (
-    <View className="flex-1 p-1">
+    <View className="flex-1 bg-[#0a0b1e]">
+      <ScreenHeader
+        title="Alerts Center"
+        subtitle={
+          trip
+            ? `${trip.title}${trip.flightNumber ? ` · ${trip.flightNumber}` : ''}${tripEnded ? ' (Archived)' : ''}`
+            : 'No active trips'
+        }
+        onBack={() => router.back()}
+        rightActions={
+          <>
+            <HeaderIconButton
+              icon="refresh-outline"
+              onPress={handleRefresh}
+              loading={refreshing}
+              disabled={!trip || tripEnded}
+              accessibilityLabel="Refresh alerts"
+            />
+            <HeaderIconButton
+              icon="ellipsis-horizontal"
+              onPress={() =>
+                showOptionsAlert('Alerts', 'Choose an action', [
+                  { text: 'Mark all read', style: 'primary', onPress: handleMarkAllRead },
+                  { text: 'Reset filters', onPress: resetFilters },
+                  { text: 'Cancel', style: 'cancel' },
+                ])
+              }
+              accessibilityLabel="Alert options"
+            />
+          </>
+        }
+      />
 
-      {/* ── Header ── */}
-      <View className="p-2 mb-4 flex-row items-center justify-between gap-1 bg-tics-amber/25 border border-tics-amber/10 rounded-full">
-        <View className="flex-row items-center gap-2">
-          <Pressable
-            onPress={() => router.back()}
-            style={{ height: 46, width: 46 }}
-            className="items-center justify-center bg-tics-amber/35 border border-tics-amber/20 rounded-full"
-          >
-            <Ionicons name="chevron-back" size={22} color="#fff" />
-          </Pressable>
-          {/* <View
-            style={{ height: 46, width: 46 }}
-            className="items-center justify-center rounded-full border border-tics-red/50">
-            <Ionicons name="notifications-outline" size={18} color="#EF4444" />
-          </View> */}
-        </View>
-
-        <View className="px-2 pb-1">
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[17px] text-white">Alerts Center</SafeText>
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-1 text-[13px] text-slate-400">
-            {trip?.title ?? 'No active trips'}
-          </SafeText>
-        </View>
-
-        <View className="flex-row gap-2">
-          <Pressable
-            onPress={handleRefresh}
-            disabled={refreshing}
-            style={{ height: 46, width: 46 }}
-            className="bg-tics-amber/35 border border-tics-amber/20 rounded-full items-center justify-center"
-          >
-            {refreshing
-              ? <ActivityIndicator size={16} color="#96C7B3" />
-              : <Ionicons name="refresh" size={18} color="#fff" />}
-          </Pressable>
-          <Pressable
-            onPress={() => showOptionsAlert('Alerts', 'Actions', [
-              { text: 'Mark all read', style: 'primary', onPress: handleMarkAllRead },
-              { text: 'Clear tab filter', onPress: () => setTab('all') },
-              { text: 'Cancel', style: 'cancel' },
-            ])}
-            style={{ height: 46, width: 46 }}
-            className="bg-tics-amber/35 border border-tics-amber/20 rounded-full items-center justify-center"
-          >
-            <Ionicons name="ellipsis-horizontal" size={18} color="#fff" />
-          </Pressable>
-        </View>
-      </View>
-
-      {/* ── Title ── */}
-
-
-      {/* ── Trip switcher (shows when user has multiple trips) ── */}
+      {/* Trip switcher */}
       {trips.length > 1 && (
         <ScrollView
-          className="mb-1 px-1"
           horizontal
           showsHorizontalScrollIndicator={false}
           style={{ maxHeight: 44 }}
-          contentContainerStyle={{ gap: 8, alignItems: 'center' }}
+          contentContainerStyle={{ paddingHorizontal: 10, gap: 8, alignItems: 'center' }}
         >
-          {trips.map((t) => {
-            const isSelected = t.id === trip?.id;
-            return (
-              <Pressable key={t.id} onPress={() => setSelectedTripId(t.id)}>
-                <View style={{
-                  borderWidth: 1,
-                }}
-                className={`p-4 rounded-full ${isSelected ? "bg-tics-amber/35 border border-tics-amber/20" : ""} border border-tics-amber/20`}
-                >
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', fontSize: 12, color: isSelected ? '#fff' : 'rgba(148,163,184,0.8)' }}>
-                    {t.title}
-                  </SafeText>
-                </View>
-              </Pressable>
-            );
-          })}
+          {trips.map((t) => (
+            <FilterChip
+              key={t.id}
+              label={t.title}
+              active={t.id === trip?.id}
+              onPress={() => setSelectedTripId(t.id)}
+              icon="airplane-outline"
+            />
+          ))}
         </ScrollView>
       )}
 
-      {/* ── Tab chips (All / Active / Updates) ── */}
-      <View className="flex-row gap-3 mt-2 px-1">
-        <TabChip id="all" label="All" count={counts.all} />
-        <TabChip id="active" label="Active" count={counts.active} />
-        <TabChip id="updates" label="Updates" count={counts.updates} />
-      </View>
-
-      {/* ── Count + mark all read ── */}
-      <View className="p-2 mx-1 flex-row items-center justify-between gap-1 bg-tics-amber/25 border border-tics-amber/10 rounded-full px-2 mt-3">
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[12px] text-slate-400 ml-2">
-          {filtered.length ? `${filtered.length} in view` : 'No alerts in this view'}
-        </SafeText>
-        <Pressable
-          onPress={handleMarkAllRead}
-          disabled={markingRead}
-          className="p-2 z-10 flex-row items-center justify-between gap-1 bg-tics-amber/25 border border-tics-amber/10 rounded-full px-4 py-3"
-        >
-          <Ionicons name="checkmark-done" size={17} color="#f8fafc" />
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[12px] text-white">
-            {markingRead ? 'Marking…' : 'Mark all read'}
-          </SafeText>
-        </Pressable>
-      </View>
-
-      {/* ── Alert cards — severity shown as TAG on each card ── */}
+      {/* Status filter row */}
       <ScrollView
-        className="mt-3 flex-1 px-1"
-        contentContainerStyle={{ gap: 12, paddingBottom: 12, paddingTop: 4 }}
-        showsVerticalScrollIndicator={false}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ maxHeight: 46 }}
+        contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: 4, gap: 8, alignItems: 'center' }}
       >
+        <FilterChip label="All" count={counts.all} active={statusFilter === 'all'} onPress={() => setStatusFilter('all')} />
+        <FilterChip label="Active" count={counts.active} active={statusFilter === 'active'} tone="warning" icon="pulse-outline" onPress={() => setStatusFilter('active')} />
+        <FilterChip label="Unread" count={counts.unread} active={statusFilter === 'unread'} tone="info" icon="mail-unread-outline" onPress={() => setStatusFilter('unread')} />
+        <FilterChip label="Resolved" count={counts.resolved} active={statusFilter === 'resolved'} tone="neutral" icon="checkmark-done-outline" onPress={() => setStatusFilter('resolved')} />
+      </ScrollView>
+
+      {/* Severity + Category + Sort filter row */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={{ maxHeight: 44 }}
+        contentContainerStyle={{ paddingHorizontal: 10, paddingBottom: 4, gap: 8, alignItems: 'center' }}
+      >
+        <FilterChip label="Critical" active={severityFilter === 'critical'} tone="critical" icon="alert-circle-outline" onPress={() => setSeverityFilter(severityFilter === 'critical' ? 'all' : 'critical')} />
+        <FilterChip label="Warning" active={severityFilter === 'warning'} tone="warning" icon="warning-outline" onPress={() => setSeverityFilter(severityFilter === 'warning' ? 'all' : 'warning')} />
+        <FilterChip label="Info" active={severityFilter === 'info'} tone="info" icon="information-circle-outline" onPress={() => setSeverityFilter(severityFilter === 'info' ? 'all' : 'info')} />
+        <View className="w-px h-5 bg-white/10 mx-0.5" />
+        <FilterChip label="Flight" active={categoryFilter === 'flight'} icon="airplane-outline" onPress={() => setCategoryFilter(categoryFilter === 'flight' ? 'all' : 'flight')} />
+        <FilterChip label="Weather" active={categoryFilter === 'weather'} icon="cloud-outline" onPress={() => setCategoryFilter(categoryFilter === 'weather' ? 'all' : 'weather')} />
+        <FilterChip label="Transport" active={categoryFilter === 'transport'} icon="car-outline" onPress={() => setCategoryFilter(categoryFilter === 'transport' ? 'all' : 'transport')} />
+        <View className="w-px h-5 bg-white/10 mx-0.5" />
+        <FilterChip
+          label={sortBy === 'severity' ? 'Sort: Severity' : 'Sort: Newest'}
+          active
+          tone="neutral"
+          icon="swap-vertical-outline"
+          onPress={() => setSortBy(sortBy === 'severity' ? 'newest' : 'severity')}
+        />
+      </ScrollView>
+
+      {/* Summary & Bulk Action bar */}
+      <View className="mx-2 mt-1 mb-2 px-3 py-2 flex-row items-center justify-between bg-white/[0.04] border border-white/10 rounded-full">
+        <View className="flex-row items-center gap-2">
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[12px] text-tics-muted">
+            {filtered.length} {filtered.length === 1 ? 'alert' : 'alerts'} in view
+          </SafeText>
+          {hasActiveFilters && (
+            <Pressable onPress={resetFilters} className="px-2.5 py-0.5 rounded-full bg-white/10">
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[10px] text-tics-blue">
+                Clear
+              </SafeText>
+            </Pressable>
+          )}
+        </View>
+
+        {counts.unread > 0 && (
+          <Pressable
+            onPress={handleMarkAllRead}
+            disabled={markingRead}
+            className="flex-row items-center gap-1.5 bg-tics-amber/30 border border-tics-amber/30 rounded-full px-3.5 py-1.5 active:opacity-80"
+          >
+            <Ionicons name="checkmark-done-outline" size={14} color="#F8FAFC" />
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-white">
+              {markingRead ? 'Marking…' : 'Mark all read'}
+            </SafeText>
+          </Pressable>
+        )}
+      </View>
+
+      {/* Error banner */}
+      {(loadError || storeError) && (
+        <View className="mx-2 mb-2 px-3.5 py-2.5 rounded-2xl border border-tics-red/30 bg-tics-red/10 flex-row items-center gap-2">
+          <Ionicons name="cloud-offline-outline" size={16} color="#EF4444" />
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[12px] text-red-300 flex-1">
+            {loadError || storeError}
+          </SafeText>
+          {!tripEnded && (
+            <Pressable onPress={handleRefresh} className="px-2.5 py-1 rounded-full bg-tics-red/20">
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-red-200">
+                Retry
+              </SafeText>
+            </Pressable>
+          )}
+        </View>
+      )}
+
+      <ScrollView
+        className="flex-1 px-2"
+        contentContainerStyle={{ gap: 12, paddingBottom: 32, paddingTop: 2 }}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#3B82F6" />
+        }
+      >
+        {/* Live Operator & System Coordination Notifications */}
+        {notifications.length > 0 && (
+          <View className="mb-1">
+            <View className="flex-row items-center justify-between px-1 mb-2">
+              <View className="flex-row items-center gap-1.5">
+                <Ionicons name="notifications-outline" size={14} color="#93C5FD" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-tics-blue uppercase tracking-wider">
+                  Coordination Updates
+                </SafeText>
+              </View>
+              {unreadNotifCount > 0 && (
+                <StatusBadge label={`${unreadNotifCount} UNREAD`} tone="warning" />
+              )}
+            </View>
+            {notifications.slice(0, 5).map((n) => (
+              <Pressable
+                key={n.id}
+                onPress={() => {
+                  void markNotifRead(n.id);
+                  if (n.deepLink && n.deepLink.startsWith('/')) {
+                    router.push(n.deepLink as any);
+                  } else if (n.data?.assignmentId) {
+                    router.push({
+                      pathname: '/last-mile/tracking' as any,
+                      params: { assignmentId: String(n.data.assignmentId), tripId: String(n.data.tripId ?? '') },
+                    } as any);
+                  } else if (n.data?.requestId) {
+                    router.push('/operator/trip-requests' as any);
+                  } else if (n.data?.tripId) {
+                    router.push(`/operator/recovery-trip/${String(n.data.tripId)}` as any);
+                  }
+                }}
+                className="mb-2 rounded-3xl border border-tics-amber/25 bg-white/[0.05] p-3.5 flex-row items-start gap-3 active:opacity-80"
+              >
+                <View
+                  style={{
+                    width: 36,
+                    height: 36,
+                    borderRadius: 18,
+                    backgroundColor: n.read ? 'rgba(255,255,255,0.06)' : 'rgba(245,158,11,0.16)',
+                  }}
+                  className="items-center justify-center"
+                >
+                  <Ionicons
+                    name={n.read ? 'notifications-outline' : 'notifications'}
+                    size={17}
+                    color={n.read ? '#94A3B8' : '#F59E0B'}
+                  />
+                </View>
+                <View className="flex-1">
+                  <View className="flex-row items-center justify-between gap-2">
+                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[13px] text-tics-text flex-1" numberOfLines={1}>
+                      {n.title}
+                    </SafeText>
+                    {!n.read && <View className="w-2 h-2 rounded-full bg-amber-400" />}
+                  </View>
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[12px] text-tics-muted mt-0.5 leading-4" numberOfLines={2}>
+                    {n.message}
+                  </SafeText>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color="#64748B" style={{ marginTop: 8 }} />
+              </Pressable>
+            ))}
+          </View>
+        )}
+
+        {/* Alert Cards */}
         {filtered.map((a) => {
-          const s = severityStyles(a.severity);
+          const isEffectiveActive = isAlertEffectivelyActive(a, tripEnded);
+          const expired = isAlertExpired(a);
+          const stale = isEffectiveActive && isAlertStale(a);
+          const s = severityMeta(a.severity, !isEffectiveActive);
+          const catKey = normalizeAlertCategory(a.category);
+          const freshness = formatRelativeFreshness(a.updatedAt ?? a.createdAt);
+          const isDisruption = isEffectiveActive && (a.severity === 'critical' || a.severity === 'warning');
+
           return (
             <Pressable
               key={a.id}
-              onPress={() => router.push(({ pathname: `/alerts/${a.id}` } as any))}
-              className="active:opacity-80"
+              onPress={() => router.push({ pathname: `/alerts/${a.id}` } as any)}
+              className="active:opacity-85"
             >
               <View
                 style={{
-                  backgroundColor: s.cardBg,
-                  padding: 16,
+                  backgroundColor: s.surfaceBg,
+                  borderColor: s.borderColor,
+                  borderWidth: 1,
                 }}
-                className='rounded-4xl'
+                className="rounded-3xl p-4"
               >
-                <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-                  {/* Icon */}
-                  <LinearGradient
-                    colors={s.iconGradient}
+                <View className="flex-row items-start gap-3">
+                  <View
                     style={{
                       width: 40,
                       height: 40,
-                      alignItems: 'center',
-                      justifyContent: 'center',
+                      borderRadius: 20,
+                      backgroundColor: `${s.color}20`,
+                      borderColor: `${s.color}40`,
+                      borderWidth: 1,
                     }}
-                    className='rounded-full'
+                    className="items-center justify-center"
                   >
-                    <Ionicons name={s.icon} size={20} color={s.color} />
-                  </LinearGradient>
+                    <Ionicons name={s.icon} size={19} color={s.color} />
+                  </View>
 
-                  {/* Content */}
-                  <View style={{ flex: 1, marginLeft: 12 }}>
-                    {/* Title + severity tag on same row */}
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <SafeText
-                        style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 14, flex: 1 }}
-                        numberOfLines={2}
-                      >
-                        {a.title ?? 'Alert'}
-                      </SafeText>
-                      {/* Colored severity tag — NOT a filter, just a label */}
-                      <View
-                        style={{
-                          backgroundColor: s.tagBg,
-                          paddingHorizontal: 8,
-                          paddingVertical: 3,
-                        }}
-                        className='rounded-full'
-                      >
-                        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: s.tagText, fontSize: 10 }}>
-                          {s.label}
-                        </SafeText>
+                  <View className="flex-1">
+                    <View className="flex-row items-center justify-between gap-2">
+                      <View className="flex-row items-center gap-1.5 flex-wrap flex-1">
+                        <StatusBadge
+                          label={expired ? 'EXPIRED' : s.label}
+                          tone={expired ? 'neutral' : s.tone}
+                        />
+                        <StatusBadge
+                          label={catKey.toUpperCase()}
+                          tone="neutral"
+                          icon={CATEGORY_ICONS[catKey]}
+                        />
+                        {!a.read && (
+                          <View className="w-2 h-2 rounded-full bg-tics-blue" />
+                        )}
                       </View>
+                      {stale && <StatusBadge label="STALE" tone="warning" icon="time-outline" />}
                     </View>
 
                     <SafeText
-                      style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 13, lineHeight: 20, marginTop: 6 }}
+                      style={{ fontFamily: 'ShareTech_400Regular' }}
+                      className="text-tics-text text-[15px] mt-2 leading-5"
+                      numberOfLines={2}
                     >
-                      {a.message ?? ''}
+                      {a.title || 'Alert'}
                     </SafeText>
+
+                    <SafeText
+                      style={{ fontFamily: 'ShareTech_400Regular' }}
+                      className="text-tics-muted text-[12px] leading-5 mt-1"
+                      numberOfLines={3}
+                    >
+                      {a.message}
+                    </SafeText>
+
+                    {/* Footer metadata */}
+                    <View className="flex-row items-center justify-between mt-3 pt-2.5 border-t border-white/10">
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-slate-400">
+                        {SOURCE_LABELS[a.source ?? 'system'] ?? 'TICS Monitoring'}
+                        {freshness ? ` · ${freshness}` : ''}
+                      </SafeText>
+
+                      {isDisruption && trip ? (
+                        <Pressable
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            router.push(`/operator/recovery-trip/${trip.id}` as any);
+                          }}
+                          className="flex-row items-center gap-1 rounded-full bg-tics-amber/35 border border-tics-amber/40 px-3 py-1"
+                        >
+                          <Ionicons name="shield-checkmark-outline" size={12} color="#F8FAFC" />
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-white">
+                            Recovery
+                          </SafeText>
+                        </Pressable>
+                      ) : (
+                        <View className="flex-row items-center gap-1">
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-slate-400">
+                            {a.read ? 'Read' : 'Details'}
+                          </SafeText>
+                          <Ionicons name="chevron-forward" size={13} color="#94A3B8" />
+                        </View>
+                      )}
+                    </View>
                   </View>
                 </View>
               </View>
@@ -378,28 +570,30 @@ export default function AlertsCenterScreen() {
         })}
 
         {/* Empty state */}
-        {!filtered.length && (
-          <Card accent="none" className="items-center px-6 py-14">
-            <LinearGradient
-              colors={['rgba(239,68,68,0.15)', 'rgba(239,68,68,0.05)']}
-              style={{
-                width: 72, height: 72, borderRadius: 36,
-                alignItems: 'center', justifyContent: 'center',
-                marginBottom: 16, borderWidth: 1,
-                borderColor: 'rgba(239,68,68,0.25)',
-              }}
-            >
-              <Ionicons name="notifications-off-outline" size={32} color="#f87171" />
-            </LinearGradient>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-center text-[16px] text-white">
-              Nothing to review
-            </SafeText>
-            <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-3 text-center text-[13px] leading-5 text-slate-400">
-              When monitoring detects delays, gate changes, or weather impacts they show up here with severity tags and clear next steps.
-            </Text>
-          </Card>
+        {filtered.length === 0 && (
+          <StateView
+            variant="empty"
+            icon={hasActiveFilters ? 'options-outline' : 'shield-checkmark-outline'}
+            title={hasActiveFilters ? 'No matching alerts' : 'All clear for this trip'}
+            message={
+              hasActiveFilters
+                ? 'No alerts match your current status, severity, or category filters.'
+                : trip
+                  ? 'Flight delays, gate changes, and weather impacts will appear here automatically with clear next steps.'
+                  : 'Add a trip to activate real-time flight and weather monitoring.'
+            }
+            actionLabel={hasActiveFilters ? 'Clear filters' : trip && !tripEnded ? 'Check now' : 'Add Trip'}
+            onAction={
+              hasActiveFilters
+                ? resetFilters
+                : trip && !tripEnded
+                  ? handleRefresh
+                  : () => router.push('/trip-input' as any)
+            }
+          />
         )}
       </ScrollView>
+
       {alertModal}
       {optionsModal}
     </View>

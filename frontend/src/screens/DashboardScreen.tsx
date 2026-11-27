@@ -142,9 +142,9 @@ const CarouselItem = memo(function CarouselItem({ t, alertsByTripId, recsByTripI
                     </SafeText>
                   </View>
                   <View style={{ height: 4, backgroundColor: 'rgba(255,255,255,0.08)', borderRadius: 2, overflow: 'hidden' }}>
-                    <View style={{ 
-                      height: '100%', 
-                      width: `${Math.min(tripProgress, 100)}%`, 
+                    <View style={{
+                      height: '100%',
+                      width: `${Math.min(tripProgress, 100)}%`,
                       backgroundColor: tripProgress > 0 ? '#22C55E' : '#3B82F6',
                       borderRadius: 2,
                     }} />
@@ -348,27 +348,47 @@ export default function DashboardScreen() {
     const refTrip = latestTrip; // reference trip for navigation
     const actions = [
       {
-        key: 'add-trip',
+        key: 'plan-journey',
         icon: 'plus-circle-outline' as const,
         iconFamily: 'MaterialCommunityIcons' as const,
-        label: 'Add Trip',
-        subtitle: 'Sync or enter manually',
+        label: 'Plan a Journey',
+        subtitle: 'Create or import a trip',
         color: '#3B82F6',
         bgColor: 'rgba(59,130,246,0.15)',
         onPress: () => router.push('/trip/add' as any),
         disabled: !uid,
       },
       {
-        key: 'contact-operator',
-        icon: 'headset' as const,
+        key: 'find-operator',
+        icon: 'account-search-outline' as const,
         iconFamily: 'MaterialCommunityIcons' as const,
-        label: 'Contact Operator',
-        subtitle: 'Get help & support',
+        label: 'Find an Operator',
+        subtitle: 'Tell us your trip & match',
         color: '#F59E0B',
         bgColor: 'rgba(245,158,11,0.15)',
-        onPress: () => {
-          router.push('/operator/describe-trip' as any);
-        },
+        onPress: () => router.push('/operator/describe-trip' as any),
+        disabled: !uid,
+      },
+      {
+        key: 'my-requests',
+        icon: 'clipboard-text-outline' as const,
+        iconFamily: 'MaterialCommunityIcons' as const,
+        label: 'My Requests',
+        subtitle: 'Track requests & bookings',
+        color: '#8B5CF6',
+        bgColor: 'rgba(139,92,246,0.15)',
+        onPress: () => router.push('/operator/trip-requests' as any),
+        disabled: !uid,
+      },
+      {
+        key: 'my-trips',
+        icon: 'bag-suitcase-outline' as const,
+        iconFamily: 'MaterialCommunityIcons' as const,
+        label: 'My Trips',
+        subtitle: 'Manage your journeys',
+        color: '#06B6D4',
+        bgColor: 'rgba(6,182,212,0.15)',
+        onPress: () => router.push('/trips' as any),
         disabled: !uid,
       },
       {
@@ -376,14 +396,14 @@ export default function DashboardScreen() {
         icon: 'car' as const,
         iconFamily: 'MaterialCommunityIcons' as const,
         label: 'Last Mile',
-        subtitle: 'Request a ride',
+        subtitle: refTrip ? 'Request a ride' : 'Book transport without a trip',
         color: '#22C55E',
         bgColor: 'rgba(34,197,94,0.15)',
         onPress: () => {
           if (refTrip) {
             router.push(({ pathname: `/last-mile/${refTrip.id}` } as any));
           } else {
-            router.push('/trip/add' as any);
+            router.push('/operator/describe-trip?service=transport' as any);
           }
         },
         disabled: !uid,
@@ -392,15 +412,15 @@ export default function DashboardScreen() {
         key: 'recovery-trip',
         icon: 'shield-check' as const,
         iconFamily: 'MaterialCommunityIcons' as const,
-        label: 'Recovery Trip',
-        subtitle: 'Handle disruptions',
+        label: 'Trip Recovery',
+        subtitle: refTrip ? 'Handle disruptions' : 'Requires an active trip',
         color: '#EF4444',
         bgColor: 'rgba(239,68,68,0.15)',
         onPress: () => {
           if (refTrip) {
             router.push(({ pathname: `/operator/recovery-trip/${refTrip.id}` } as any));
           } else {
-            router.push('/trip/add' as any);
+            router.push('/trips' as any);
           }
         },
         disabled: !uid,
@@ -503,8 +523,11 @@ export default function DashboardScreen() {
               fontFamily: 'ShareTech_400Regular',
             }}
             className="text-tics-muted mt-1">
-            Here's your travel overview
+            Here&apos;s your travel overview
           </SafeText>
+        </View>
+        <View className="">
+          <DestinationInsights />
         </View>
       </View>
 
@@ -677,14 +700,14 @@ export default function DashboardScreen() {
                           {tripProgress}%
                         </SafeText>
                       </View>
-                      <View className='rounded-full' style={{ height: 6, backgroundColor: 'rgba(255,255,255,0.08)',overflow: 'hidden' }}>
+                      <View className='rounded-full' style={{ height: 6, backgroundColor: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
                         <View
-                        className='rounded-full'
-                         style={{ 
-                          height: '100%', 
-                          width: `${Math.min(tripProgress, 100)}%`, 
-                          backgroundColor: tripProgress > 0 ? '#22C55E' : '#3B82F6',
-                        }} />
+                          className='rounded-full'
+                          style={{
+                            height: '100%',
+                            width: `${Math.min(tripProgress, 100)}%`,
+                            backgroundColor: tripProgress > 0 ? '#22C55E' : '#3B82F6',
+                          }} />
                       </View>
                       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 9, marginTop: 4 }}>
                         {trip.departureTime && trip.arrivalTime
@@ -834,9 +857,7 @@ export default function DashboardScreen() {
           </View>
         )}
 
-        <View className="mt-5">
-          <DestinationInsights />
-        </View>
+
 
         <View className="mt-5">
           {quickActions}

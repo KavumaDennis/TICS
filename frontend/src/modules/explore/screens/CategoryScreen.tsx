@@ -7,16 +7,15 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import {
   View,
-  Text,
   ScrollView,
   TouchableOpacity,
-  FlatList,
   RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { ExploreService } from '@/src/modules/explore/services';
 import { ExploreEngine } from '@/src/modules/explore/services/ExploreEngine';
 import { enrichDestinations } from '@/src/modules/explore/services/discovery/DestinationImageService';
@@ -27,8 +26,14 @@ import { ExploreScreenSkeleton } from '@/src/modules/explore/components/LoadingS
 import { DestinationCache } from '@/src/modules/explore/services/discovery/DestinationCache';
 import { categoryMatchesKeywords } from '@/src/modules/explore/services/discovery/CategoryDiscoveryEngine';
 import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
+import { useSavedPlaces } from '@/src/modules/explore/hooks/useSavedPlaces';
 import type { ExploreCategory, Destination, Event } from '@/src/modules/explore/types';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { FilterChip, ScreenHeader, StateView } from '@/src/components/ui/TicsPrimitives';
+import {
+  filterAndSortDestinations,
+  type DestinationSortOption,
+} from '@/src/utils/moduleFilters';
 
 /* ── Screen ──────────────────────────────────────────────────────────────────── */
 
@@ -45,13 +50,17 @@ export function CategoryScreen({
   onCoordinateJourney,
   onBack,
 }: CategoryScreenProps) {
+  const router = useRouter();
+  const { isSaved, toggleSave } = useSavedPlaces();
   const [destinations, setDestinations] = useState<Destination[]>([]);
   const [events, setEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
-  const [sortBy, setSortBy] = useState<'popularity' | 'rating'>('popularity');
+  const [sortBy, setSortBy] = useState<DestinationSortOption>('popularity');
+  const [minRating, setMinRating] = useState<number>(0);
 
   const loadData = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
@@ -191,90 +200,89 @@ export function CategoryScreen({
         }
       }
       setEvents(eventResult.data || []);
-      setHasMore(destResult.hasMore || cachedForCategory.length > 0);
+      setHasMore(destResult.hasMore || false);
       setCursor(destResult.lastCursor);
-    } catch (err) {
+      setError(null);
+    } catch (err: any) {
       console.error('[CategoryScreen] Error:', err);
-      // On error, don't use fallback - show empty state
+      setError(err?.message ?? 'Could not load destinations in this category.');
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [category.slug, cursor]);
+  }, [category.slug, category.name, cursor]);
 
   useEffect(() => {
     loadData(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [category.slug]);
 
-  const sortedDestinations = [...destinations].sort((a, b) => {
-    if (sortBy === 'rating') return (b.rating || 0) - (a.rating || 0);
-    return (b.popularity || 0) - (a.popularity || 0);
-  });
+  const sortedDestinations = useMemo(
+    () => filterAndSortDestinations(destinations, { sortBy, minRating }),
+    [destinations, sortBy, minRating],
+  );
 
   if (loading && !destinations.length) {
     return (
-      <View className="flex-1 bg-[#0a0b1e] p-1">
-        <View className="p-2 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full mb-3">
-          <TouchableOpacity onPress={onBack}
-            style={{ height: 46, width: 46 }}
-            className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
-            <Ionicons name="arrow-back" size={24} color="rgba(248,250,252,0.9)" />
-          </TouchableOpacity>
-          <SafeText className="text-tics-text text-[17px] font-sharetech">{category.name}</SafeText>
-          <View className="w-10" />
-        </View>
+      <View className="flex-1 bg-[#0a0b1e]">
+        <ScreenHeader title={category.name} onBack={onBack} />
         <ExploreScreenSkeleton />
       </View>
     );
   }
 
   return (
-    <View className="flex-1 bg-[#0a0b1e] p-1">
-      <View className="p-2 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full mb-3">
-        <TouchableOpacity
-          onPress={onBack}
-          style={{ height: 46, width: 46 }}
-          className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
-
-          <Ionicons name="arrow-back" size={24} color="rgba(248,250,252,0.9)" />
-        </TouchableOpacity>
-        <View className="flex-1">
-          <SafeText className="text-tics-text text-[17px] font-sharetech">{category.name}</SafeText>
-        </View>
-        <View className="w-10" />
-      </View>
+    <View className="flex-1 bg-[#0a0b1e]">
+      <ScreenHeader
+        title={category.name}
+        subtitle={`${sortedDestinations.length} destination${sortedDestinations.length !== 1 ? 's' : ''}`}
+        onBack={onBack}
+      />
 
       <ScrollView
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} tintColor="#0984E3" />
+          <RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} tintColor="#3B82F6" />
         }
-        contentContainerClassName="pb-5"
+        contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: 32 }}
       >
-        {/* Category Info */}
-        <View className="px-2">
-          <SafeText className="text-sm text-tics-text font-sharetech leading-5">{category.description}</SafeText>
-        </View>
+        {category.description ? (
+          <View className="px-2 pb-2">
+            <SafeText className="text-sm text-tics-muted font-sharetech leading-5">
+              {category.description}
+            </SafeText>
+          </View>
+        ) : null}
 
-        {/* Sort Options */}
-        <View className="flex-row px-1 py-3 gap-2">
-          <TouchableOpacity
-            className={`flex-row items-center px-4 py-3 rounded-full border border-tics-amber/20 gap-1.5 ${sortBy === 'popularity' ? 'bg-tics-amber/35' : ''}`}
-            onPress={() => setSortBy('popularity')}
-          >
-            <SafeText className={`text-xs font-sharetech ${sortBy === 'popularity' ? 'text-white' : 'text-tics-muted'}`}>Popular</SafeText>
-          </TouchableOpacity>
-          <TouchableOpacity
-            className={`flex-row items-center px-4 py-3 rounded-full border border-tics-amber/20 gap-1.5 ${sortBy === 'rating' ? 'bg-tics-amber/35' : ''}`}
-            onPress={() => setSortBy('rating')}
-          >
-            <SafeText className={`text-xs font-sharetech ${sortBy === 'rating' ? 'text-white' : 'text-tics-muted'}`}>Top Rated</SafeText>
-          </TouchableOpacity>
-        </View>
+        {/* Sort & Rating Filter Chips */}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ paddingVertical: 8, gap: 8, alignItems: 'center' }}
+        >
+          <FilterChip label="Popular" icon="trending-up-outline" active={sortBy === 'popularity'} onPress={() => setSortBy('popularity')} />
+          <FilterChip label="Top Rated" icon="star-outline" active={sortBy === 'rating'} onPress={() => setSortBy('rating')} />
+          <FilterChip label="A–Z" icon="text-outline" active={sortBy === 'name'} onPress={() => setSortBy('name')} />
+          <View className="w-px h-5 bg-white/10 mx-0.5" />
+          <FilterChip
+            label="4.0+ Rated"
+            icon="star"
+            tone="warning"
+            active={minRating >= 4}
+            onPress={() => setMinRating(minRating >= 4 ? 0 : 4)}
+          />
+        </ScrollView>
 
-        {/* All Destinations */}
-        {sortedDestinations.length > 0 ? (
-          <View className="">
+        {error && !destinations.length ? (
+          <StateView
+            variant="error"
+            title="Could not load category"
+            message={error}
+            actionLabel="Retry"
+            onAction={() => loadData(true)}
+          />
+        ) : sortedDestinations.length > 0 ? (
+          <View>
             <SectionHeader title={`All ${category.name}`} subtitle={`${sortedDestinations.length} destinations`} />
             {sortedDestinations.map((dest) => (
               <DestinationCard
@@ -282,22 +290,35 @@ export function CategoryScreen({
                 destination={dest}
                 onPress={onNavigateToDestination}
                 onCoordinatePress={onCoordinateJourney}
+                onSavePress={(d) => void toggleSave(d)}
+                isSaved={isSaved(dest.id)}
               />
             ))}
             {hasMore && (
-              <TouchableOpacity className="mx-4 mt-4 bg-gray-100 rounded-lg py-3 items-center" onPress={() => loadData()}>
-                <SafeText className="text-sm text-[#0984E3] font-semibold">Load More</SafeText>
+              <TouchableOpacity
+                className="mx-2 mt-2 bg-tics-amber/25 border border-tics-amber/30 rounded-full py-3.5 items-center"
+                onPress={() => loadData()}
+              >
+                <SafeText className="text-sm text-tics-text font-sharetech">Load More</SafeText>
               </TouchableOpacity>
             )}
           </View>
         ) : (
-          <View className="items-center justify-center pt-20 px-8">
-            <Ionicons name="search-outline" size={48} color="#CCC" />
-            <SafeText className="text-lg font-semibold text-gray-400 mt-4">No destinations found</SafeText>
-            <SafeText className="text-sm text-gray-300 text-center mt-2">
-              No destinations available in this category yet
-            </SafeText>
-          </View>
+          <StateView
+            variant="empty"
+            icon="search-outline"
+            title="No destinations found"
+            message={
+              minRating > 0
+                ? 'No destinations match the 4.0+ rating filter in this category.'
+                : 'No destinations available in this category yet.'
+            }
+            actionLabel={minRating > 0 ? 'Clear rating filter' : 'Refresh'}
+            onAction={() => {
+              if (minRating > 0) setMinRating(0);
+              else void loadData(true);
+            }}
+          />
         )}
 
         {/* Upcoming Events */}
@@ -305,16 +326,32 @@ export function CategoryScreen({
           <View className="mt-6">
             <SectionHeader title="Upcoming Events" />
             {events.slice(0, 3).map((event) => (
-              <View key={event.id} className="mx-4 mb-3 p-3.5 bg-gray-50 rounded-xl">
-                <SafeText className="text-base font-semibold text-[#1A1A2E]">{event.title}</SafeText>
-                <SafeText className="text-sm text-gray-500 mt-1">{new Date(event.startDate).toLocaleDateString()}</SafeText>
-                <SafeText className="text-sm text-gray-400 mt-1">{event.city}, {event.country}</SafeText>
-              </View>
+              <TouchableOpacity
+                key={event.id}
+                onPress={() => router.push(`/explore/event/${event.id}` as any)}
+                className="mx-1 mb-3 p-4 bg-white/[0.05] border border-white/12 rounded-3xl"
+              >
+                <SafeText className="text-base text-tics-text font-sharetech">{event.title}</SafeText>
+                <View className="flex-row items-center gap-3 mt-1.5">
+                  <View className="flex-row items-center gap-1">
+                    <Ionicons name="calendar-outline" size={13} color="#60A5FA" />
+                    <SafeText className="text-xs text-tics-muted font-sharetech">
+                      {new Date(event.startDate).toLocaleDateString()}
+                    </SafeText>
+                  </View>
+                  {(event.city || event.country) && (
+                    <View className="flex-row items-center gap-1">
+                      <Ionicons name="location-outline" size={13} color="#94A3B8" />
+                      <SafeText className="text-xs text-slate-400 font-sharetech">
+                        {[event.city, event.country].filter(Boolean).join(', ')}
+                      </SafeText>
+                    </View>
+                  )}
+                </View>
+              </TouchableOpacity>
             ))}
           </View>
         )}
-
-        <View className="h-10" />
       </ScrollView>
     </View>
   );

@@ -145,11 +145,16 @@ export default function RideRequestScreen() {
               Please go to the Bookings screen to select a tour operator first.
             </SafeText>
             <Pressable
-              onPress={() => router.push({ pathname: '/operator/select' as any, params: { tripId } } as any)}
+              onPress={() =>
+                router.push({
+                  pathname: '/operator/describe-trip' as any,
+                  params: { tripId, service: 'transport' },
+                } as any)
+              }
               className='mt-4 bg-tics-amber/35 border border-tics-amber/20 rounded-full p-4'
             >
               <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 13 }}>
-                Select Operator
+                Tell Us About Your Trip
               </SafeText>
             </Pressable>
           </View>

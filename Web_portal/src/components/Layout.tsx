@@ -47,14 +47,22 @@ function LiveClock() {
     return () => window.clearInterval(id);
   }, []);
 
+  const dayStr = now
+    .toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
+    .toUpperCase();
+  const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
   return (
-    <div className="hidden items-center gap-2 md:flex" aria-label="Current time">
-      <span className="font-data text-xs text-ink-muted">
-        {now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+    <div
+      className="hidden items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 md:inline-flex"
+      aria-label="Live operations clock"
+    >
+      <span className="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-success-400" />
+      <span className="hidden text-[10px] font-semibold tracking-[0.08em] text-ink-subtle xl:inline">
+        {dayStr}
       </span>
-      <span className="hidden text-xs text-ink-subtle xl:inline">
-        {now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}
-      </span>
+      <span className="hidden text-ink-subtle/40 xl:inline">·</span>
+      <span className="font-data text-xs text-ink">{timeStr}</span>
     </div>
   );
 }
@@ -400,19 +408,18 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 </span>
               </div>
 
-              <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+              <div className="ml-auto flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setPaletteOpen(true)}
-                  className="flex min-h-[34px] items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 text-xs text-ink-subtle transition-colors hover:border-white/[0.16] hover:text-ink-muted"
+                  className="group flex min-h-[34px] items-center gap-2.5 rounded-full border border-white/[0.09] bg-white/[0.035] px-3.5 text-xs text-ink-subtle shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-[border-color,background-color,color,transform] duration-150 hover:border-white/[0.18] hover:bg-white/[0.06] hover:text-ink-muted active:scale-[0.98]"
                   aria-label="Search pages and actions"
                 >
-                  <Search className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">Search</span>
-                  <span className="kbd hidden xl:inline-flex">⌘K</span>
+                  <Search className="h-3.5 w-3.5 transition-colors group-hover:text-brand-300" />
+                  <span className="hidden sm:inline">Search travelers, trips, drivers...</span>
+                  <span className="kbd hidden sm:inline-flex">/</span>
                 </button>
 
-                <span className="hidden h-4 w-px bg-white/10 md:block" aria-hidden="true" />
                 <LiveClock />
                 <button
                   type="button"
@@ -431,7 +438,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             id="main-content"
             className="flex-1 px-4 pb-28 pt-5 sm:px-6 lg:px-8 lg:pb-12 lg:pt-6"
           >
-            <div className="mx-auto w-full max-w-[1440px] animate-fade-up">{children}</div>
+            <div key={location.pathname} className="mx-auto w-full max-w-[1440px] animate-cascade-in">
+              {children}
+            </div>
           </main>
         </div>
       </div>

@@ -27,6 +27,8 @@ export type Alert = {
   active: boolean;
   read: boolean;
   createdAt?: any;
+  updatedAt?: any;
+  expiresAt?: any;
 };
 
 type AlertState = {
@@ -41,6 +43,7 @@ type AlertState = {
   startAlertsListener: (userId: string, tripId: string) => void;
   stopAlertsListener: (tripId: string) => void;
 
+  markAlertRead: (alertId: string) => Promise<void>;
   markAllRead: (tripId: string) => Promise<void>;
 };
 
@@ -67,6 +70,8 @@ function mapAlert(d: any): Alert {
     active:         Boolean(data.active ?? true),
     read:           Boolean(data.read   ?? false),
     createdAt:      data.createdAt,
+    updatedAt:      data.updatedAt,
+    expiresAt:      data.expiresAt,
   };
 }
 
@@ -146,8 +151,24 @@ export const useAlertStore = create<AlertState>((set, get) => ({
   },
 
   /* =========================
-     MARK ALL READ
+     MARK READ / MARK ALL READ
   ========================= */
+
+  markAlertRead: async (alertId) => {
+    if (!alertId) return;
+    const db = getFirebaseFirestore();
+    await updateDoc(doc(db, 'alerts', alertId), { read: true });
+    set((state) => {
+      const nextByTrip: Record<string, Alert[]> = {};
+      for (const [tid, list] of Object.entries(state.alertsByTripId)) {
+        nextByTrip[tid] = list.map((a) => (a.id === alertId ? { ...a, read: true } : a));
+      }
+      return {
+        alertsByTripId: nextByTrip,
+        userAlerts: state.userAlerts.map((a) => (a.id === alertId ? { ...a, read: true } : a)),
+      };
+    });
+  },
 
   markAllRead: async (tripId) => {
     const db = getFirebaseFirestore();

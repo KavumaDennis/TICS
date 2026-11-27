@@ -99,7 +99,7 @@ export type Trip = {
 
 export type CreateTripInput = Omit<Trip, 'id' | 'userId'>;
 
-/** Centralised mapper so both the listener and refreshTrips produce identical shapes */
+/** Centralised mapper so both the listener and refreshTrips preserve ALL trip & booking fields */
 function mapTripDoc(id: string, data: any): Trip {
   return {
     id,
@@ -124,6 +124,18 @@ function mapTripDoc(id: string, data: any): Trip {
     timeline: Array.isArray(data.timeline) ? data.timeline : undefined,
     hotels: Array.isArray(data.hotels) ? data.hotels : undefined,
     destinations: Array.isArray(data.destinations) ? data.destinations : undefined,
+    type: data.type ?? undefined,
+    bookingReference: data.bookingReference ?? null,
+    confirmationNumber: data.confirmationNumber ?? null,
+    bookingProvider: data.bookingProvider ?? null,
+    bookingProviderType: data.bookingProviderType ?? null,
+    hotelName: data.hotelName ?? null,
+    passengers: typeof data.passengers === 'number' ? data.passengers : null,
+    totalPrice: data.totalPrice ?? null,
+    _bookingImport: data._bookingImport ?? undefined,
+    _bookingImportSource: data._bookingImportSource ?? null,
+    _emailSyncSource: data._emailSyncSource ?? null,
+    _emailSyncId: data._emailSyncId ?? null,
   };
 }
 
@@ -140,6 +152,7 @@ type TripState = {
 
   addTrip: (userId: string, input: CreateTripInput) => Promise<Trip | null>;
   updateTrip: (tripId: string, patch: Partial<CreateTripInput>) => Promise<void>;
+  deleteTrip: (tripId: string) => Promise<void>;
   deleteCompletedTrips: (userId: string) => Promise<void>;
 };
 
@@ -155,7 +168,6 @@ export const useTripStore = create<TripState>((set, get) => ({
     get().stopTripsListener();
     set({ loading: true, error: null });
 
-    const db = getFirebaseFirestore();
     const q = query(
       tripsCollection(),
       where('userId', '==', userId),
@@ -166,11 +178,14 @@ export const useTripStore = create<TripState>((set, get) => ({
       q,
       (snap) => {
         const trips = snap.docs.map((d) => mapTripDoc(d.id, d.data()));
-        set((state) => ({
-          trips,
-          loading: false,
-          activeTripId: state.activeTripId ?? trips[0]?.id ?? null,
-        }));
+        set((state) => {
+          const stillExists = state.activeTripId && trips.some((t) => t.id === state.activeTripId);
+          return {
+            trips,
+            loading: false,
+            activeTripId: stillExists ? state.activeTripId : (trips[0]?.id ?? null),
+          };
+        });
       },
       (err) => set({ loading: false, error: err?.message ?? 'Failed to load trips' }),
     );
@@ -228,6 +243,25 @@ export const useTripStore = create<TripState>((set, get) => ({
       ...patch,
       updatedAt: serverTimestamp(),
     });
+  },
+
+  deleteTrip: async (tripId: string) => {
+    set({ loading: true, error: null });
+    try {
+      const db = getFirebaseFirestore();
+      await deleteDoc(doc(db, 'trips', tripId));
+      set((state) => {
+        const remaining = state.trips.filter((t) => t.id !== tripId);
+        return {
+          trips: remaining,
+          activeTripId: state.activeTripId === tripId ? (remaining[0]?.id ?? null) : state.activeTripId,
+          loading: false,
+        };
+      });
+    } catch (e: any) {
+      set({ loading: false, error: e?.message ?? 'Failed to delete trip' });
+      throw e;
+    }
   },
 
   deleteCompletedTrips: async (userId: string) => {

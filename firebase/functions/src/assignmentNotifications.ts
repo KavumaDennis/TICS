@@ -1,17 +1,19 @@
 /**
- * Cloud Function: Send push notifications for assignment events
+ * Cloud Functions: Assignment & Travel Request Lifecycle Notifications + Coordination Bridge
  *
  * Triggers:
- * - onCreate assignments: notify traveler of new pickup assignment
- * - onUpdate assignments: notify traveler of status changes
- *
- * Requirements:
- * - Firebase Cloud Messaging enabled
- * - Traveler device tokens stored in users/{uid}.devicePushTokens[]
+ * - notifyAssignmentCreated: onCreate assignments -> deduplicated notification + FCM push
+ * - notifyAssignmentUpdated: onUpdate assignments -> deduplicated status notification + FCM push
+ * - bridgeConfirmedTravelRequest: onUpdate travelRequests -> automatically establishes
+ *   canonical `travelerOperators/{travelerId}_{operatorId}` link when a trip-linked request
+ *   is confirmed or attached to a trip, unifying Flow A (Last Mile) and Flow B (Marketplace).
  */
 
 import { onDocumentCreated, onDocumentUpdated } from 'firebase-functions/v2/firestore';
 import * as admin from 'firebase-admin';
+import { FieldValue } from 'firebase-admin/firestore';
+import { logger } from 'firebase-functions/v2';
+import { dispatchNotification } from './domain/notificationDispatcher';
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -22,6 +24,7 @@ const db = admin.firestore();
 interface AssignmentData {
   tripId?: string;
   travelerId?: string;
+  operatorId?: string;
   driverName?: string;
   vehicle?: string;
   plateNumber?: string;
@@ -32,224 +35,238 @@ interface AssignmentData {
 }
 
 /**
- * Send FCM notification to traveler when pickup is assigned
+ * Send deduplicated in-app + FCM notification to traveler when pickup is assigned.
  */
 export const notifyAssignmentCreated = onDocumentCreated(
   'assignments/{assignmentId}',
   async (event) => {
-    const assignment = event.data as AssignmentData | undefined;
+    const assignment = event.data?.data() as AssignmentData | undefined;
     const { assignmentId } = event.params;
 
     if (!assignment?.travelerId || !assignment?.driverName) {
-      console.log('Skipping notification: missing travelerId or driverName');
+      logger.info(`[assignmentNotifications] Skipping create notification ${assignmentId}: missing travelerId or driverName`);
       return;
     }
 
-    try {
-      // Get traveler's FCM tokens
-      const userDoc = await db.collection('users').doc(assignment.travelerId).get();
-      const userData = userDoc.data() as Record<string, unknown> | undefined;
-      const tokens: string[] = (userData?.devicePushTokens as string[]) || [];
+    const eta = assignment.eta
+      ? (() => {
+          const parsed = new Date(assignment.eta);
+          return Number.isFinite(parsed.getTime())
+            ? parsed.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
+            : assignment.eta;
+        })()
+      : 'TBD';
 
-      if (tokens.length === 0) {
-        console.log(`No FCM tokens for traveler ${assignment.travelerId}`);
-        return;
-      }
-
-      // Format ETA
-      const eta = assignment.eta
-        ? new Date(assignment.eta).toLocaleTimeString('en-US', {
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true,
-        })
-        : 'TBD';
-
-      // Build notification
-      const notification: admin.messaging.Notification = {
-        title: 'Pickup Confirmed',
-        body: `Driver: ${assignment.driverName}\nVehicle: ${assignment.vehicle}\nETA: ${eta}`,
-      };
-
-      const dataPayload: Record<string, string> = {
+    await dispatchNotification(db, {
+      dedupId: `assignment_${assignmentId}_created`,
+      userId: assignment.travelerId,
+      userType: 'traveler',
+      type: 'driver_assigned',
+      title: 'Pickup Confirmed',
+      message: `Driver ${assignment.driverName}${assignment.vehicle ? ` (${assignment.vehicle})` : ''} assigned. ETA: ${eta}.`,
+      priority: 'high',
+      preferenceCategory: 'tripUpdates',
+      deepLink: `/last-mile/tracking?assignmentId=${assignmentId}${assignment.tripId ? `&tripId=${assignment.tripId}` : ''}`,
+      data: {
         type: 'assignment_created',
         assignmentId,
         tripId: assignment.tripId || '',
         travelerId: assignment.travelerId,
-        status: 'assigned',
+        status: assignment.status || 'assigned',
         driverName: assignment.driverName,
         vehicle: assignment.vehicle || '',
         plateNumber: assignment.plateNumber || '',
         eta: assignment.eta || '',
-      };
-
-      // Send to all traveler devices
-      const message: admin.messaging.MulticastMessage = {
-        notification,
-        data: dataPayload,
-        tokens,
-        android: {
-          priority: 'high',
-          notification: {
-            channelId: 'assignments',
-            sound: 'default',
-          },
-        },
-        apns: {
-          payload: {
-            aps: {
-              sound: 'default',
-              badge: 1,
-            },
-          },
-        },
-      };
-
-      const response = await admin.messaging().sendEachForMulticast(message);
-      console.log(`Sent ${response.successCount} notifications for assignment ${assignmentId}`);
-
-      // Clean up invalid tokens
-      if (response.failureCount > 0) {
-        const invalidTokens: string[] = [];
-        response.responses.forEach((resp: any, idx: number) => {
-          if (!resp.success && resp.error?.code === 'messaging/invalid-registration-token') {
-            invalidTokens.push(tokens[idx]);
-          }
-        });
-
-        if (invalidTokens.length > 0) {
-          await userDoc.ref.update({
-            devicePushTokens: admin.firestore.FieldValue.arrayRemove(...invalidTokens),
-          });
-          console.log(`Removed ${invalidTokens.length} invalid tokens`);
-        }
-      }
-
-      return null;
-    } catch (error) {
-      console.error('Error sending assignment notification:', error);
-      return null;
-    }
-  }
+      },
+      expiresInHours: 48,
+    });
+  },
 );
 
 /**
- * Send FCM notification when assignment status changes
+ * Send deduplicated in-app + FCM notification when assignment status changes.
  */
 export const notifyAssignmentUpdated = onDocumentUpdated(
   'assignments/{assignmentId}',
   async (event) => {
-    const before = event.data?.before as AssignmentData | undefined;
-    const after = event.data?.after as AssignmentData | undefined;
+    const before = event.data?.before?.data() as AssignmentData | undefined;
+    const after = event.data?.after?.data() as AssignmentData | undefined;
     const { assignmentId } = event.params;
 
-    if (!before || !after) return;
-
-    // Only notify on status changes
-    if (before.status === after.status) {
-      return null;
+    if (!before || !after || before.status === after.status || !after.travelerId) {
+      return;
     }
 
-    if (!after?.travelerId) {
-      return null;
-    }
+    const status = String(after.status ?? '').toLowerCase();
+    const statusMessages: Record<string, { title: string; body: string; notifType: string }> = {
+      en_route: {
+        title: 'Driver En Route',
+        body: `${after.driverName || 'Your driver'} is on the way to pick you up.`,
+        notifType: 'driver_en_route',
+      },
+      driver_en_route: {
+        title: 'Driver En Route',
+        body: `${after.driverName || 'Your driver'} is on the way to pick you up.`,
+        notifType: 'driver_en_route',
+      },
+      arrived: {
+        title: 'Driver Arrived',
+        body: `${after.driverName || 'Your driver'} has arrived at ${after.pickupLocation || 'the pickup location'}.`,
+        notifType: 'driver_arrived',
+      },
+      driver_arrived: {
+        title: 'Driver Has Arrived',
+        body: `${after.driverName || 'Your driver'} has arrived${after.vehicle ? ` in a ${after.vehicle}` : ''}${after.plateNumber ? ` (${after.plateNumber})` : ''}.`,
+        notifType: 'driver_arrived',
+      },
+      picked_up: {
+        title: 'Pickup Complete',
+        body: `You have been picked up by ${after.driverName || 'your driver'}.`,
+        notifType: 'ride_started',
+      },
+      ride_started: {
+        title: 'Ride Started',
+        body: `Your ride to ${after.destination || 'your destination'} has started.`,
+        notifType: 'ride_started',
+      },
+      in_progress: {
+        title: 'Ride In Progress',
+        body: `Your ride to ${after.destination || 'your destination'} is underway.`,
+        notifType: 'ride_started',
+      },
+      near_destination: {
+        title: 'Near Destination',
+        body: `Approaching ${after.destination || 'your destination'}.`,
+        notifType: 'near_destination',
+      },
+      completed: {
+        title: 'Ride Completed',
+        body: `You have arrived at ${after.destination || 'your destination'}.`,
+        notifType: 'ride_completed',
+      },
+      cancelled: {
+        title: 'Ride Cancelled',
+        body: 'Your ride has been cancelled. Contact your operator if you need a replacement pickup.',
+        notifType: 'ride_cancelled',
+      },
+    };
 
-    try {
-      // Get traveler's FCM tokens
-      const userDoc = await db.collection('users').doc(after.travelerId).get();
-      const userData = userDoc.data() as Record<string, unknown> | undefined;
-      const tokens: string[] = (userData?.devicePushTokens as string[]) || [];
+    const msg = statusMessages[status];
+    if (!msg) return;
 
-      if (tokens.length === 0) {
-        return null;
-      }
-
-      // Status-specific messages for Last Mile ride tracking
-      const statusMessages: Record<string, { title: string; body: string }> = {
-        en_route: {
-          title: 'Driver En Route',
-          body: `${after.driverName} is on the way to pick you up.`,
-        },
-        arrived: {
-          title: 'Driver Arrived',
-          body: `${after.driverName} has arrived at ${after.pickupLocation || 'the pickup location'}.`,
-        },
-        picked_up: {
-          title: 'Pickup Complete',
-          body: `You've been picked up by ${after.driverName}. Enjoy your ride!`,
-        },
-        driver_arrived: {
-          title: 'Driver Has Arrived',
-          body: `${after.driverName} has arrived in a ${after.vehicle || 'vehicle'} (${after.plateNumber || 'N/A'}). Please proceed to pickup.`,
-        },
-        ride_started: {
-          title: 'Ride Started',
-          body: `Your ride to ${after.destination || 'your destination'} has started. Enjoy the journey!`,
-        },
-        near_destination: {
-          title: 'Near Destination',
-          body: `You are approaching ${after.destination || 'your destination'}. Please prepare to arrive.`,
-        },
-        completed: {
-          title: 'Ride Completed',
-          body: `You have arrived at ${after.destination || 'your destination'}. Thank you for riding with us!`,
-        },
-        cancelled: {
-          title: 'Ride Cancelled',
-          body: 'Your ride has been cancelled. Please contact your operator for assistance.',
-        },
-      };
-
-      const message = statusMessages[after.status || ''];
-      if (!message) {
-        return null;
-      }
-
-      const notification: admin.messaging.Notification = {
-        title: message.title,
-        body: message.body,
-      };
-
-      const dataPayload: Record<string, string> = {
+    await dispatchNotification(db, {
+      dedupId: `assignment_${assignmentId}_status_${status}`,
+      userId: after.travelerId,
+      userType: 'traveler',
+      type: msg.notifType,
+      title: msg.title,
+      message: msg.body,
+      priority: status === 'cancelled' || status === 'driver_arrived' || status === 'arrived' ? 'high' : 'normal',
+      preferenceCategory: status === 'cancelled' ? 'disruptionAlerts' : 'tripUpdates',
+      deepLink: `/last-mile/tracking?assignmentId=${assignmentId}${after.tripId ? `&tripId=${after.tripId}` : ''}`,
+      data: {
         type: 'assignment_updated',
         assignmentId,
         tripId: after.tripId || '',
         travelerId: after.travelerId,
-        status: after.status || '',
+        status,
         driverName: after.driverName || '',
         vehicle: after.vehicle || '',
         plateNumber: after.plateNumber || '',
         eta: after.eta || '',
-      };
+      },
+      expiresInHours: 48,
+    });
+  },
+);
 
-      const fcmMessage: admin.messaging.MulticastMessage = {
-        notification,
-        data: dataPayload,
-        tokens,
-        android: {
-          priority: 'high',
-          notification: {
-            channelId: 'assignments',
-            sound: 'default',
+/**
+ * Bridge confirmed trip-linked travelRequests into canonical `travelerOperators/{travelerId}_{operatorId}`
+ * so Last Mile coordination and tenant-scoped Operator Portal views automatically stay in sync.
+ */
+export const bridgeConfirmedTravelRequest = onDocumentUpdated(
+  'travelRequests/{requestId}',
+  async (event) => {
+    const before = event.data?.before?.data() as Record<string, any> | undefined;
+    const after = event.data?.after?.data() as Record<string, any> | undefined;
+    const { requestId } = event.params;
+
+    if (!before || !after) return;
+
+    const becameConfirmed = before.status !== 'confirmed' && after.status === 'confirmed';
+    const tripAttachedWhileConfirmed =
+      after.status === 'confirmed' && !before.tripId && Boolean(after.tripId);
+
+    if ((becameConfirmed || tripAttachedWhileConfirmed) && after.travelerId && after.operatorId) {
+      const linkId = `${after.travelerId}_${after.operatorId}`;
+      try {
+        const opSnap = await db.collection('users').doc(after.operatorId).get();
+        const opData = opSnap.data() ?? {};
+        await db.collection('travelerOperators').doc(linkId).set(
+          {
+            travelerId: after.travelerId,
+            operatorId: after.operatorId,
+            operatorName: after.operatorName || opData.lodgeName || opData.name || 'Operator',
+            operatorPhone: opData.contactPhone || opData.phone || '',
+            operatorLogo: opData.logoUrl || '',
+            travelerName: after.travelerName || null,
+            tripId: after.tripId || null,
+            travelRequestId: requestId,
+            active: true,
+            assignedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
           },
-        },
-        apns: {
-          payload: {
-            aps: {
-              sound: 'default',
-              badge: 1,
+          { merge: true },
+        );
+        if (after.tripId) {
+          await db.collection('trips').doc(after.tripId).set(
+            {
+              lastMileStatus: 'scheduled',
+              updatedAt: FieldValue.serverTimestamp(),
             },
-          },
-        },
-      };
-
-      const response = await admin.messaging().sendEachForMulticast(fcmMessage);
-      console.log(`Sent ${response.successCount} status update notifications`);
-
-      return null;
-    } catch (error) {
-      console.error('Error sending status update notification:', error);
-      return null;
+            { merge: true },
+          );
+        }
+        logger.info(`[bridgeConfirmedTravelRequest] Synced link ${linkId} for request ${requestId}`);
+      } catch (err) {
+        logger.warn(`[bridgeConfirmedTravelRequest] Failed to sync link ${linkId}:`, err);
+      }
     }
-  }
+
+    // Dispatch server-side notification on operator proposal/decline or traveler cancel/complete
+    if (before.status !== after.status) {
+      if (after.status === 'accepted' || after.status === 'declined') {
+        await dispatchNotification(db, {
+          dedupId: `travel_req_${requestId}_${after.status}`,
+          userId: after.travelerId,
+          userType: 'traveler',
+          type: 'travel_request_response',
+          title: after.status === 'accepted' ? 'Proposal Received' : 'Request Declined',
+          message:
+            after.status === 'accepted'
+              ? `${after.operatorName || 'Your operator'} sent a proposal for ${after.destination || 'your trip'}.`
+              : `${after.operatorName || 'An operator'} declined your request for ${after.destination || 'your trip'}.`,
+          priority: 'high',
+          preferenceCategory: 'tripUpdates',
+          deepLink: '/operator/trip-requests',
+          data: { requestId, status: after.status, tripId: String(after.tripId ?? '') },
+          expiresInHours: 72,
+        });
+      } else if (after.status === 'cancelled' || after.status === 'completed') {
+        await dispatchNotification(db, {
+          dedupId: `travel_req_${requestId}_op_${after.status}`,
+          userId: after.operatorId,
+          userType: 'operator',
+          type: after.status === 'cancelled' ? 'travel_request_cancelled' : 'travel_request_completed',
+          title: after.status === 'cancelled' ? 'Booking Cancelled' : 'Booking Completed',
+          message: `${after.travelerName || 'A traveler'} marked request for ${after.destination || 'a trip'} as ${after.status}.`,
+          priority: after.status === 'cancelled' ? 'high' : 'normal',
+          preferenceCategory: 'tripUpdates',
+          deepLink: '/travel-requests',
+          data: { requestId, status: after.status, tripId: String(after.tripId ?? '') },
+          expiresInHours: 72,
+        });
+      }
+    }
+  },
 );

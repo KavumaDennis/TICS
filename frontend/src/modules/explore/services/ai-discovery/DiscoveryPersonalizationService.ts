@@ -294,13 +294,16 @@ export const DiscoveryPersonalizationService = {
       score += Math.min(candidate.popularity / 10, 5);
     }
 
-    // ── 9. Recently dismissed ─────────────────────────────────────────────
-    if (context.recentlyDismissed?.includes(candidate.id)) {
+    // ── 9. Recently dismissed (supports both string IDs and {id} objects) ─
+    const hasMatch = (arr: any[] | undefined, id: string) =>
+      Array.isArray(arr) && arr.some((entry) => (typeof entry === 'string' ? entry === id : entry?.id === id));
+
+    if (hasMatch(context.recentlyDismissed as any[], candidate.id)) {
       score -= 30; // Strong penalty for dismissed items
     }
 
     // ── 10. Recently liked ────────────────────────────────────────────────
-    if (context.recentlyLiked?.includes(candidate.id)) {
+    if (hasMatch(context.recentlyLiked as any[], candidate.id)) {
       score += 15;
     }
 

@@ -18,10 +18,10 @@ import {
   ViewToken,
   ScrollView,
   ActivityIndicator,
+  Text,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
-import Entypo from '@expo/vector-icons/Entypo';
 import { useRouter } from 'expo-router';
 
 import { useAuthStore } from '@/src/store/useAuthStore';
@@ -35,6 +35,12 @@ import { JourneyCoordinatorService } from '@/src/services/JourneyCoordinatorServ
 import { countryCodeToName } from '@/src/utils/countryCodes';
 import type { Destination } from '@/src/modules/explore/types';
 import BottomSheet from '@/src/components/ui/BottomSheet';
+import { DestinationCache } from '@/src/modules/explore/services/discovery/DestinationCache';
+import { useSavedPlaces } from '@/src/modules/explore/hooks/useSavedPlaces';
+import {
+  formatRelativeFreshness,
+  normalizeDestinationMatchPercent,
+} from '@/src/utils/moduleFilters';
 
 /* ── Constants ─────────────────────────────────────────────────────────────── */
 
@@ -65,8 +71,11 @@ export default function PopularDestinations() {
   const {
     recommendations,
     loading,
+    lastFetchedAt,
     loadRecommendations,
+    refreshRecommendations,
   } = usePersonalizedRecommendationStore();
+  const { isSaved, toggleSave } = useSavedPlaces();
 
   // Fetch personalized recommendations for logged-in users
   useEffect(() => {
@@ -286,7 +295,7 @@ export default function PopularDestinations() {
               }}
               numberOfLines={1}
             >
-              Score: {dest.score} · {dest.country}
+              {normalizeDestinationMatchPercent(dest.score, dest.scoreBreakdown)}% match · {dest.country}
             </SafeText>
             <SafeText
               style={{
@@ -396,29 +405,40 @@ export default function PopularDestinations() {
           marginBottom: 10,
         }}
       >
-        <SafeText
-          style={{
-            fontFamily: 'ShareTech_400Regular',
-            fontSize: 15,
-          }}
-          className="text-tics-amber ml-1"
-        >
-          {hasPersonalized ? 'Recommended for you' : 'Popular destinations'}
-        </SafeText>
+        <View>
+          <SafeText
+            style={{
+              fontFamily: 'ShareTech_400Regular',
+              fontSize: 15,
+            }}
+            className="text-tics-amber ml-1"
+          >
+            {hasPersonalized ? 'Recommended for you' : 'Popular destinations'}
+          </SafeText>
+          {hasPersonalized && lastFetchedAt ? (
+            <SafeText
+              style={{ fontFamily: 'ShareTech_400Regular', fontSize: 10 }}
+              className="text-slate-400 ml-1 mt-0.5"
+            >
+              {formatRelativeFreshness(lastFetchedAt)}
+            </SafeText>
+          ) : null}
+        </View>
         <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-          <Pressable onPress={() => scrollToIndex('left')}>
-            <Entypo
-              name="arrow-with-circle-left"
-              size={24}
-              color="#1e56cd"
-            />
+          {uid && (
+            <Pressable
+              onPress={() => void refreshRecommendations(uid)}
+              accessibilityLabel="Refresh recommendations"
+              className="p-1 active:opacity-70"
+            >
+              <Ionicons name="refresh-outline" size={20} color="#60A5FA" />
+            </Pressable>
+          )}
+          <Pressable onPress={() => scrollToIndex('left')} accessibilityLabel="Scroll left">
+            <Ionicons name="chevron-back-circle-outline" size={24} color="#3B82F6" />
           </Pressable>
-          <Pressable onPress={() => scrollToIndex('right')}>
-            <Entypo
-              name="arrow-with-circle-right"
-              size={24}
-              color="#1e56cd"
-            />
+          <Pressable onPress={() => scrollToIndex('right')} accessibilityLabel="Scroll right">
+            <Ionicons name="chevron-forward-circle-outline" size={24} color="#3B82F6" />
           </Pressable>
         </View>
       </View>
@@ -465,7 +485,7 @@ export default function PopularDestinations() {
                 keyboardShouldPersistTaps="handled"
               >
                 {/* Hero Image */}
-                <View style={{ width: '100%', height: 200, borderTopRightRadius: 30, borderTopLeftRadius: 30, overflow: 'hidden' }}>
+                <View style={{ width: '100%', height: 200, borderTopRightRadius: 10, borderTopLeftRadius: 10, overflow: 'hidden' }}>
                   <FallbackImage
                     uri={
                       (selectedDest as any).image ||
@@ -511,18 +531,18 @@ export default function PopularDestinations() {
                   <SafeText
                     style={{
                       fontFamily: 'ShareTech_400Regular',
-                      color: '#96C7B3',
+                      color: '#fff',
                       fontSize: 26,
                     }}
                   >
                     {selectedDest.name}
                   </SafeText>
                   <View className="flex-row items-center gap-2 mt-1">
-                    <Ionicons name="location" size={14} color="#96C7B3" />
+                    <Ionicons name="location" size={14} color="#fff" />
                     <SafeText
                       style={{
                         fontFamily: 'ShareTech_400Regular',
-                        color: '#96C7B3',
+                        color: '#fff',
                         fontSize: 12,
                       }}
                     >
@@ -556,7 +576,7 @@ export default function PopularDestinations() {
                           fontSize: 11,
                         }}
                       >
-                        Match Score: {selectedDest.score}/110
+                        Match: {normalizeDestinationMatchPercent(selectedDest.score, selectedDest.scoreBreakdown)}%
                       </SafeText>
                     </View>
                   )}
@@ -610,7 +630,7 @@ export default function PopularDestinations() {
                         borderColor: 'rgba(59,130,246,0.1)',
                         padding: 14,
                       }}
-                      className='rounded-3xl'
+                      className='rounded-2xl'
                     >
                       <SafeText
                         style={{
@@ -635,7 +655,7 @@ export default function PopularDestinations() {
                         borderColor: 'rgba(59,130,246,0.1)',
                         padding: 14,
                       }}
-                      className='rounded-3xl'
+                      className='rounded-2xl'
                     >
                       <SafeText
                         style={{
@@ -1027,11 +1047,141 @@ export default function PopularDestinations() {
                     </View>
                   )}
 
+                  {/* Save + Explore Details + Coordinate Journey CTAs */}
+                  <View className="flex-row gap-2.5 mt-5">
+                    <Pressable
+                      onPress={() => {
+                        if (!selectedDest) return;
+                        const destId = `${selectedDest.countryCode}-${selectedDest.name}`
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, '-');
+                        const destObj = {
+                          id: destId,
+                          name: selectedDest.name,
+                          slug: destId,
+                          description: selectedDest.description || '',
+                          country: countryCodeToName(selectedDest.countryCode) || selectedDest.country || '',
+                          countryCode: selectedDest.countryCode || '',
+                          city: selectedDest.name,
+                          coordinates: { lat: selectedDest.lat || 0, lng: selectedDest.lng || 0 },
+                          images: selectedDest.image ? [{ url: selectedDest.image, caption: '', credit: '' }] : [],
+                          categories: selectedDest.travelCategories || [],
+                          travelTips: selectedDest.travelTips || [],
+                          bestTimeToVisit: selectedDest.bestTimeToVisit || '',
+                          currency: selectedDest.currency || '',
+                          language: selectedDest.language || '',
+                          timezone: selectedDest.timezone || '',
+                          topAttractions: selectedDest.topAttractions || [],
+                          estimatedBudget: selectedDest.estimatedBudget || null,
+                          rating: 0,
+                          popularity: selectedDest.score || 0,
+                          reviewCount: 0,
+                          reviews: [],
+                          nearbyAirport: null,
+                          nearbyHotels: [],
+                          nearbyAttractions: [],
+                          weatherSummary: null,
+                          bestSeason: '',
+                          travelRequirements: [],
+                          emergencyContacts: [],
+                          timezoneOffset: '',
+                          relatedDestinationIds: [],
+                          featured: false,
+                          trending: false,
+                          active: true,
+                          createdAt: new Date(),
+                          updatedAt: new Date(),
+                        } as unknown as Destination;
+                        void toggleSave(destObj);
+                      }}
+                      className="flex-1 rounded-full py-3.5 px-4 flex-row items-center justify-center gap-2 bg-white/[0.06] border border-white/15 active:opacity-80"
+                    >
+                      <Ionicons
+                        name={
+                          selectedDest &&
+                          isSaved(
+                            `${selectedDest.countryCode}-${selectedDest.name}`
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]+/g, '-'),
+                          )
+                            ? 'bookmark'
+                            : 'bookmark-outline'
+                        }
+                        size={16}
+                        color="#22C55E"
+                      />
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px]">
+                        {selectedDest &&
+                        isSaved(
+                          `${selectedDest.countryCode}-${selectedDest.name}`
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, '-'),
+                        )
+                          ? 'Saved'
+                          : 'Save'}
+                      </SafeText>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        if (!selectedDest) return;
+                        const destId = `${selectedDest.countryCode}-${selectedDest.name}`
+                          .toLowerCase()
+                          .replace(/[^a-z0-9]+/g, '-');
+                        DestinationCache.set({
+                          id: destId,
+                          name: selectedDest.name,
+                          slug: destId,
+                          description: selectedDest.description || '',
+                          country: countryCodeToName(selectedDest.countryCode) || selectedDest.country || '',
+                          countryCode: selectedDest.countryCode || '',
+                          city: selectedDest.name,
+                          coordinates: { lat: selectedDest.lat || 0, lng: selectedDest.lng || 0 },
+                          images: selectedDest.image ? [{ url: selectedDest.image, caption: '', credit: '' }] : [],
+                          categories: selectedDest.travelCategories || [],
+                          travelTips: selectedDest.travelTips || [],
+                          bestTimeToVisit: selectedDest.bestTimeToVisit || '',
+                          currency: selectedDest.currency || '',
+                          language: selectedDest.language || '',
+                          timezone: selectedDest.timezone || '',
+                          topAttractions: selectedDest.topAttractions || [],
+                          estimatedBudget: selectedDest.estimatedBudget || null,
+                          rating: 0,
+                          popularity: selectedDest.score || 0,
+                          reviewCount: 0,
+                          reviews: [],
+                          nearbyAirport: null,
+                          nearbyHotels: [],
+                          nearbyAttractions: [],
+                          weatherSummary: null,
+                          bestSeason: '',
+                          travelRequirements: [],
+                          emergencyContacts: [],
+                          timezoneOffset: '',
+                          relatedDestinationIds: [],
+                          featured: false,
+                          trending: false,
+                          active: true,
+                          createdAt: new Date(),
+                          updatedAt: new Date(),
+                        } as unknown as Destination);
+                        closeModal();
+                        router.push(`/explore/destination/${destId}` as any);
+                      }}
+                      className="flex-1 rounded-full py-3.5 px-4 flex-row items-center justify-center gap-2 bg-tics-amber/25 border border-tics-amber/35 active:opacity-80"
+                    >
+                      <Ionicons name="compass-outline" size={16} color="#93C5FD" />
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-200 text-[12px]">
+                        Full Details
+                      </SafeText>
+                    </Pressable>
+                  </View>
+
                   {/* Coordinate Journey CTA */}
                   <Pressable
                     onPress={handleCoordinateJourney}
                     disabled={!canCoordinate}
-                    className={`mt-6 rounded-full px-5 py-4 flex-row items-center justify-center gap-2 bg-tics-amber/35 border border-tics-amber/20 ${canCoordinate ? 'active:opacity-80' : 'opacity-50'}`}
+                    className={`mt-3 rounded-full px-5 py-4 flex-row items-center justify-center gap-2 bg-tics-amber/35 border border-tics-amber/30 ${canCoordinate ? 'active:opacity-80' : 'opacity-50'}`}
                   >
                     {coordinating ? (
                       <ActivityIndicator size="small" color="#fff" />
@@ -1048,7 +1198,7 @@ export default function PopularDestinations() {
                       Coordinate this journey
                     </SafeText>
                   </Pressable>
-                  <SafeText
+                  <Text
                     style={{
                       fontFamily: 'ShareTech_400Regular',
                       color: '#94a3b8',
@@ -1060,9 +1210,9 @@ export default function PopularDestinations() {
                     {canCoordinate
                       ? 'We’ll classify the trip from your current location and open the right next step.'
                       : 'Country details are missing, so this journey cannot be classified yet.'}
-                  </SafeText>
+                  </Text>
 
-                  <View style={{ height: 40 }} />
+                  
                 </View>
               </ScrollView>
             )}

@@ -51,16 +51,16 @@ export interface ExploreConfiguration {
 const FALSE_VALUES = new Set(['false', '0', 'no', 'off']);
 const TRUE_VALUES = new Set(['true', '1', 'yes', 'on']);
 
-function readEnv(names: string[]): string | undefined {
-  for (const name of names) {
-    const raw = process.env[name];
+// Expo Metro inlines `process.env.EXPO_PUBLIC_*` ONLY on static dot-access.
+// Never use dynamic `process.env[name]` lookups!
+function firstNonEmpty(...values: Array<string | undefined>): string | undefined {
+  for (const raw of values) {
     if (typeof raw === 'string' && raw.trim().length > 0) return raw.trim();
   }
   return undefined;
 }
 
-function readBoolean(names: string[], fallback: boolean): boolean {
-  const raw = readEnv(names);
+function parseBoolean(raw: string | undefined, fallback: boolean): boolean {
   if (raw === undefined) return fallback;
   const v = raw.toLowerCase();
   if (TRUE_VALUES.has(v)) return true;
@@ -69,10 +69,10 @@ function readBoolean(names: string[], fallback: boolean): boolean {
 }
 
 function readDataSource(): ExploreDataSource {
-  const raw = readEnv([
-    'EXPO_PUBLIC_TICS_EXPLORE_DATA_SOURCE',
-    'TICS_EXPLORE_DATA_SOURCE',
-  ]);
+  const raw = firstNonEmpty(
+    process.env.EXPO_PUBLIC_TICS_EXPLORE_DATA_SOURCE,
+    process.env.TICS_EXPLORE_DATA_SOURCE,
+  );
   if (!raw) return 'firestore';
   const v = raw.toLowerCase();
   if (v === 'providers' || v === 'api' || v === 'live') return 'providers';
@@ -89,21 +89,30 @@ export const EXPLORE_CONFIG: ExploreConfiguration = {
   dataSource,
 
   // Google Places is OPT-IN and OFF by default (billing blocked in this release).
-  googlePlacesEnabled: readBoolean(
-    ['EXPO_PUBLIC_TICS_ENABLE_GOOGLE_PLACES', 'TICS_ENABLE_GOOGLE_PLACES'],
-    false
+  googlePlacesEnabled: parseBoolean(
+    firstNonEmpty(
+      process.env.EXPO_PUBLIC_TICS_ENABLE_GOOGLE_PLACES,
+      process.env.TICS_ENABLE_GOOGLE_PLACES,
+    ),
+    false,
   ),
 
   // OpenStreetMap is OPT-IN and OFF by default (data quality requirement).
-  openStreetMapEnabled: readBoolean(
-    ['EXPO_PUBLIC_TICS_ENABLE_OPENSTREETMAP', 'TICS_ENABLE_OPENSTREETMAP'],
-    false
+  openStreetMapEnabled: parseBoolean(
+    firstNonEmpty(
+      process.env.EXPO_PUBLIC_TICS_ENABLE_OPENSTREETMAP,
+      process.env.TICS_ENABLE_OPENSTREETMAP,
+    ),
+    false,
   ),
 
   // Never fetch images from third-party APIs in Firestore mode.
-  remoteImageEnrichmentEnabled: readBoolean(
-    ['EXPO_PUBLIC_TICS_ENABLE_REMOTE_IMAGES', 'TICS_ENABLE_REMOTE_IMAGES'],
-    false
+  remoteImageEnrichmentEnabled: parseBoolean(
+    firstNonEmpty(
+      process.env.EXPO_PUBLIC_TICS_ENABLE_REMOTE_IMAGES,
+      process.env.TICS_ENABLE_REMOTE_IMAGES,
+    ),
+    false,
   ),
 
   datasetCacheTtlMs: 12 * 60 * 60 * 1000, // 12 hours

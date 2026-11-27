@@ -112,7 +112,7 @@ export default function TravelRequestConfirmScreen() {
 
   if (sent) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e', paddingTop: insets.top }}>
+      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.request)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <Ionicons name="checkmark-circle" size={64} color="#22C55E" style={{ marginBottom: 20 }} />
@@ -134,7 +134,7 @@ export default function TravelRequestConfirmScreen() {
 
   if (!operator) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e', paddingTop: insets.top }}>
+      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.request)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <ActivityIndicator size={32} color="#3B82F6" />
@@ -149,7 +149,7 @@ export default function TravelRequestConfirmScreen() {
       <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.request)} />
       <ScrollView className='mt-3' contentContainerStyle={{ paddingBottom: 120 }}>
         <View style={{ marginBottom: 16 }}>
-          <SafeText className='text-tics-amber px-2' style={{ letterSpacing: 0.8, marginBottom: 8, fontFamily: 'ShareTech_400Regular' }}>
+          <SafeText className='text-tics-amber text-sm uppercase px-2' style={{ letterSpacing: 0.8, marginBottom: 8, fontFamily: 'ShareTech_400Regular' }}>
             Operator
           </SafeText>
           <View className='bg-tics-amber/20 border border-tics-amber/10 rounded-full' style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14, paddingHorizontal: 16, }}>
@@ -161,7 +161,7 @@ export default function TravelRequestConfirmScreen() {
         </View>
 
         <View style={{ marginBottom: 16 }}>
-          <SafeText className='text-tics-amber px-2' style={{ letterSpacing: 0.8, marginBottom: 8, fontFamily: 'ShareTech_400Regular' }}>
+          <SafeText className='text-tics-amber text-sm uppercase px-2' style={{ letterSpacing: 0.8, marginBottom: 8, fontFamily: 'ShareTech_400Regular' }}>
             Trip Summary
           </SafeText>
           <View  className="bg-tics-amber/20 border border-tics-amber/10 rounded-2xl" style={{ paddingVertical: 14, paddingHorizontal: 16 }}>
@@ -234,10 +234,10 @@ export default function TravelRequestConfirmScreen() {
           className='p-6 rounded-full bg-tics-amber/20'
         >
           {submitting ? (
-            <>
+            <View className='flex-row gap-2'>
               <ActivityIndicator size={20} color="#fff" style={{ marginRight: 8 }} />
               <SafeText className='font-sharetech' style={{ color: '#FFF', fontSize: 15, }}>Sending Request…</SafeText>
-            </>
+            </View>
           ) : (
             <SafeText className='font-sharetech' style={{ color: '#FFF', fontSize: 15 }}>Send Travel Request</SafeText>
           )}

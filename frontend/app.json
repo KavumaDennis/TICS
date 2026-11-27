@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "TICS",
-    "slug": "frontend",
+    "slug": "TICS",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -47,10 +47,18 @@
       ],
       "expo-font",
       [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "TICS shows your live position to your selected operator while the app is open.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isAndroidForegroundServiceEnabled": false
+        }
+      ],
+      [
         "expo-build-properties",
         {
           "android": {
-            "usesCleartextTraffic": true,
+            "usesCleartextTraffic": false,
             "compilerArgs": [
               "-D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES"
             ],

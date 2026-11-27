@@ -40,24 +40,10 @@ function CardImage({ destination, className }: { destination: Destination; class
     setFailed(false);
   }, [initialUrl]);
 
-  const handleError = (e: unknown) => {
-    // ── [IMAGE RENDER] onError ────────────────────────────────────────────────
-    console.log(
-      `[IMAGE RENDER]\ndestination: ${destination.name}\nsource: ${typeof uri === 'string' ? uri : '(none)'}\nsourceType: remote-{uri}\nonError: fired\nfallbackAttempt: local-asset`
-    );
-    // ──────────────────────────────────────────────────────────────────────────
+  const handleError = () => {
     if (failed) return; // already on local fallback — never retry-loop
-    console.log(
-      `[DestinationImage] load failed\ndestinationId: ${destination.id}\nurl: ${uri}\nfallbackUsed: true (local bundled asset)`
-    );
     setFailed(true);
     setUri(null); // null → toImageSource returns the local asset
-  };
-
-  const handleLoad = () => {
-    console.log(
-      `[IMAGE RENDER]\ndestination: ${destination.name}\nsource: ${typeof uri === 'string' ? uri : '(bundled asset)'}\nsourceType: ${sourceType}\nonLoad: fired\nfallbackAttempt: ${failed ? 'local-asset (succeeded)' : 'none'}`
-    );
   };
 
   return (
@@ -65,7 +51,6 @@ function CardImage({ destination, className }: { destination: Destination; class
       source={source}
       className={className}
       onError={handleError}
-      onLoad={handleLoad}
     />
   );
 }
@@ -104,12 +89,14 @@ export function DestinationCard({
             <Ionicons name={isSaved ? 'bookmark' : 'bookmark-outline'} size={16} color={isSaved ? '#F59E0B' : '#FFF'} />
           </TouchableOpacity>
         )}
-        <View className="absolute bottom-1 left-1 right-1 p-2.5 bg-tics-amber/40 border border-tics-amber/60 rounded-2xl">
+        <View className="absolute bottom-1 left-1 right-1 p-2.5 bg-[#0a0b1e]/85 border border-tics-amber/40 rounded-2xl">
           <SafeText className="text-tics-text text-sm font-sharetech" numberOfLines={1}>
             {destination.name}
           </SafeText>
-          <SafeText className="text-tics-text text-[11px] font-sharetech mt-0.5" numberOfLines={1}>
-            {destination.name}, {destination.country}
+          <SafeText className="text-tics-muted text-[11px] font-sharetech mt-0.5" numberOfLines={1}>
+            {[destination.city && destination.city !== destination.name ? destination.city : null, destination.country]
+              .filter(Boolean)
+              .join(', ') || destination.country}
           </SafeText>
         </View>
       </TouchableOpacity>
@@ -118,16 +105,19 @@ export function DestinationCard({
 
   return (
     <TouchableOpacity
-      className="mx-1 p-2 mb-4 rounded-4xl overflow-hidden bg-tics-amber/25 border border-tics-amber/10"
+      className="mx-1 p-2 mb-4 rounded-3xl overflow-hidden bg-white/[0.05] border border-white/12"
       onPress={() => onPress(destination)}
       activeOpacity={0.9}
     >
-      <CardImage destination={destination} className="w-full h-[180] rounded-[28px]" />
-      <View className="absolute top-5 right-5 bg-black/60 rounded-full px-2 py-1">
-        <SafeText className="text-yellow-400 text-xs font-sharetech">
-          ⭐ {formatRating(destination.rating)}
-        </SafeText>
-      </View>
+      <CardImage destination={destination} className="w-full h-[180] rounded-2xl" />
+      {(destination.rating ?? 0) > 0 && (
+        <View className="absolute top-4 right-4 bg-black/70 rounded-full px-2.5 py-1 flex-row items-center gap-1">
+          <Ionicons name="star" size={12} color="#FBBF24" />
+          <SafeText className="text-amber-300 text-xs font-sharetech">
+            {formatRating(destination.rating)}
+          </SafeText>
+        </View>
+      )}
       {onSavePress && (
         <TouchableOpacity
           className="absolute top-5 left-5 w-10 h-10 rounded-full bg-black/70 items-center justify-center"

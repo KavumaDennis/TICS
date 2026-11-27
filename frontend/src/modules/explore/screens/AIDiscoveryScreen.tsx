@@ -11,17 +11,17 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { View, ScrollView, Pressable, ActivityIndicator, Animated, Platform, Dimensions, KeyboardAvoidingView, RefreshControl, TouchableOpacity } from 'react-native';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 
 import { useAIDiscovery } from '@/src/modules/explore/hooks/useAIDiscovery';
 import { useAIDiscoveryFeed } from '@/src/modules/explore/hooks/useAIDiscoveryFeed';
 import type { AIRecommendation, DiscoverySection } from '@/src/modules/explore/services/ai-discovery/types';
+import { DestinationCache } from '@/src/modules/explore/services/discovery/DestinationCache';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import { SearchField } from '@/src/components/SearchField';
@@ -30,18 +30,29 @@ import { useTripStore } from '@/src/store/tripStore';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useAlertModal } from '@/src/components/AlertModal';
 import BottomSheet from '@/src/components/ui/BottomSheet';
+import {
+  HeaderIconButton,
+  ScreenHeader,
+  StateView,
+} from '@/src/components/ui/TicsPrimitives';
+import { startOperatorMatchForDestination } from '@/src/utils/operatorMatchBridge';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 
-const SUGGESTED_PROMPTS = [
-  { id: '1', text: 'Hidden gems in Uganda', icon: '💎', category: 'Destinations' },
-  { id: '2', text: 'Weekend escapes near Kampala', icon: '🏕️', category: 'Experiences' },
-  { id: '3', text: 'Top restaurants in Nairobi', icon: '🍽️', category: 'Food' },
-  { id: '4', text: 'Events happening this month', icon: '🎉', category: 'Events' },
-  { id: '5', text: 'Budget travel tips for East Africa', icon: '💰', category: 'Tips' },
-  { id: '6', text: 'Adventure activities in Kenya', icon: '🧗', category: 'Activities' },
-  { id: '7', text: 'Romantic getaways', icon: '💑', category: 'Romance' },
-  { id: '8', text: 'Beach destinations', icon: '🏖️', category: 'Beach' },
+const SUGGESTED_PROMPTS: Array<{
+  id: string;
+  text: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  category: string;
+}> = [
+  { id: '1', text: 'Hidden gems in Uganda', icon: 'diamond-outline', category: 'Destinations' },
+  { id: '2', text: 'Weekend escapes near Kampala', icon: 'sunny-outline', category: 'Experiences' },
+  { id: '3', text: 'Top restaurants in Nairobi', icon: 'restaurant-outline', category: 'Food' },
+  { id: '4', text: 'Events happening this month', icon: 'calendar-outline', category: 'Events' },
+  { id: '5', text: 'Budget travel tips for East Africa', icon: 'cash-outline', category: 'Tips' },
+  { id: '6', text: 'Adventure activities in Kenya', icon: 'compass-outline', category: 'Activities' },
+  { id: '7', text: 'Romantic getaways', icon: 'heart-outline', category: 'Romance' },
+  { id: '8', text: 'Beach destinations', icon: 'water-outline', category: 'Beach' },
 ];
 
 const LOADING_STEPS = [
@@ -128,6 +139,7 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
   const [dismissedError, setDismissedError] = useState(false);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [detailItem, setDetailItem] = useState<any | null>(null);
+  const [dismissedFeedIds, setDismissedFeedIds] = useState<Set<string>>(() => new Set());
 
   const uid = useAuthStore((s) => s.token);
   const saveItemToLibrary = useSaveStore((s) => s.save);
@@ -232,8 +244,23 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
   }, [uid, saveItemToLibrary, trackInteraction, showAlert]);
 
   const handleFeedDismiss = useCallback((rec: AIRecommendation, section: DiscoverySection) => {
+    setDismissedFeedIds((prev) => {
+      const next = new Set(prev);
+      next.add(rec.id);
+      return next;
+    });
     trackInteraction('discovery_dismissed', rec, section.type);
   }, [trackInteraction]);
+
+  const visibleFeedSections = useMemo(() => {
+    if (!feed) return [];
+    return feed.sections
+      .map((section) => ({
+        ...section,
+        recommendations: section.recommendations.filter((r) => !dismissedFeedIds.has(r.id)),
+      }))
+      .filter((section) => section.recommendations.length > 0);
+  }, [feed, dismissedFeedIds]);
 
   /* ── Save / details handlers (AI search results) ─────────────────────────── */
 
@@ -446,13 +473,13 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
         )}
 
         {/* Follow-up suggestions */}
-        {resAny.followUpPrompts && resAny.followUpPrompts.length > 0 && (
+        {((resAny.followUpSuggestions || resAny.followUpPrompts)?.length > 0) && (
           <View className="mt-2">
             <SafeText className="text-gray-400 text-sm font-semibold mb-2.5 font-sharetech">
               Follow-up ideas
             </SafeText>
             <View className="flex-row flex-wrap gap-2">
-              {resAny.followUpPrompts.map((prompt: string, i: number) => (
+              {(resAny.followUpSuggestions || resAny.followUpPrompts).map((prompt: string, i: number) => (
                 <Pressable
                   key={i}
                   onPress={() => handleSuggestion(prompt)}
@@ -477,8 +504,17 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
   };
 
   const renderItemContent = (item: any, index: number) => {
-    const itemImages = item.images || item.imageUrls || [];
+    // Support both canonical AIRecommendation (`item.destination.*`) and flat items
+    const dest = item?.destination ?? item;
+    const itemImages = dest?.images || dest?.imageUrls || item?.images || (dest?.image ? [dest.image] : []);
     const displayImage = itemImages[0] || (response as any)?.images?.[0];
+    const displayName = dest?.name || item?.name || item?.title || 'Destination';
+    const displayDesc = item?.explanation || dest?.description || item?.description || '';
+    const displayCategory = item?.travelStyle || dest?.categories?.[0] || item?.category;
+    const displayRating = dest?.rating ?? item?.rating;
+    const displayCountry = dest?.country;
+    const budgetObj = item?.estimatedBudget;
+    const matchReasons: string[] = Array.isArray(item?.matchReasons) ? item.matchReasons : [];
 
     return (
       <>
@@ -491,43 +527,50 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
         )}
 
         <View className="p-4">
-          {item.category && (
+          {displayCategory && (
             <View className="rounded-md bg-tics-blue/10 px-2 py-1 self-start mb-2">
               <SafeText className="text-tics-blue text-xs font-sharetech">
-                {item.category}
+                {displayCategory}
               </SafeText>
             </View>
           )}
 
           <SafeText className="text-tics-text text-lg font-semibold mb-1.5 font-sharetech">
-            {item.name || item.title}
+            {displayName}{displayCountry ? `, ${displayCountry}` : ''}
           </SafeText>
-          {item.description && (
+          {Boolean(displayDesc) && (
             <SafeText className="text-gray-400 text-sm leading-6 mb-3 font-sharetech">
-              {item.description.length > 150 ? item.description.slice(0, 150) + '...' : item.description}
+              {displayDesc.length > 180 ? displayDesc.slice(0, 180) + '...' : displayDesc}
             </SafeText>
           )}
 
+          {matchReasons.length > 0 && (
+            <View className="flex-row flex-wrap gap-1.5 mb-3">
+              {matchReasons.slice(0, 3).map((reason, rIdx) => (
+                <View key={rIdx} className="rounded-full bg-white/5 border border-white/10 px-2.5 py-1">
+                  <SafeText className="text-gray-300 text-[10px] font-sharetech">{reason}</SafeText>
+                </View>
+              ))}
+            </View>
+          )}
+
           <View className="flex-row items-center gap-4 flex-wrap">
-            {item.rating && (
+            {displayRating != null && (
               <View className="flex-row items-center gap-1">
                 <Ionicons name="star" size={14} color="#F59E0B" />
                 <SafeText className="text-tics-amber text-xs font-sharetech">
-                  {item.rating}
+                  {Number(displayRating).toFixed(1)}
                 </SafeText>
               </View>
             )}
-            {item.distance && (
-              <View className="flex-row items-center gap-1">
-                <Ionicons name="location" size={14} color="#94a3b8" />
-                <SafeText className="text-gray-400 text-xs font-sharetech">
-                  {item.distance}
-                </SafeText>
-              </View>
-            )}
-            {item.priceLevel && (
+            {budgetObj && (budgetObj.min > 0 || budgetObj.max > 0) && (
               <SafeText className="text-gray-400 text-xs font-sharetech">
-                {'$'.repeat(item.priceLevel)}
+                {budgetObj.currency || 'USD'} {budgetObj.min}–{budgetObj.max}
+              </SafeText>
+            )}
+            {item?.recommendedDuration && (
+              <SafeText className="text-gray-400 text-xs font-sharetech">
+                {item.recommendedDuration}
               </SafeText>
             )}
           </View>
@@ -566,39 +609,36 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
     if (feedLoading && !feed) {
       return (
         <View className="items-center justify-center py-8">
-          <ActivityIndicator size="large" color="#F59E0B" />
-          <SafeText className="text-gray-400 mt-4 font-sharetech">Discovering personalized experiences...</SafeText>
+          <ActivityIndicator size="large" color="#3B82F6" />
+          <SafeText className="text-slate-400 mt-4 font-sharetech">Discovering personalized experiences...</SafeText>
         </View>
       );
     }
 
-    if (!feed || feed.sections.length === 0) {
+    if (!feed || visibleFeedSections.length === 0) {
       return (
-        <View className="items-center justify-center py-8 px-8">
-          <Ionicons name="compass-outline" size={48} color="#64748b" />
-          <SafeText className="text-tics-text text-lg font-bold mt-4 mb-2 font-sharetech">No Discoveries Yet</SafeText>
-          <SafeText className="text-gray-400 text-sm text-center leading-6 mb-5 font-sharetech">
-            {feedError || "We're working on finding the perfect experiences for you. Pull to refresh."}
-          </SafeText>
-          <TouchableOpacity className="bg-tics-amber/25 rounded-full px-6 py-3" onPress={refresh}>
-            <SafeText className="text-tics-amber font-semibold font-sharetech">Refresh</SafeText>
-          </TouchableOpacity>
-        </View>
+        <StateView
+          icon="compass-outline"
+          title="No Discoveries Yet"
+          message={feedError || 'Refresh to load personalized experiences based on your travel profile.'}
+          actionLabel={dismissedFeedIds.size > 0 ? 'Restore Dismissed' : 'Refresh'}
+          onAction={dismissedFeedIds.size > 0 ? () => setDismissedFeedIds(new Set()) : refresh}
+        />
       );
     }
 
     return (
       <View>
         {feed.source === 'ranked' && (
-          <View className="mt-2 bg-tics-blue/10 rounded-full px-3 py-1 self-start">
-            <SafeText className="text-tics-blue text-[11px] font-sharetech">Smart Suggestions (AI unavailable)</SafeText>
+          <View className="mt-1 mb-2 bg-tics-blue/15 border border-tics-blue/25 rounded-full px-3 py-1 self-start">
+            <SafeText className="text-blue-200 text-[11px] font-sharetech">Smart Suggestions (AI unavailable)</SafeText>
           </View>
         )}
 
-        {feed.sections.map((section) => (
+        {visibleFeedSections.map((section) => (
           <View key={section.id} className="mb-6 px-1">
             <SafeText className="text-tics-text text-lg font-semibold mb-0.5 font-sharetech">{section.title}</SafeText>
-            <SafeText className="text-gray-400 text-xs mb-3 font-sharetech">{section.subtitle}</SafeText>
+            <SafeText className="text-slate-400 text-xs mb-3 font-sharetech">{section.subtitle}</SafeText>
             {section.recommendations.map((rec) => (
               <RecCard key={rec.id} rec={rec} section={section}
                 saved={savedItems.some((s) => s.itemId === rec.id)}
@@ -612,39 +652,44 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
     );
   };
 
+  /* ── Detail sheet normalized view model ─────────────────────────────────── */
+  const detailDest = detailItem?.destination ?? detailItem;
+  const detailTitle = detailDest?.name || detailItem?.name || detailItem?.title || 'Discovery';
+  const detailCategory = detailItem?.travelStyle || detailDest?.categories?.[0] || detailItem?.category;
+  const detailDesc = detailItem?.explanation || detailDest?.description || detailItem?.description || '';
+  const detailRating = detailDest?.rating ?? detailItem?.rating;
+  const detailBudget = detailItem?.estimatedBudget;
+  const detailMatchReasons: string[] = Array.isArray(detailItem?.matchReasons) ? detailItem.matchReasons : [];
+  const detailDestId: string | undefined = detailDest?.id || detailItem?.destinationId;
+
   /* ── Main render ─────────────────────────────────────────────────────────── */
 
   return (
     <KeyboardAvoidingView
       style={{ flex: 1, backgroundColor: '#0a0b1e' }}
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      className='p-1'
     >
       {/* Header */}
-      <View className="p-2 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full mb-2">
-        <Pressable onPress={() => router.back()} style={{ width: 46, height: 46 }} className="items-center justify-center bg-tics-amber/35 border border-tics-amber/20 rounded-full">
-          <Ionicons name="arrow-back" size={20} color="#F8FAFC" />
-        </Pressable>
-        <View className="flex-1">
-          <SafeText className="text-tics-amber text-lg font-sharetech">
-            AI Discovery
-          </SafeText>
-          <SafeText className="text-tics-muted text-xs font-sharetech">
-            Personalized + Interactive
-          </SafeText>
-        </View>
-        {response && (
-          <Pressable onPress={handleClear} className="h-10 w-10 items-center justify-center rounded-full bg-white/[0.06]">
-            <Ionicons name="refresh" size={18} color="#F8FAFC" />
-          </Pressable>
-        )}
-      </View>
+      <ScreenHeader
+        title="AI Discovery"
+        subtitle="Personalized + Interactive"
+        onBack={() => router.back()}
+        rightActions={
+          response ? (
+            <HeaderIconButton
+              icon="refresh-outline"
+              onPress={handleClear}
+              accessibilityLabel="Start new search"
+            />
+          ) : undefined
+        }
+      />
 
       {/* Main Content */}
       <ScrollView
-        className="flex-1"
+        className="flex-1 px-2"
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor="#F59E0B" />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor="#3B82F6" />}
       >
         <Animated.View style={{ opacity: fadeAnim }}>
           {/* Personalized Feed Section */}
@@ -662,17 +707,17 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
 
             {/* Suggested Prompts - always visible when no response */}
             {!response && (
-              <ScrollView style={{ maxHeight: 50 }} horizontal showsHorizontalScrollIndicator={false} contentContainerClassName="gap-2 px-4 pb-4">
+              <ScrollView style={{ maxHeight: 52 }} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 12, paddingBottom: 10 }}>
                 {SUGGESTED_PROMPTS.map((prompt) => (
                   <Pressable
                     key={prompt.id}
                     onPress={() => handleSuggestion(prompt.text)}
                     disabled={loading}
-                    className="rounded-full border border-tics-amber/20 bg-tics-amber/10 px-4 py-2.5 active:opacity-70 disabled:opacity-40"
+                    className="rounded-full border border-tics-amber/25 bg-tics-amber/15 px-3.5 py-2 active:opacity-70 disabled:opacity-40"
                   >
-                    <View className="flex-row items-center gap-2">
-                      <SafeText className="text-base">{prompt.icon}</SafeText>
-                      <SafeText className="text-tics-amber text-xs font-sharetech">{prompt.text}</SafeText>
+                    <View className="flex-row items-center gap-1.5">
+                      <Ionicons name={prompt.icon} size={14} color="#60A5FA" />
+                      <SafeText className="text-blue-200 text-xs font-sharetech">{prompt.text}</SafeText>
                     </View>
                   </Pressable>
                 ))}
@@ -687,13 +732,13 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
             {!loading && response && renderResponse()}
             {!loading && !error && !response && (
               <View className="items-center justify-center py-8 px-6">
-                <View className="w-20 h-20 rounded-full bg-tics-amber/10 items-center justify-center mb-4">
-                  <Ionicons name="compass" size={40} color="#F59E0B" />
+                <View className="w-20 h-20 rounded-full bg-tics-amber/15 items-center justify-center mb-4">
+                  <Ionicons name="compass-outline" size={38} color="#60A5FA" />
                 </View>
                 <SafeText className="text-tics-text text-lg font-bold mb-2 font-sharetech">
                   Discover with AI
                 </SafeText>
-                <SafeText className="text-gray-400 text-sm text-center leading-6 px-5 font-sharetech">
+                <SafeText className="text-slate-400 text-sm text-center leading-6 px-5 font-sharetech">
                   Ask me anything about destinations, events, restaurants, or travel tips.
                 </SafeText>
               </View>
@@ -719,15 +764,52 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
       <BottomSheet
         visible={!!detailItem}
         onClose={() => setDetailItem(null)}
-        title={detailItem?.name || detailItem?.title || 'Discovery'}
-        description={detailItem?.category ? String(detailItem.category) : undefined}
+        title={detailTitle}
+        description={detailCategory ? String(detailCategory) : undefined}
         maxHeightRatio={0.8}
         actions={
           detailItem
             ? [
                 {
+                  label: 'Find Matching Operators',
+                  variant: 'primary' as const,
+                  onPress: () => {
+                    const country =
+                      detailDest?.country ||
+                      detailItem?.country ||
+                      detailItem?.location?.country ||
+                      undefined;
+                    const budget = detailBudget;
+                    setDetailItem(null);
+                    startOperatorMatchForDestination(router, {
+                      name: detailTitle || 'Destination',
+                      country,
+                      destinationId: detailDestId || null,
+                      category: detailCategory ? String(detailCategory) : undefined,
+                      budgetMin: budget?.min ?? null,
+                      budgetMax: budget?.max ?? null,
+                      currency: budget?.currency ?? null,
+                    });
+                  },
+                },
+                ...(detailDestId
+                  ? [
+                      {
+                        label: 'Open Destination',
+                        variant: 'secondary' as const,
+                        onPress: () => {
+                          if (detailDest?.name) {
+                            DestinationCache.set(detailDest);
+                          }
+                          setDetailItem(null);
+                          router.push(`/explore/destination/${detailDestId}`);
+                        },
+                      },
+                    ]
+                  : []),
+                {
                   label: isItemSaved(detailItem) ? 'Saved' : 'Save for later',
-                  variant: isItemSaved(detailItem) ? 'secondary' : 'primary',
+                  variant: 'secondary' as const,
                   loading: savingId === resolveDiscoveryItemId(detailItem),
                   disabled: isItemSaved(detailItem) || savingId === resolveDiscoveryItemId(detailItem),
                   onPress: () => handleSaveDiscovery(detailItem),
@@ -741,31 +823,59 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
             : []
         }
       >
-        {detailItem?.description ? (
-          <SafeText allowUnlimited className="text-tics-muted text-[13px] leading-6">
-            {detailItem.description}
+        {detailDesc ? (
+          <SafeText allowUnlimited className="text-tics-muted text-[13px] leading-6 font-sharetech">
+            {detailDesc}
           </SafeText>
         ) : (
-          <SafeText className="text-tics-muted text-[13px]">
+          <SafeText className="text-tics-muted text-[13px] font-sharetech">
             No further details were returned for this result.
           </SafeText>
         )}
 
+        {detailMatchReasons.length > 0 && (
+          <View className="mt-3 flex-row flex-wrap gap-1.5">
+            {detailMatchReasons.map((reason, idx) => (
+              <View key={idx} className="rounded-full bg-white/5 border border-white/10 px-2.5 py-1">
+                <SafeText className="text-slate-300 text-[11px] font-sharetech">{reason}</SafeText>
+              </View>
+            ))}
+          </View>
+        )}
+
         <View className="mt-4 flex-row flex-wrap gap-3">
-          {detailItem?.rating ? (
+          {detailRating != null ? (
             <View className="flex-row items-center gap-1.5">
               <Ionicons name="star" size={14} color="#F59E0B" />
-              <SafeText className="text-tics-amber text-xs font-sharetech">{detailItem.rating}</SafeText>
+              <SafeText className="text-slate-100 text-xs font-sharetech">
+                {Number(detailRating).toFixed(1)}
+              </SafeText>
+            </View>
+          ) : null}
+          {detailBudget && (detailBudget.min > 0 || detailBudget.max > 0) ? (
+            <View className="flex-row items-center gap-1.5">
+              <Ionicons name="cash-outline" size={14} color="#94a3b8" />
+              <SafeText className="text-slate-300 text-xs font-sharetech">
+                {detailBudget.currency || 'USD'} {detailBudget.min}–{detailBudget.max}
+              </SafeText>
+            </View>
+          ) : null}
+          {detailItem?.recommendedDuration ? (
+            <View className="flex-row items-center gap-1.5">
+              <Ionicons name="time-outline" size={14} color="#94a3b8" />
+              <SafeText className="text-slate-300 text-xs font-sharetech">
+                {detailItem.recommendedDuration}
+              </SafeText>
             </View>
           ) : null}
           {detailItem?.distance ? (
             <View className="flex-row items-center gap-1.5">
-              <Ionicons name="location" size={14} color="#94a3b8" />
-              <SafeText className="text-gray-400 text-xs font-sharetech">{detailItem.distance}</SafeText>
+              <Ionicons name="location-outline" size={14} color="#94a3b8" />
+              <SafeText className="text-slate-300 text-xs font-sharetech">{detailItem.distance}</SafeText>
             </View>
           ) : null}
           {detailItem?.priceLevel ? (
-            <SafeText className="text-gray-400 text-xs font-sharetech">
+            <SafeText className="text-slate-300 text-xs font-sharetech">
               {'$'.repeat(detailItem.priceLevel)}
             </SafeText>
           ) : null}

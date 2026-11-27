@@ -1,13 +1,13 @@
 /**
  * ExploreHeader.tsx
  * ─────────────────────────────────────────────────────────────────────────────
- * Reusable header component for the Explore module with search trigger,
- * location display, and notification bell.
+ * Reusable dark-theme header component for the Explore module using Ionicons.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
 import React from 'react';
-import { View, Text, TouchableOpacity } from 'react-native';
+import { View, TouchableOpacity } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { SafeText } from '@/src/components/responsive/SafeText';
 
 interface ExploreHeaderProps {
@@ -24,23 +24,36 @@ export function ExploreHeader({
   searchQuery,
 }: ExploreHeaderProps) {
   return (
-    <View className="bg-white px-4 pt-14 pb-3">
-      {/* Location */}
-      <View className="flex-row items-center mb-3">
-        <SafeText className="text-2xl font-bold text-[#1A1A2E]">Explore</SafeText>
-        {locationName && (
-          <SafeText className="text-sm text-gray-500 ml-2">{locationName}</SafeText>
+    <View className="bg-[#0a0b1e] px-4 pt-12 pb-3">
+      <View className="flex-row items-center justify-between mb-3">
+        <View className="flex-row items-center gap-2 flex-1">
+          <SafeText className="text-2xl text-tics-text font-sharetech">Explore</SafeText>
+          {locationName ? (
+            <View className="flex-row items-center gap-1 bg-white/[0.06] rounded-full px-2.5 py-1">
+              <Ionicons name="location-outline" size={12} color="#60A5FA" />
+              <SafeText className="text-xs text-tics-muted font-sharetech" numberOfLines={1}>
+                {locationName}
+              </SafeText>
+            </View>
+          ) : null}
+        </View>
+        {onNotificationPress && (
+          <TouchableOpacity
+            onPress={onNotificationPress}
+            className="w-10 h-10 rounded-full bg-white/[0.06] border border-white/10 items-center justify-center"
+          >
+            <Ionicons name="notifications-outline" size={18} color="#F8FAFC" />
+          </TouchableOpacity>
         )}
       </View>
 
-      {/* Search Bar */}
-      <TouchableOpacity 
-        className="flex-row items-center bg-gray-100 rounded-xl px-4 py-3" 
-        onPress={onSearchPress} 
+      <TouchableOpacity
+        className="flex-row items-center bg-[#121332] border border-[#3B82F6]/30 rounded-full px-4 py-3.5 gap-2.5"
+        onPress={onSearchPress}
         activeOpacity={0.8}
       >
-        <SafeText className="text-base mr-2">🔍</SafeText>
-        <SafeText className="text-base text-gray-400 flex-1">
+        <Ionicons name="search-outline" size={18} color="#60A5FA" />
+        <SafeText className="text-sm text-tics-muted font-sharetech flex-1" numberOfLines={1}>
           {searchQuery || 'Where do you want to go?'}
         </SafeText>
       </TouchableOpacity>

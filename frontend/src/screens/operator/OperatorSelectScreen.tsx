@@ -19,10 +19,27 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import PersistentTabBar from '@/src/components/PersistentTabBar';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { useTripRequestStore } from '@/src/store/tripRequestStore';
+import { useTripStore } from '@/src/store/tripStore';
 import { fetchOperators, selectOperator, getActiveOperator } from '@/src/services/OperatorService';
+import {
+  filterOperatorsByCriteria,
+  getOperatorOperatingCountries,
+} from '@/src/services/OperatorMatchingService';
 import { notifyOperatorAccepted } from '@/src/services/NotificationService';
 import type { OperatorDoc } from '@/src/firebase/lastMileTypes';
+import { TRIP_SERVICES, type TripServiceKey } from '@/src/firebase/travelRequestTypes';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import OperatorGallerySection from '@/src/components/operator/OperatorGallerySection';
+import {
+  detectTravelerCountry,
+  formatCountryDisplay,
+  QUICK_OPERATING_COUNTRIES,
+} from '@/src/utils/travelerCountry';
+import {
+  getOperatorCoverUrl,
+  getOperatorGalleryImages,
+} from '@/src/utils/operatorGallery';
 
 const STAR_COLORS = ['#EF4444', '#F97316', '#F59E0B', '#22C55E', '#22C55E'];
 
@@ -45,25 +62,62 @@ function StarRating({ rating }: { rating?: number }) {
 export default function OperatorSelectScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { tripId } = useLocalSearchParams<{ tripId: string }>();
+  const { tripId, country: countryParam, service: serviceParam } = useLocalSearchParams<{
+    tripId?: string;
+    country?: string;
+    service?: string;
+  }>();
   const uid = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
+  const trip = useTripStore((s) => (tripId ? s.trips.find((t) => t.id === tripId) : s.trips[0]));
+  const setSelectedOperator = useTripRequestStore((s) => s.setSelectedOperator);
 
-  const [operators, setOperators] = useState<(OperatorDoc & { id: string })[]>([]);
+  const initialService: TripServiceKey | 'all' =
+    serviceParam && TRIP_SERVICES.some((s) => s.key === serviceParam)
+      ? (serviceParam as TripServiceKey)
+      : 'all';
+
+  const [allOperators, setAllOperators] = useState<(OperatorDoc & { id: string })[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedOp, setSelectedOp] = useState<(OperatorDoc & { id: string }) | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [currentOperator, setCurrentOperator] = useState<string | null>(null);
+  const [selectedCountry, setSelectedCountry] = useState<string>(
+    formatCountryDisplay(countryParam) || 'all',
+  );
+  const [detectedCountry, setDetectedCountry] = useState<string>('');
+  const [selectedService, setSelectedService] = useState<TripServiceKey | 'all'>(initialService);
 
   useEffect(() => {
-    if (!uid || !tripId) return;
+    let mounted = true;
+    (async () => {
+      const detected = await detectTravelerCountry({
+        trip,
+        userCountry: (user as any)?.country,
+      });
+      if (!mounted || !detected) return;
+      setDetectedCountry(detected);
+      if (!countryParam) {
+        setSelectedCountry((prev) => (prev === 'all' ? detected : prev));
+      }
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [trip, user, countryParam]);
+
+  useEffect(() => {
+    if (!uid) {
+      setLoading(false);
+      return;
+    }
     (async () => {
       try {
         const [ops, active] = await Promise.all([
           fetchOperators(),
-          getActiveOperator(uid, tripId),
+          tripId ? getActiveOperator(uid, tripId) : Promise.resolve(null),
         ]);
-        setOperators(ops);
+        setAllOperators(ops);
         if (active) {
           setCurrentOperator(active.operatorName || active.operatorId);
         }
@@ -75,8 +129,31 @@ export default function OperatorSelectScreen() {
     })();
   }, [uid, tripId]);
 
+  const operators = filterOperatorsByCriteria(allOperators, {
+    country: selectedCountry !== 'all' ? selectedCountry : undefined,
+    services: selectedService !== 'all' ? [selectedService] : [],
+    serviceMatchMode: 'all',
+  });
+
+  const countryFilters: string[] = ['all'];
+  if (detectedCountry && !QUICK_OPERATING_COUNTRIES.includes(detectedCountry as any)) {
+    countryFilters.push(detectedCountry);
+  }
+  QUICK_OPERATING_COUNTRIES.forEach((c) => {
+    if (!countryFilters.includes(c)) countryFilters.push(c);
+  });
+
   const handleSelect = async () => {
-    if (!selectedOp || !uid || !tripId) return;
+    if (!selectedOp || !uid) return;
+
+    // Without a trip, selecting an operator starts a standalone service
+    // request: describe the need, then send it to this operator.
+    if (!tripId) {
+      setSelectedOperator(selectedOp.id);
+      router.push(`/operator/describe-trip?operatorId=${selectedOp.id}` as any);
+      return;
+    }
+
     setConfirming(true);
     try {
       await selectOperator(
@@ -89,12 +166,18 @@ export default function OperatorSelectScreen() {
         user?.name || user?.email || undefined,
       );
       await notifyOperatorAccepted(uid, selectedOp.name, tripId);
-      // Navigate to TripDescription screen after operator selection
-      router.push(`/operator/describe-trip?tripId=${tripId}` as any);
+      // Let the traveler either return to Last Mile pickup or describe a full trip request
       Alert.alert(
         'Operator Selected',
-        `${selectedOp.name} will now manage your rides during this trip.`,
-        [{ text: 'OK', onPress: () => router.back() }],
+        `${selectedOp.name} is now linked to your trip.`,
+        [
+          { text: 'Back to Last Mile', onPress: () => router.back() },
+          {
+            text: 'Send Trip Request',
+            onPress: () =>
+              router.replace(`/operator/describe-trip?tripId=${tripId}&operatorId=${selectedOp.id}` as any),
+          },
+        ],
       );
     } catch (e: any) {
       Alert.alert('Error', e?.message || 'Failed to select operator');
@@ -117,10 +200,88 @@ export default function OperatorSelectScreen() {
         <View style={{ flex: 1 }}>
           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 17 }}>Select Tour Operator</SafeText>
           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11 }}>
-            Choose who manages your rides
+            {tripId ? 'Choose who manages your rides' : 'Choose an operator to request a service'}
           </SafeText>
         </View>
       </View>
+
+      <Pressable
+        onPress={() =>
+          router.push({
+            pathname: '/operator/describe-trip' as any,
+            params: {
+              ...(tripId ? { tripId } : {}),
+              ...(selectedService !== 'all' ? { service: selectedService } : {}),
+            },
+          } as any)
+        }
+        className="mx-2 mb-3 p-4 rounded-3xl bg-tics-amber/20 border border-tics-amber/25 flex-row items-center justify-between"
+      >
+        <View style={{ flex: 1, marginRight: 10 }}>
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 13 }}>
+            Tell us about your trip first
+          </SafeText>
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, marginTop: 2 }}>
+            Enter your destination and required services to match only qualifying operators.
+          </SafeText>
+        </View>
+        <Ionicons name="arrow-forward-circle" size={24} color="#60A5FA" />
+      </Pressable>
+
+      <FlatList
+        horizontal
+        data={countryFilters}
+        keyExtractor={(c) => `sel-country-${c}`}
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0 }}
+        contentContainerStyle={{ gap: 8, paddingHorizontal: 8, paddingBottom: 8 }}
+        renderItem={({ item }) => {
+          const active = selectedCountry === item;
+          return (
+            <Pressable
+              onPress={() => setSelectedCountry(item)}
+              className="rounded-full px-3.5 h-9 items-center justify-center flex-row gap-1"
+              style={{
+                backgroundColor: active ? 'rgba(34,197,94,0.22)' : 'rgba(255,255,255,0.05)',
+                borderWidth: 1,
+                borderColor: active ? 'rgba(34,197,94,0.5)' : 'rgba(255,255,255,0.12)',
+              }}
+            >
+              <Ionicons name="location" size={11} color={active ? '#4ADE80' : '#94a3b8'} />
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: active ? '#fff' : '#cbd5e1', fontSize: 11 }}>
+                {item === 'all' ? 'All countries' : item}
+              </SafeText>
+            </Pressable>
+          );
+        }}
+      />
+
+      <FlatList
+        horizontal
+        data={[{ key: 'all' as const, label: 'All services' }, ...TRIP_SERVICES]}
+        keyExtractor={(s) => `sel-svc-${s.key}`}
+        showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0 }}
+        contentContainerStyle={{ gap: 8, paddingHorizontal: 8, paddingBottom: 12 }}
+        renderItem={({ item }) => {
+          const active = selectedService === item.key;
+          return (
+            <Pressable
+              onPress={() => setSelectedService(item.key as TripServiceKey | 'all')}
+              className="rounded-full px-3.5 h-9 items-center justify-center"
+              style={{
+                backgroundColor: active ? 'rgba(59,130,246,0.28)' : 'rgba(255,255,255,0.05)',
+                borderWidth: 1,
+                borderColor: active ? 'rgba(59,130,246,0.55)' : 'rgba(255,255,255,0.12)',
+              }}
+            >
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: active ? '#fff' : '#cbd5e1', fontSize: 11 }}>
+                {item.label}
+              </SafeText>
+            </Pressable>
+          );
+        }}
+      />
 
       {currentOperator && (
         <View className='mx-2 mb-4 p-4 rounded-4xl bg-tics-green/15 border border-tics-green/20'>
@@ -164,17 +325,19 @@ export default function OperatorSelectScreen() {
             const displayName = item.lodgeName || item.name;
             const displayRating = item.averageRating || item.rating;
             const displayTotalRatings = item.totalRatings;
+            const cover = getOperatorCoverUrl(item);
+            const galleryImages = getOperatorGalleryImages(item);
 
             return (
               <Pressable
                 onPress={() => setSelectedOp(isSelected ? null : item)}
                 style={{
                   borderWidth: 1,
-                  borderColor: isSelected ? 'rgba(59,130,246,0.4)' : 'rgba(150, 199, 179, 0.35)',
-                  backgroundColor: isSelected ? 'rgba(59,130,246,0.08)' : 'rgba(255,255,255,0.04)',
+                  borderColor: 'rgba(59,130,246,0.1)',
+                  backgroundColor: 'rgba(59,130,246,0.2)',
                   padding: 16,
                 }}
-                className="rounded-4xl"
+                className="rounded-3xl"
               >
                 {/* ── Always visible: basic info ──────────────────────── */}
                 <View style={{ flexDirection: 'row', gap: 14 }}>
@@ -185,9 +348,9 @@ export default function OperatorSelectScreen() {
                     alignItems: 'center', justifyContent: 'center',
                     overflow: 'hidden',
                   }}>
-                    {item.logoUrl || item.profileImage ? (
+                    {cover ? (
                       <View style={{ width: 60, height: 60, overflow: 'hidden' }}>
-                        <Image source={{ uri: item.logoUrl || item.profileImage }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                        <Image source={{ uri: cover }} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={150} />
                       </View>
                     ) : (
                       <Ionicons name="business" size={28} color="#60A5FA" />
@@ -196,9 +359,19 @@ export default function OperatorSelectScreen() {
 
                   {/* Basic info */}
                   <View style={{ flex: 1, gap: 4 }}>
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 15 }}>
-                      {displayName}
-                    </SafeText>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 15, flexShrink: 1 }}>
+                        {displayName}
+                      </SafeText>
+                      {galleryImages.length > 0 && (
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3, borderRadius: 99, paddingHorizontal: 6, paddingVertical: 1, backgroundColor: 'rgba(139,92,246,0.16)' }}>
+                          <Ionicons name="images" size={9} color="#A78BFA" />
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 9 }}>
+                            {galleryImages.length}
+                          </SafeText>
+                        </View>
+                      )}
+                    </View>
                     {item.name !== displayName && (
                       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 10 }}>
                         {item.name}
@@ -211,11 +384,12 @@ export default function OperatorSelectScreen() {
                         {displayTotalRatings != null && displayTotalRatings > 0 ? ` (${displayTotalRatings})` : ''}
                       </SafeText>
                     </View>
-                    {/* Country & drivers - always visible */}
-                    <View style={{ flexDirection: 'row', gap: 12, marginTop: 2 }}>
-                      {item.country && (
-                        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 10 }}>
-                          <Ionicons name="location" size={10} color="#64748b" /> {item.country}
+                    {/* Operating countries & drivers - always visible */}
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 2 }}>
+                      {getOperatorOperatingCountries(item).length > 0 && (
+                        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 10 }}>
+                          <Ionicons name="location" size={10} color="#64748b" />{' '}
+                          {getOperatorOperatingCountries(item).slice(0, 3).join(', ')}
                         </SafeText>
                       )}
                       {item.availableDrivers != null && (
@@ -224,6 +398,25 @@ export default function OperatorSelectScreen() {
                         </SafeText>
                       )}
                     </View>
+                    {Array.isArray(item.services) && item.services.length > 0 && (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                        {item.services.slice(0, 3).map((svc) => (
+                          <View
+                            key={svc}
+                            style={{
+                              borderRadius: 99,
+                              backgroundColor: 'rgba(139,92,246,0.14)',
+                              paddingHorizontal: 8,
+                              paddingVertical: 2,
+                            }}
+                          >
+                            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 9, textTransform: 'capitalize' }}>
+                              {svc.replace(/_/g, ' ')}
+                            </SafeText>
+                          </View>
+                        ))}
+                      </View>
+                    )}
                   </View>
 
                   {/* Expand/collapse indicator */}
@@ -239,6 +432,14 @@ export default function OperatorSelectScreen() {
                 {/* ── Accordion: expanded details when selected ────────── */}
                 {isSelected && (
                   <View style={{ marginTop: 14, paddingTop: 14, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.08)' }}>
+                    {galleryImages.length > 0 && (
+                      <OperatorGallerySection
+                        images={galleryImages}
+                        operatorName={displayName}
+                        style={{ marginBottom: 12 }}
+                      />
+                    )}
+
                     {/* Description */}
                     {item.description && (
                       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 12, lineHeight: 18, marginBottom: 10 }}>
@@ -293,7 +494,7 @@ export default function OperatorSelectScreen() {
                         <>
                           <Ionicons name="checkmark-circle" size={18} color="#fff" />
                           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 13 }}>
-                            Select {displayName}
+                            {tripId ? `Select ${displayName}` : `Request ${displayName}`}
                           </SafeText>
                         </>
                       )}

@@ -7,7 +7,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { memo, useCallback, useState } from 'react';
+import React, { memo, useCallback, useEffect, useState } from 'react';
 import {
   View,
   TouchableOpacity,
@@ -125,6 +125,14 @@ function NearMeFiltersComponent({
 }: NearMeFiltersProps) {
   const [localFilters, setLocalFilters] = useState(filters);
   const [localSort, setLocalSort] = useState(sortBy);
+
+  // Keep draft filters/sort in sync with external state whenever the sheet opens
+  useEffect(() => {
+    if (isVisible) {
+      setLocalFilters(filters);
+      setLocalSort(sortBy);
+    }
+  }, [isVisible, filters, sortBy]);
 
   const handleApply = useCallback(() => {
     onApplyFilters(localFilters);

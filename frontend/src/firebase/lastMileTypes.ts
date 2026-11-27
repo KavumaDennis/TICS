@@ -10,6 +10,22 @@ import type { Id } from './types';
 
 /* ── Tour Operators (from operators collection, same as web portal) ──────── */
 
+export interface OperatorGalleryImage {
+  id: string;
+  url: string;
+  storagePath?: string;
+  order?: number;
+  isPrimary?: boolean;
+  uploadedAt?: any;
+}
+
+export interface OperatorGallery {
+  images?: OperatorGalleryImage[];
+  coverImageUrl?: string;
+  imageCount?: number;
+  updatedAt?: any;
+}
+
 export interface OperatorDoc {
   id?: string;
   name: string;
@@ -23,15 +39,25 @@ export interface OperatorDoc {
   totalRatings?: number;
   languages?: string[];
   country?: string;
+  operatingCountries?: string[];
   logoUrl?: string;
   profileImage?: string;
   website?: string;
   availableDrivers?: number;
   active?: boolean;
   services?: string[];
+  priceFrom?: number;
+  priceCurrency?: string;
+  servicePricing?: Record<string, number>;
+  fleetSize?: number;
+  avgResponseMinutes?: number | null;
+  acceptanceRate?: number | null;
+  completedBookings?: number;
+  completionRate?: number | null;
   contactPhone?: string;
   contactEmail?: string;
   location?: string;
+  gallery?: OperatorGallery;
   createdAt?: any;
   updatedAt?: any;
 }
@@ -224,6 +250,8 @@ export interface NotificationDoc {
     | 'destination_updated'
     | 'travel_request'
     | 'travel_request_response'
+    | 'travel_request_confirmed'
+    | 'travel_request_completed'
     | 'recovery_plan'
     | 'recovery_assistance'
     | 'recovery_response';

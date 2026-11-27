@@ -23,6 +23,7 @@ interface UseSearchReturn {
   suggestions: SearchSuggestion[];
   recentSearches: string[];
   loading: boolean;
+  error: string | null;
   hasSearched: boolean;
   setQuery: (text: string) => void;
   performSearch: (text: string) => Promise<void>;
@@ -38,9 +39,12 @@ export function useSearch(): UseSearchReturn {
   const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
   const [recentSearches, setRecentSearches] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
 
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchSeqRef = useRef(0);
+  const suggestSeqRef = useRef(0);
   const sessionToken = useRef<string>(
     `tics_${Date.now()}_${Math.random().toString(36).substring(2)}`
   );
@@ -70,13 +74,16 @@ export function useSearch(): UseSearchReturn {
       return;
     }
 
+    const seq = ++suggestSeqRef.current;
     debounceTimer.current = setTimeout(async () => {
       try {
         const autoSuggestions = await SearchService.getAutocompleteSuggestions(
           query,
           sessionToken.current
         );
-        setSuggestions(autoSuggestions);
+        if (seq === suggestSeqRef.current) {
+          setSuggestions(autoSuggestions);
+        }
       } catch (err) {
         console.error('[useSearch] Autocomplete error:', err);
       }
@@ -92,22 +99,25 @@ export function useSearch(): UseSearchReturn {
   /* ── Perform full search ──────────────────────────────────────────────────── */
 
   const performSearch = useCallback(async (text: string) => {
-    if (text.length < SEARCH_CONFIG.MIN_QUERY_LENGTH) {
+    const trimmed = text.trim();
+    if (trimmed.length < SEARCH_CONFIG.MIN_QUERY_LENGTH) {
       setResults([]);
+      setError(null);
       setHasSearched(false);
       return;
     }
 
+    const seq = ++searchSeqRef.current;
     setLoading(true);
+    setError(null);
     setHasSearched(true);
 
     try {
-      const searchResults = await SearchService.performSearch(text);
+      const searchResults = await SearchService.performSearch(trimmed);
+      if (seq !== searchSeqRef.current) return; // stale response — discard
       const combined = [...searchResults.destinations, ...searchResults.events];
       setResults(combined);
 
-      // Cache destination results so the detail screen can render them
-      // even when they come from Google Places (not in Firestore).
       const destCacheEntries: Destination[] = searchResults.destinations
         .filter((r) => r.id && r.name)
         .map((r) => ({
@@ -149,27 +159,33 @@ export function useSearch(): UseSearchReturn {
         } as Destination));
       DestinationCache.setMany(destCacheEntries);
 
-      // Track search and save to history
       if (userId) {
-        ExploreService.saveSearchQuery(userId, text);
-        ExploreService.trackAnalyticsEvent(userId, 'search_performed', { query: text });
+        ExploreService.saveSearchQuery(userId, trimmed);
+        ExploreService.trackAnalyticsEvent(userId, 'search_performed', { query: trimmed });
       }
-      ExploreCacheService.addToCachedSearchHistory(text);
+      ExploreCacheService.addToCachedSearchHistory(trimmed);
       loadRecentSearches();
-    } catch (err) {
+    } catch (err: any) {
+      if (seq !== searchSeqRef.current) return;
       console.error('[useSearch] Search error:', err);
+      setError(err?.message ?? 'Search failed. Please check your connection and try again.');
       setResults([]);
     } finally {
-      setLoading(false);
+      if (seq === searchSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [userId]);
 
   /* ── Clear search ─────────────────────────────────────────────────────────── */
 
   const clearSearch = useCallback(() => {
+    searchSeqRef.current++;
+    suggestSeqRef.current++;
     setQuery('');
     setResults([]);
     setSuggestions([]);
+    setError(null);
     setHasSearched(false);
     sessionToken.current = `tics_${Date.now()}_${Math.random().toString(36).substring(2)}`;
   }, []);
@@ -190,6 +206,7 @@ export function useSearch(): UseSearchReturn {
     suggestions,
     recentSearches,
     loading,
+    error,
     hasSearched,
     setQuery,
     performSearch,

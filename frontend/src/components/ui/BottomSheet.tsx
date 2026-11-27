@@ -258,13 +258,13 @@ export default function BottomSheet({
             style={[
               {
                 maxHeight: windowHeight * maxHeightRatio,
-                borderTopLeftRadius: 34,
-                borderTopRightRadius: 34,
+                borderTopLeftRadius: 24,
+                borderTopRightRadius: 24,
               },
               sheetAnimatedStyle,
               sheetStyle,
             ]}
-            className="overflow-hidden border-t border-tics-amber/10 bg-[#0d1028]"
+            className="overflow-hidden border border-tics-amber/30 bg-[#0d1028]"
           >
             {showHandle && (
               <View {...panResponder.panHandlers}>

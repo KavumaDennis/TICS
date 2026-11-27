@@ -3,11 +3,12 @@
   "private": true,
   "main": "lib/index.js",
   "engines": {
-    "node": "20"
+    "node": "22"
   },
   "scripts": {
     "build": "tsc",
-    "lint": "eslint .",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "lint": "tsc --noEmit",
     "serve": "firebase emulators:start --only functions",
     "deploy": "firebase deploy --only functions"
   },

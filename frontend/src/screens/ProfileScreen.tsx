@@ -151,6 +151,7 @@ export default function ProfileScreen() {
 
   const menuItems: MenuItem[] = [
     { icon: 'compass', label: 'Travel Preferences', subtitle: 'Trip defaults & travel style', href: '/account/trips-preferences' },
+    { icon: 'location', label: 'Live Location', subtitle: 'Share your position with your operator', href: '/account/privacy' },
     { icon: 'help-circle', label: 'Support Center', subtitle: 'Help articles & contact', href: '/account/support' },
     { icon: 'settings', label: 'Settings', subtitle: 'Notifications, privacy & account', href: '/account/notifications' },
   ];
@@ -217,27 +218,35 @@ export default function ProfileScreen() {
         </Pressable>
 
         {/* ── Travel Statistics ── */}
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[14px] ml-1">Travel Statistics</SafeText>
+        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase text-[12px] ml-1">Travel Statistics</SafeText>
 
         <View className="flex-row gap-2.5">
-          <View className="flex-1 items-center bg-tics-amber/25 border border-tics-amber/10 rounded-3xl py-4 px-2">
-            <Ionicons name="airplane" size={20} color="#3B82F6" style={{ marginBottom: 4 }} />
+          <View className="flex-1 flex-col justify-between items-center bg-tics-amber/25 border border-tics-amber/10 rounded-3xl p-2">
+            <View className='w-full mb-2 bg-tics-amber/20 items-center justify-center py-1 rounded-full'>
+              <Ionicons name="airplane" size={20} color="rgba(226,232,240,0.72)" />
+            </View>
             <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[28px]">{travelStats.upcomingTrips}</SafeText>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-1 text-center">Upcoming Trips</SafeText>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[10px] mt-1 text-center">Upcoming Trips</SafeText>
           </View>
-          <View className="flex-1 items-center bg-tics-amber/25 border border-tics-amber/10 rounded-3xl py-4 px-2">
-            <Ionicons name="checkmark-circle" size={20} color="#22C55E" style={{ marginBottom: 4 }} />
+          <View className="flex-1 flex-col justify-between items-center bg-tics-amber/25 border border-tics-amber/10 rounded-3xl p-2">
+            <View className='w-full mb-2 bg-tics-amber/20 items-center justify-center py-1 rounded-full'>
+              <Ionicons name="checkmark-circle" size={20} color="rgba(226,232,240,0.72)" />
+            </View>
             <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[28px]">{travelStats.completedTrips}</SafeText>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-1 text-center">Completed Trips</SafeText>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[10px] mt-1 text-center">Completed Trips</SafeText>
           </View>
-          <View className="flex-1 items-center bg-tics-amber/25 border border-tics-amber/10 rounded-3xl py-4 px-2">
-            <Ionicons name="globe" size={20} color="#8B5CF6" style={{ marginBottom: 4 }} />
+          <View className="flex-1  flex-col justify-between items-center bg-tics-amber/25 border border-tics-amber/10 rounded-3xl p-2">
+            <View className='w-full mb-2 bg-tics-amber/20 items-center justify-center py-1 rounded-full'>
+              <Ionicons name="globe" size={20} color="rgba(226,232,240,0.72)" />
+            </View>
             <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[28px]">{travelStats.countriesVisited}</SafeText>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-1 text-center">Countries Visited</SafeText>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[10px] mt-1 text-center">Countries Visited</SafeText>
           </View>
           <Pressable className="flex-1 active:opacity-70" onPress={() => router.push('/saved' as any)}>
-            <View className="items-center bg-tics-amber/25 border border-tics-amber/10 rounded-3xl py-4 px-2">
-              <Ionicons name="bookmark" size={20} color="#F59E0B" style={{ marginBottom: 4 }} />
+            <View className="flex-col justify-between items-center bg-tics-amber/25 border border-tics-amber/10 rounded-3xl p-2">
+              <View className='w-full mb-2 bg-tics-amber/20 items-center justify-center py-1 rounded-full'>
+                <Ionicons name="bookmark" size={20} color="rgba(226,232,240,0.72)" />
+              </View>
               <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[28px]">{savedPlacesCount}</SafeText>
               <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-1 text-center">Saved Places</SafeText>
             </View>

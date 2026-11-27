@@ -10,9 +10,7 @@
 
   body {
     @apply min-h-screen bg-navy-950 text-ink antialiased;
-    background-image:
-      radial-gradient(ellipse 70% 40% at 50% -10%, rgba(59, 130, 246, 0.10), transparent 60%),
-      linear-gradient(180deg, #070a14 0%, #05070f 100%);
+    background-image: linear-gradient(180deg, #070a14 0%, #05070f 100%);
     background-attachment: fixed;
   }
 
@@ -60,23 +58,20 @@
 
 @layer components {
   /* ── Surfaces ─────────────────────────────────────────────────────────── */
-  /* Content surfaces are solid with a hairline edge. Translucency and blur
-     are reserved for the functional layer (bars, sheets, menus) where they
-     communicate "this floats above your content". */
   .card {
-    @apply rounded-2xl border border-white/[0.07] bg-navy-700 p-5 shadow-card;
+    @apply rounded-2xl border border-white/[0.075] bg-navy-700/95 p-5 shadow-card transition-[border-color,box-shadow,background-color,transform] duration-200 ease-out-quint;
   }
 
   .card-hover {
-    @apply card transition-colors duration-200 hover:border-white/[0.12] hover:bg-navy-600/70;
+    @apply card hover:-translate-y-[1px] hover:border-white/[0.14] hover:bg-navy-700 hover:shadow-card-hover;
   }
 
   .panel {
-    @apply rounded-2xl border border-white/[0.07] bg-navy-700 p-6 shadow-card;
+    @apply rounded-2xl border border-white/[0.075] bg-navy-700/95 p-6 shadow-card;
   }
 
   .glass-panel {
-    @apply rounded-2xl border border-white/10 bg-navy-800/85 shadow-raised backdrop-blur-xl;
+    @apply rounded-2xl border border-white/[0.11] bg-navy-800/85 shadow-raised backdrop-blur-xl;
   }
 
   .glass-sidebar {
@@ -113,63 +108,63 @@
     @apply mb-1.5 block text-xs font-medium text-ink-muted;
   }
 
-  /* ── Buttons ──────────────────────────────────────────────────────────── */
+  /* ── Signature Tactile Pill Buttons ────────────────────────────────────── */
   .btn-primary {
-    @apply inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl bg-brand-600 px-4 text-sm font-medium text-white shadow-sm transition-colors duration-150 hover:bg-brand-500 active:bg-brand-700 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[38px] items-center justify-center gap-2 rounded-full bg-brand-600 px-5 text-sm font-medium text-white shadow-sm transition-[transform,background-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:bg-brand-500 active:translate-y-0 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
   }
 
   .btn-secondary {
-    @apply inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 text-sm font-medium text-ink transition-colors duration-150 hover:border-white/[0.16] hover:bg-white/[0.08] active:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[38px] items-center justify-center gap-2 rounded-full border border-white/[0.10] bg-white/[0.04] px-4 text-sm font-medium text-ink transition-[transform,border-color,background-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:border-white/[0.18] hover:bg-white/[0.08] active:translate-y-0 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
   }
 
   .btn-ghost {
-    @apply inline-flex min-h-[36px] items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium text-ink-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-ink disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[34px] items-center justify-center gap-2 rounded-full px-3 text-sm font-medium text-ink-muted transition-[transform,background-color,color] duration-150 ease-out-quint hover:bg-white/[0.07] hover:text-ink active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
   }
 
   .btn-glass {
-    @apply inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-4 text-sm font-medium text-ink transition-colors duration-150 hover:bg-white/[0.08] active:bg-white/[0.12] disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[38px] w-full items-center justify-center gap-2 rounded-full border border-white/[0.10] bg-white/[0.045] px-4 text-sm font-medium text-ink backdrop-blur-md transition-[transform,border-color,background-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:border-white/[0.18] hover:bg-white/[0.09] active:translate-y-0 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50;
   }
 
   .btn-danger {
-    @apply inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-danger-500/30 bg-danger-500/10 px-4 text-sm font-medium text-danger-400 transition-colors duration-150 hover:border-danger-500/50 hover:bg-danger-500/20 active:bg-danger-500/30 disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-[38px] items-center justify-center gap-2 rounded-full border border-danger-500/35 bg-danger-500/15 px-4 text-sm font-medium text-danger-400 transition-[transform,border-color,background-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:border-danger-500/55 hover:bg-danger-500/20 active:translate-y-0 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
   }
 
   .icon-btn {
-    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-ink;
+    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-ink-muted transition-[transform,background-color,border-color,color] duration-150 ease-out-quint hover:border-white/[0.08] hover:bg-white/[0.06] hover:text-ink active:scale-95;
   }
 
   /* ── Forms ────────────────────────────────────────────────────────────── */
   .input-field {
-    @apply min-h-[40px] w-full rounded-xl border border-white/10 bg-navy-800 px-3.5 py-2.5 text-sm text-ink transition-colors duration-150 placeholder:text-ink-subtle hover:border-white/[0.16] focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-500/25;
+    @apply min-h-[40px] w-full rounded-xl border border-white/10 bg-navy-800/90 px-3.5 py-2.5 text-sm text-ink shadow-[inset_0_1px_2px_rgba(0,0,0,0.3)] transition-[border-color,box-shadow,background-color] duration-150 placeholder:text-ink-subtle hover:border-white/[0.18] focus:border-brand-500 focus:bg-navy-800 focus:outline-none focus:ring-2 focus:ring-brand-500/25;
   }
 
   select.input-field option {
     @apply bg-navy-700 text-ink;
   }
 
-  /* ── Badges ───────────────────────────────────────────────────────────── */
+  /* ── Badges (pill style with crisp contrast) ──────────────────────────── */
   .badge {
-    @apply inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-2xs font-medium tracking-[0.04em];
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-2xs font-medium tracking-[0.02em] transition-colors duration-150;
   }
 
   .badge-green {
-    @apply badge border-success-500/25 bg-success-500/10 text-success-400;
+    @apply badge border-success-500/30 bg-success-500/15 text-success-400;
   }
 
   .badge-yellow {
-    @apply badge border-warning-500/25 bg-warning-500/10 text-warning-400;
+    @apply badge border-warning-500/30 bg-warning-500/15 text-warning-400;
   }
 
   .badge-red {
-    @apply badge border-danger-500/25 bg-danger-500/10 text-danger-400;
+    @apply badge border-danger-500/30 bg-danger-500/15 text-danger-400;
   }
 
   .badge-blue {
-    @apply badge border-brand-500/25 bg-brand-500/10 text-brand-300;
+    @apply badge border-brand-500/30 bg-brand-500/15 text-brand-300;
   }
 
   .badge-purple {
-    @apply badge border-accent-500/25 bg-accent-500/10 text-accent-400;
+    @apply badge border-accent-500/30 bg-accent-500/15 text-accent-400;
   }
 
   .badge-gray {
@@ -178,33 +173,53 @@
 
   /* ── Navigation ───────────────────────────────────────────────────────── */
   .nav-item {
-    @apply flex min-h-[40px] items-center gap-3 rounded-lg px-3 text-sm font-medium text-ink-muted transition-colors duration-150 hover:bg-white/[0.05] hover:text-ink;
+    @apply relative flex min-h-[38px] items-center gap-3 rounded-xl px-3 text-[13px] font-medium text-ink-muted transition-[background-color,color,transform] duration-150 ease-out-quint hover:bg-white/[0.05] hover:text-ink active:scale-[0.985];
   }
 
   .nav-item-active {
-    @apply bg-white/[0.07] text-ink shadow-[inset_2px_0_0_0_#60a5fa];
+    @apply bg-white/[0.075] text-ink;
+  }
+
+  .nav-item-active::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2.5px;
+    border-radius: 9999px;
+    background: #60a5fa;
   }
 
   .nav-group-label {
-    @apply px-3 pb-1.5 pt-5 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-subtle/80;
+    @apply px-3 pb-1.5 pt-5 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-subtle/75;
   }
 
-  /* ── Segmented filter control ─────────────────────────────────────────── */
+  /* ── Segmented filter control (sliding pill indicator) ────────────────── */
   .segmented {
-    @apply inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.07] bg-navy-800/80 p-1;
+    @apply relative inline-flex flex-wrap items-center gap-0.5 rounded-full border border-white/[0.08] bg-navy-800/90 p-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)];
   }
 
   .segmented-item {
-    @apply inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-medium text-ink-muted transition-colors duration-150 hover:text-ink;
+    @apply relative z-10 inline-flex min-h-[30px] items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-medium text-ink-muted transition-colors duration-150 hover:text-ink;
   }
 
   .segmented-item-active {
-    @apply bg-white/[0.09] text-ink;
+    @apply text-ink;
+  }
+
+  /* ── Interactive checkboxes (Video 1) ─────────────────────────────────── */
+  .tics-checkbox {
+    @apply inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border border-white/20 bg-navy-900/70 transition-[background-color,border-color,transform,box-shadow] duration-150 ease-out-quint hover:border-brand-400/70 active:scale-90;
+  }
+
+  .tics-checkbox-checked {
+    @apply border-brand-500 bg-brand-600 text-white;
   }
 
   /* ── Tables ───────────────────────────────────────────────────────────── */
   .table-shell {
-    @apply overflow-hidden rounded-2xl border border-white/[0.07] bg-navy-700 shadow-card;
+    @apply overflow-hidden rounded-2xl border border-white/[0.075] bg-navy-700/95 shadow-card;
   }
 
   .data-table {
@@ -212,7 +227,7 @@
   }
 
   .data-table thead th {
-    @apply whitespace-nowrap border-b border-white/[0.08] bg-navy-800 px-4 py-2.5 text-left text-2xs font-semibold uppercase tracking-[0.08em] text-ink-subtle;
+    @apply whitespace-nowrap border-b border-white/[0.08] bg-navy-800/80 px-4 py-2.5 text-left text-2xs font-semibold uppercase tracking-[0.08em] text-ink-subtle;
   }
 
   .data-table tbody td {
@@ -220,11 +235,16 @@
   }
 
   .data-table tbody tr {
-    @apply transition-colors duration-100 hover:bg-white/[0.025];
+    @apply transition-[background-color] duration-150 hover:bg-white/[0.03];
   }
 
   .data-table tbody tr:last-child td {
     @apply border-b-0;
+  }
+
+  /* ── Floating bulk action dock (Video 1) ──────────────────────────────── */
+  .floating-dock {
+    @apply fixed bottom-20 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/[0.14] bg-navy-800/95 px-2.5 py-2 shadow-float backdrop-blur-2xl animate-dock-up lg:bottom-6;
   }
 
   /* ── Loading ──────────────────────────────────────────────────────────── */
@@ -237,17 +257,17 @@
     position: absolute;
     inset: 0;
     transform: translateX(-100%);
-    background-image: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.055), transparent);
-    animation: skeleton-shimmer 1.6s ease-in-out infinite;
+    background-image: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.065), transparent);
+    animation: skeleton-shimmer 1.5s ease-in-out infinite;
   }
 
   /* ── Overlays ─────────────────────────────────────────────────────────── */
   .modal-backdrop {
-    @apply fixed inset-0 z-50 flex items-end justify-center bg-navy-950/80 backdrop-blur-sm sm:items-center sm:p-6;
+    @apply fixed inset-0 z-50 flex items-end justify-center bg-navy-950/80 backdrop-blur-md animate-fade-in sm:items-center sm:p-6;
   }
 
   .modal-panel {
-    @apply max-h-[92vh] w-full overflow-y-auto rounded-t-3xl border border-white/10 bg-navy-800 shadow-float animate-scale-in sm:max-w-lg sm:rounded-2xl;
+    @apply max-h-[92vh] w-full overflow-y-auto rounded-t-3xl border border-white/[0.12] bg-navy-800/95 shadow-float backdrop-blur-xl animate-scale-in sm:max-w-lg sm:rounded-2xl;
   }
 
   /* ── Keyboard hints ───────────────────────────────────────────────────── */

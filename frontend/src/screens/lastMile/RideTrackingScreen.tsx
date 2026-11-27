@@ -12,6 +12,7 @@ import {
   Alert,
   Dimensions,
   Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -31,7 +32,7 @@ import Animated, {
 import { requestLocationPermission, startWatchingLocation, stopWatchingLocation } from '@/src/services/LocationService';
 import { fetchDirections, haversineDistance, formatDistance, formatDuration } from '@/src/services/DirectionsService';
 import {
-  listenToAssignment,
+  listenToAssignmentById,
   markDriverArrived,
   markNearDestination,
   completeRide,
@@ -39,30 +40,19 @@ import {
   saveDestinationAndStartRide,
   type AssignmentDoc,
 } from '@/src/services/RideStatusService';
-import { updateTravelerGPS } from '@/src/services/RideRequestService';
+import {
+  startRideLocationBroadcast,
+  stopRideLocationBroadcast,
+} from '@/src/services/LiveLocationService';
 import type { TravelerLocation } from '@/src/services/LocationService';
 import type { DirectionResult } from '@/src/services/DirectionsService';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { useLocationSharingStore } from '@/src/store/locationSharingStore';
 import { SafeText } from '@/src/components/responsive/SafeText';
-import { MapErrorBoundary } from '@/src/components/MapErrorBoundary';
+import { InteractiveMapView, type MapMarkerItem } from '@/src/components/InteractiveMapView';
+import { parseSafeLatLng } from '@/src/utils/mapGeometry';
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-
-// Native maps is loaded lazily: a static import crashes the whole screen (and
-// therefore the app) on web and in builds where the native module is missing.
-let MapView: any = null;
-let Marker: any = null;
-let Polyline: any = null;
-if (Platform.OS !== 'web') {
-  try {
-    const Maps = require('react-native-maps');
-    MapView = Maps.default;
-    Marker = Maps.Marker;
-    Polyline = Maps.Polyline;
-  } catch (error) {
-    console.warn('[RideTracking] react-native-maps unavailable:', error);
-  }
-}
 
 const ARRIVAL_THRESHOLD_METERS = 30;
 const LOCATION_UPDATE_INTERVAL = 4000;
@@ -92,14 +82,11 @@ export default function RideTrackingScreen() {
   const uid = useAuthStore((s) => s.token);
 
   const driverAlreadyArrived = driverArrived === 'true';
-  const hasDestParams = !!destLat && !!destLng;
-  const destCoord = hasDestParams ? {
-    latitude: parseFloat(destLat!),
-    longitude: parseFloat(destLng!),
-  } : null;
+  const destCoord = parseSafeLatLng(destLat, destLng);
+  const hasDestParams = !!destCoord;
 
   const [assignment, setAssignment] = useState<AssignmentDoc | null>(
-    hasDestParams ? { destination: destName || '', destinationLat: destCoord!.latitude, destinationLng: destCoord!.longitude } as any : null
+    destCoord ? { destination: destName || '', destinationLat: destCoord.latitude, destinationLng: destCoord.longitude } as any : null
   );
   const [currentLoc, setCurrentLoc] = useState<TravelerLocation | null>(null);
   const [route, setRoute] = useState<DirectionResult | null>(null);
@@ -122,13 +109,28 @@ export default function RideTrackingScreen() {
   const [showInfoOverlay, setShowInfoOverlay] = useState(true);
   const [cancelling, setCancelling] = useState(false);
 
+  // Ride location consent is per ride: the ride may only publish position after
+  // the traveller has been told and has explicitly authorized it. General app
+  // sharing (already consented in Privacy) covers the ride without a second ask.
+  const sharingEnabled = useLocationSharingStore(
+    (s) => !!uid && s.enabled && s.ownerUid === uid,
+  );
+  const sharingHydrated = useLocationSharingStore((s) => s.hydrated);
+  const [rideConsent, setRideConsent] = useState<'pending' | 'granted' | 'denied'>('pending');
+  const [rideSharingActive, setRideSharingActive] = useState(false);
+  const [showRideSharePrompt, setShowRideSharePrompt] = useState(false);
+
   const mapRef = useRef<any>(null);
   const locationSubRef = useRef<boolean>(false);
   const destLatRef = useRef<number | null>(null);
   const destLngRef = useRef<number | null>(null);
   const prevLocRef = useRef<TravelerLocation | null>(null);
   const cachedGpsRef = useRef<TravelerLocation | null>(null);
-  const retryCountRef = useRef(0);
+  // Strict opt-in gate: GPS coordinates are NEVER transmitted to Firestore
+  // unless app-wide location sharing is enabled OR per-ride consent is granted.
+  const canShareGps = sharingEnabled || rideConsent === 'granted';
+  const canShareGpsRef = useRef<boolean>(canShareGps);
+  canShareGpsRef.current = canShareGps;
 
   const progressAnim = useSharedValue(0);
   const fadeAnim = useSharedValue(1);
@@ -137,44 +139,46 @@ export default function RideTrackingScreen() {
     width: `${withSpring(progressAnim.value * 100)}%` as any,
   }));
 
-  // Listen to assignment changes
+  // Listen to assignment changes directly by assignmentId (works with or without tripId)
   useEffect(() => {
     if (!assignmentId || !uid) return;
-    const unsub = listenToAssignment(uid, tripId || assignmentId, (snap) => {
+    const unsub = listenToAssignmentById(assignmentId, (snap) => {
       if (snap) {
         setAssignment(snap.data);
         setLoading(false);
 
         const data = snap.data;
-        console.log('Assignment status changed:', data.status, 'destination:', data.destinationLat, data.destinationLng);
-        
-        if (data.status === 'completed') {
+        const parsedDest = parseSafeLatLng(data.destinationLat, data.destinationLng);
+        if (parsedDest) {
+          destLatRef.current = parsedDest.latitude;
+          destLngRef.current = parsedDest.longitude;
+          setInitialRegion({
+            latitude: parsedDest.latitude,
+            longitude: parsedDest.longitude,
+            latitudeDelta: 0.05,
+            longitudeDelta: 0.05,
+          });
+        }
+
+        if (data.status === 'completed' || data.status === 'cancelled') {
           setRideStep('completed');
           stopWatchingLocation();
+          locationSubRef.current = false;
         } else if (data.status === 'near_destination') {
           setRideStep('near_destination');
-        } else if (data.status === 'ride_started') {
+        } else if (data.status === 'ride_started' || data.status === 'in_progress') {
           setRideStep('tracking');
-          setRideStartTime(Date.now());
-          if (data.destinationLat) {
-            destLatRef.current = data.destinationLat;
-            destLngRef.current = data.destinationLng ?? null;
-          }
-        } else if (data.status === 'driver_arrived') {
+          setRideStartTime((prev) => prev ?? Date.now());
+        } else if (data.status === 'driver_arrived' || data.status === 'arrived') {
           setRideStep('driver_arrived');
-        } else if (data.status === 'assigned') {
-          if (data.destinationLat != null) {
-            destLatRef.current = data.destinationLat;
-            destLngRef.current = data.destinationLng ?? null;
-            setInitialRegion({
-              latitude: data.destinationLat,
-              longitude: data.destinationLng ?? 0,
-              latitudeDelta: 0.05,
-              longitudeDelta: 0.05,
-            });
+        } else if (data.status === 'assigned' || data.status === 'en_route' || data.status === 'driver_en_route') {
+          // If a destination is already set, enter tracking; otherwise wait for driver arrival
+          if (data.destinationLat != null && data.destinationLng != null) {
+            setRideStep('tracking');
+            setRideStartTime((prev) => prev ?? Date.now());
+          } else {
+            setRideStep('idle');
           }
-          setRideStep('tracking');
-          setRideStartTime(Date.now());
         }
       } else {
         setLoading(false);
@@ -186,11 +190,19 @@ export default function RideTrackingScreen() {
       locationSubRef.current = false;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [assignmentId, uid, tripId]);
+  }, [assignmentId, uid]);
 
-  // Start GPS tracking
+  // Start foreground GPS watch only while ride is active; NEVER transmit coordinates
+  // to Firestore when app-wide sharing is OFF and per-ride consent is not granted.
   useEffect(() => {
     if (rideStep !== 'tracking' && rideStep !== 'near_destination') {
+      if (locationSubRef.current) {
+        stopWatchingLocation();
+        locationSubRef.current = false;
+      }
+      return;
+    }
+    if (!canShareGps) {
       if (locationSubRef.current) {
         stopWatchingLocation();
         locationSubRef.current = false;
@@ -208,17 +220,8 @@ export default function RideTrackingScreen() {
         setSpeed(loc.speed ?? 0);
         cachedGpsRef.current = loc;
 
-        if (assignmentId && uid) {
-          updateTravelerGPS(uid, loc.latitude, loc.longitude, loc.heading ?? undefined, loc.speed ?? undefined, loc.accuracy ?? undefined).catch(() => {
-            setIsOffline(true);
-            retryCountRef.current++;
-            if (retryCountRef.current > 3) {
-              cachedGpsRef.current = loc;
-            }
-          });
-        }
-
-        if (assignmentId) {
+        // Enforce consent gate before transmitting any coordinates to Firestore.
+        if (assignmentId && canShareGpsRef.current) {
           updateTravelerLocation(assignmentId, {
             latitude: loc.latitude,
             longitude: loc.longitude,
@@ -291,7 +294,58 @@ export default function RideTrackingScreen() {
       locationSubRef.current = false;
     };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rideStep, assignmentId, uid]);
+  }, [rideStep, assignmentId, uid, canShareGps]);
+
+  // Per-ride location authorization. General sharing (already consented in
+  // Privacy & data) covers the ride; otherwise the traveller is asked once and
+  // must explicitly opt in before any position is published.
+  useEffect(() => {
+    if (!uid) return;
+
+    const rideActive = rideStep === 'tracking' || rideStep === 'near_destination';
+    if (!rideActive || sharingEnabled || !sharingHydrated) {
+      setShowRideSharePrompt(false);
+      return;
+    }
+    if (rideConsent === 'pending') {
+      setShowRideSharePrompt(true);
+      return;
+    }
+    if (rideConsent !== 'granted') return;
+
+    startRideLocationBroadcast(uid);
+    setRideSharingActive(true);
+
+    return () => {
+      setRideSharingActive(false);
+      void stopRideLocationBroadcast(uid);
+    };
+  }, [uid, rideStep, sharingEnabled, sharingHydrated, rideConsent]);
+
+  // Turning app-wide sharing on supersedes any earlier per-ride grant. If it is
+  // turned off again mid-ride, the traveller is asked again instead of the old
+  // grant silently resuming publication.
+  useEffect(() => {
+    if (!sharingEnabled) return;
+    setRideConsent('pending');
+    setRideSharingActive(false);
+  }, [sharingEnabled]);
+
+  const grantRideSharing = useCallback(() => {
+    setShowRideSharePrompt(false);
+    setRideConsent('granted');
+  }, []);
+
+  const declineRideSharing = useCallback(() => {
+    setShowRideSharePrompt(false);
+    setRideConsent('denied');
+  }, []);
+
+  const stopRideSharing = useCallback(() => {
+    setRideConsent('denied');
+    setRideSharingActive(false);
+    if (uid) void stopRideLocationBroadcast(uid);
+  }, [uid]);
 
   // Elapsed timer
   useEffect(() => {
@@ -312,12 +366,16 @@ export default function RideTrackingScreen() {
   }, [assignmentId]);
 
   const handleArrived = useCallback(async () => {
-    if (!assignmentId || !currentLoc) return;
+    if (!assignmentId) return;
     try {
       const rideDuration = rideStartTime ? Math.floor((Date.now() - rideStartTime) / 1000) : 0;
+      const consentedLoc =
+        canShareGpsRef.current && currentLoc
+          ? { latitude: currentLoc.latitude, longitude: currentLoc.longitude }
+          : null;
       await completeRide(
         assignmentId,
-        { latitude: currentLoc.latitude, longitude: currentLoc.longitude },
+        consentedLoc,
         rideDuration,
         distance,
       );
@@ -371,10 +429,11 @@ export default function RideTrackingScreen() {
             }
             setCancelling(true);
             try {
-              const coords = currentLoc
-                ? { latitude: currentLoc.latitude, longitude: currentLoc.longitude }
-                : { latitude: 0, longitude: 0 };
-              await completeRide(assignmentId, coords, 0, 0, 'cancelled');
+              const consentedLoc =
+                canShareGpsRef.current && currentLoc
+                  ? { latitude: currentLoc.latitude, longitude: currentLoc.longitude }
+                  : null;
+              await completeRide(assignmentId, consentedLoc, 0, 0, 'cancelled');
               router.back();
             } catch (e: any) {
               Alert.alert(
@@ -435,15 +494,13 @@ export default function RideTrackingScreen() {
         </SafeText>
         <View style={{ flexDirection: 'row', gap: 12, marginTop: 24, width: '100%' }}>
           <Pressable onPress={() => router.back()} className="flex-1 bg-tics-amber/35 border border-tics-amber/20 rounded-full p-5" style={{ alignItems: 'center', justifyContent: 'center' }}>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 14 }}>Go Back</SafeText>
-          </Pressable>
-          <Pressable onPress={() => { router.replace({ pathname: '/last-mile/destination-select' as any, params: { assignmentId } } as any); }} className="flex-1 rounded-full p-5" style={{ backgroundColor: '#3B82F6', alignItems: 'center', justifyContent: 'center' }}>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 14 }}>Set Destination</SafeText>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 14 }}>Done</SafeText>
           </Pressable>
         </View>
         {isOffline && (
-          <View style={{ marginTop: 16, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(245,158,11,0.15)' }}>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F59E0B', fontSize: 12 }}>⚠ Offline - Data will sync when connected</SafeText>
+          <View style={{ marginTop: 16, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(245,158,11,0.15)', flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Ionicons name="cloud-offline-outline" size={14} color="#F59E0B" />
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F59E0B', fontSize: 12 }}>Offline - Data will sync when connected</SafeText>
           </View>
         )}
       </View>
@@ -451,97 +508,77 @@ export default function RideTrackingScreen() {
   }
   
   const hasDriverInfo = assignment?.driverName || assignment?.vehicle || assignment?.driverPhone;
+  const rideActive = rideStep === 'tracking' || rideStep === 'near_destination';
+  const locationShared = sharingEnabled || rideSharingActive;
 
   // Always show markers when we have an assignment
   const showMarkers = !!assignment;
+  const trackingMarkers: MapMarkerItem[] = [];
+  const safeDest = parseSafeLatLng(assignment?.destinationLat, assignment?.destinationLng);
+  if (showMarkers && safeDest) {
+    trackingMarkers.push({
+      id: 'dropoff',
+      latitude: safeDest.latitude,
+      longitude: safeDest.longitude,
+      title: 'Drop-off',
+      description: assignment?.destination || 'Arranged location',
+      color: '#8B5CF6',
+    });
+  }
+  const safeCurrent = parseSafeLatLng(currentLoc?.latitude, currentLoc?.longitude);
+  if (showMarkers && safeCurrent) {
+    trackingMarkers.push({
+      id: 'user-loc',
+      latitude: safeCurrent.latitude,
+      longitude: safeCurrent.longitude,
+      title: 'Your Location',
+      description: 'Current position',
+      color: '#3B82F6',
+    });
+  }
 
   return (
     <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
       {isOffline && (
-        <View style={{ position: 'absolute', top: insets.top + 60, left: 16, right: 16, zIndex: 20, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(245,158,11,0.15)', borderWidth: 1, borderColor: 'rgba(245,158,11,0.3)', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ position: 'absolute', top: insets.top + (rideActive ? 104 : 60), left: 16, right: 16, zIndex: 20, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(245,158,11,0.15)', borderWidth: 1, borderColor: 'rgba(245,158,11,0.3)', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Ionicons name="cloud-offline" size={16} color="#F59E0B" />
           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F59E0B', fontSize: 11, flex: 1 }}>No internet connection - retrying...</SafeText>
         </View>
       )}
 
-      {/* Map - render the native view only when the module loaded */}
-      {MapView ? (
-        <MapErrorBoundary>
-          <MapView
-            ref={mapRef}
-            style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT }}
-            initialRegion={initialRegion}
-            showsUserLocation={showMarkers}
-            followsUserLocation={showMarkers}
-            showsCompass
-            rotateEnabled
-            showsTraffic
-          >
-            {/* Destination marker - always show when assignment data exists */}
-            {showMarkers && (
-              <Marker
-                coordinate={
-                  assignment?.destinationLat && assignment?.destinationLng
-                    ? { latitude: assignment.destinationLat, longitude: assignment.destinationLng }
-                    : { latitude: initialRegion.latitude + 0.01, longitude: initialRegion.longitude + 0.01 }
-                }
-                title="Drop-off"
-                description={assignment?.destination || 'Arranged location'}
-                pinColor="#8B5CF6"
-              />
-            )}
-
-            {/* Origin marker (current location detected by GPS) */}
-            {currentLoc && showMarkers && (
-              <Marker
-                coordinate={{
-                  latitude: currentLoc.latitude,
-                  longitude: currentLoc.longitude,
-                }}
-                title="Your Location"
-                description="Current position"
-                pinColor="#3B82F6"
-              />
-            )}
-
-            {/* Route polyline with dashed pattern to show journey waypoints */}
-            {route?.polylinePoints && route.polylinePoints.length > 1 && (
-              <Polyline
-                coordinates={route.polylinePoints}
-                strokeColor="#8B5CF6"
-                strokeWidth={5}
-                lineDashPattern={[8, 12]} // Creates dashed line effect: 8px dash, 12px gap
-              />
-            )}
-          </MapView>
-        </MapErrorBoundary>
-      ) : (
-        <View
-          style={{
-            width: SCREEN_WIDTH,
-            height: SCREEN_HEIGHT,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: '#121332',
-            gap: 10,
-            paddingHorizontal: 32,
-          }}
-        >
-          <Ionicons name="map-outline" size={44} color="rgba(150,199,179,0.7)" />
-          <SafeText
-            style={{ fontFamily: 'ShareTech_400Regular' }}
-            className="text-tics-text text-[15px] text-center"
-          >
-            Live map unavailable
+      {rideActive && (
+        <View style={{ position: 'absolute', top: insets.top + 60, left: 16, right: 16, zIndex: 20, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, backgroundColor: locationShared ? 'rgba(34,197,94,0.14)' : 'rgba(148,163,184,0.14)', borderWidth: 1, borderColor: locationShared ? 'rgba(34,197,94,0.32)' : 'rgba(148,163,184,0.28)', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Ionicons name={locationShared ? 'navigate' : 'navigate-outline'} size={15} color={locationShared ? '#22C55E' : '#94A3B8'} />
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: locationShared ? '#86EFAC' : '#94A3B8', fontSize: 11, flex: 1 }}>
+            {sharingEnabled
+              ? 'Live location shared with your operator via app settings.'
+              : rideSharingActive
+                ? 'Live location shared with your operator for this ride.'
+                : 'Location is not being shared for this ride.'}
           </SafeText>
-          <SafeText
-            style={{ fontFamily: 'ShareTech_400Regular' }}
-            className="text-tics-muted text-[11px] text-center leading-4"
-          >
-            Your ride status, driver details and ETA are still updating below.
-          </SafeText>
+          {!sharingEnabled && (
+            <Pressable onPress={locationShared ? stopRideSharing : grantRideSharing} hitSlop={8}>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F8FAFC', fontSize: 11, textDecorationLine: 'underline' }}>
+                {locationShared ? 'Stop' : 'Share'}
+              </SafeText>
+            </Pressable>
+          )}
         </View>
       )}
+
+      {/* Crash-proof interactive Leaflet map (Fabric/New Architecture safe) */}
+      <InteractiveMapView
+        style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT }}
+        markers={trackingMarkers}
+        polyline={route?.polylinePoints ?? []}
+        polylineColor="#8B5CF6"
+        polylineDashed
+        initialCenter={{
+          latitude: initialRegion?.latitude ?? 0.3136,
+          longitude: initialRegion?.longitude ?? 32.5811,
+        }}
+        initialZoom={13}
+      />
 
       {/* Top bar */}
       <View style={{ position: 'absolute', top: insets.top + 8, left: 8, right: 8, flexDirection: 'row', justifyContent: 'space-between', zIndex: 10 }}>
@@ -699,6 +736,52 @@ export default function RideTrackingScreen() {
           </Pressable>
         </View>
       )}
+
+      <Modal
+        visible={showRideSharePrompt}
+        transparent
+        animationType="fade"
+        onRequestClose={declineRideSharing}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(2,6,23,0.74)', justifyContent: 'center', paddingHorizontal: 24 }}>
+          <View style={{ backgroundColor: '#121332', borderRadius: 22, padding: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 }}>
+              <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(59,130,246,0.16)', alignItems: 'center', justifyContent: 'center' }}>
+                <Ionicons name="navigate" size={20} color="#60A5FA" />
+              </View>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F8FAFC', fontSize: 18, flex: 1 }}>
+                Share location for this ride?
+              </SafeText>
+            </View>
+
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94A3B8', fontSize: 13, lineHeight: 20 }}>
+              Your live position will be sent to {assignment?.operatorName || 'your operator'} while this ride is active and TICS is open. It pauses when you leave the app and stops when the ride ends or you stop sharing.
+            </SafeText>
+
+            <Pressable
+              onPress={grantRideSharing}
+              style={{ marginTop: 18, borderRadius: 14, backgroundColor: '#3B82F6', paddingVertical: 14, alignItems: 'center' }}
+            >
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#FFFFFF', fontSize: 14 }}>
+                Share for this ride
+              </SafeText>
+            </Pressable>
+
+            <Pressable
+              onPress={declineRideSharing}
+              style={{ marginTop: 8, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', paddingVertical: 14, alignItems: 'center' }}
+            >
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#CBD5E1', fontSize: 14 }}>
+                Not now
+              </SafeText>
+            </Pressable>
+
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748B', fontSize: 10, lineHeight: 15, marginTop: 12, textAlign: 'center' }}>
+              You can keep using the map and ETA without sharing. Only your operator&apos;s live map is affected.
+            </SafeText>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }

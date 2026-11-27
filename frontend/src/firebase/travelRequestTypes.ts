@@ -98,28 +98,47 @@ export const MAX_TRAVELERS = 99;
 /* ── Travel request document ──────────────────────────────────────────────── */
 
 /**
- * Status vocabulary:
- *  - `pending`    Request submitted / awaiting operator response (existing)
- *  - `accepted`   Operator accepted & responded with a proposal (existing)
- *  - `confirmed`  Traveler confirmed the proposal (added equivalent of the
- *                 established "confirmed" request state)
- *  - `declined`   Operator declined (added — `cancelled` is reserved for
- *                 traveler-initiated cancellation, as in rideRequests)
- *  - `cancelled`  Traveler cancelled (existing)
+ * Status vocabulary (shared with the operator portal):
+ *  - `pending`    Request submitted / awaiting operator response
+ *  - `accepted`   Operator sent a proposal (quote) for the request
+ *  - `confirmed`  Traveler accepted the proposal — this is a confirmed booking
+ *  - `completed`  The booked service has been delivered
+ *  - `declined`   Operator declined (`cancelled` is reserved for traveler
+ *                 cancellation, as in rideRequests)
+ *  - `cancelled`  Traveler (or operator, before confirmation) cancelled
  */
 export type TravelRequestStatus =
   | 'pending'
   | 'accepted'
   | 'confirmed'
+  | 'completed'
   | 'declined'
   | 'cancelled';
 
 export interface TravelRequestResponse {
   decision: 'accepted' | 'declined';
   message?: string;
+  /** Optional quote attached to an accepted proposal. */
+  proposedPrice?: number | null;
+  currency?: string | null;
+  /** Free-text delivery window / itinerary note from the operator. */
+  timeline?: string | null;
   /** Firestore Timestamp */
   respondedAt: any;
 }
+
+/** Shared display metadata so mobile surfaces use one status vocabulary. */
+export const TRAVEL_REQUEST_STATUS_META: Record<
+  TravelRequestStatus,
+  { label: string; color: string; step: number }
+> = {
+  pending: { label: 'Awaiting operator', color: '#F59E0B', step: 0 },
+  accepted: { label: 'Proposal received', color: '#3B82F6', step: 1 },
+  confirmed: { label: 'Booking confirmed', color: '#22C55E', step: 2 },
+  completed: { label: 'Service completed', color: '#8B5CF6', step: 3 },
+  declined: { label: 'Declined', color: '#EF4444', step: 0 },
+  cancelled: { label: 'Cancelled', color: '#64748b', step: 0 },
+};
 
 export interface TravelRequestDoc {
   id?: string;
@@ -150,6 +169,11 @@ export interface TravelRequestDoc {
 
   status: TravelRequestStatus;
   operatorResponse?: TravelRequestResponse | null;
+
+  /** Set when the traveler accepts the operator's proposal. */
+  confirmedAt?: any;
+  /** Set when the booked service is marked as delivered. */
+  completedAt?: any;
 
   /** Firestore Timestamp */
   createdAt: any;

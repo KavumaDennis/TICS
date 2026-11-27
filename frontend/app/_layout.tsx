@@ -40,6 +40,11 @@ import { useMobilityStore } from '@/src/store/mobilityStore';
 import { useSaveStore } from '@/src/store/saveStore';
 import { useRatingStore } from '@/src/store/ratingStore';
 import { useTransportStore } from '@/src/store/transportStore';
+import { useLocationSharingStore } from '@/src/store/locationSharingStore';
+import { useNotificationStore } from '@/src/store/notificationStore';
+import { isTripActive } from '@/src/utils/tripStatus';
+import { startPresence, stopPresence } from '@/src/services/PresenceService';
+import { startForegroundLocationBroadcast } from '@/src/services/LiveLocationService';
 import AIHubTab from '@/src/components/AIHubButton';
 import AIHubBottomSheet from '@/src/components/AIHubBottomSheet';
 
@@ -116,7 +121,17 @@ export default function RootLayout() {
   const stopUserDoc = useUserDocStore((s) => s.stopUserDocListener);
   const startSaved = useSaveStore((s) => s.startListener);
   const stopSaved = useSaveStore((s) => s.stopListener);
+  const startNotifications = useNotificationStore((s) => s.startNotificationsListener);
+  const stopNotifications = useNotificationStore((s) => s.stopNotificationsListener);
   const loadRatings = useRatingStore((s) => s.loadRatings);
+
+  // Live map: presence (RTDB) + foreground location (Firestore)
+  const sharingEnabled = useLocationSharingStore((s) => s.enabled);
+  const sharingOwnerUid = useLocationSharingStore((s) => s.ownerUid);
+  const sharingHydrated = useLocationSharingStore((s) => s.hydrated);
+  const hydrateSharing = useLocationSharingStore((s) => s.hydrate);
+  const sharingForThisUser =
+    !!uid && sharingHydrated && sharingEnabled && sharingOwnerUid === uid;
 
   // Track which tripIds have active per-trip listeners
   const activeTripListeners = useRef<Set<string>>(new Set());
@@ -127,6 +142,25 @@ export default function RootLayout() {
   // Hydrate on mount
   useEffect(() => { hydrate(); }, [hydrate]);
   useEffect(() => { appHydrate(); }, [appHydrate]);
+  useEffect(() => { void hydrateSharing(uid); }, [hydrateSharing, uid]);
+
+  // Presence is independent of location permission and sharing preference.
+  useEffect(() => {
+    if (!uid) return;
+    return startPresence(uid);
+  }, [uid]);
+
+  // Foreground-only location publishing, gated by this account's preference.
+  useEffect(() => {
+    if (!uid || !sharingForThisUser) return;
+    return startForegroundLocationBroadcast(uid);
+  }, [uid, sharingForThisUser]);
+
+  // Safety net: never leave a presence node behind on sign-out.
+  useEffect(() => {
+    if (uid) return;
+    void stopPresence({ removeNode: true });
+  }, [uid]);
 
   //Hide na d show status bar on android for immersive mode
   useEffect(() => {
@@ -164,6 +198,7 @@ export default function RootLayout() {
       safeListener('stopUserAlertsListener', stopUserAlertsListener);
       safeListener('stopUserDoc', stopUserDoc);
       safeListener('stopSaved', stopSaved);
+      safeListener('stopNotifications', stopNotifications);
       activeTripListeners.current.forEach((id) => {
         safeListener(`stopAlertsListener(${id})`, () => stopAlertsListener(id));
         safeListener(`stopRecsListener(${id})`, () => stopRecsListener(id));
@@ -180,6 +215,7 @@ export default function RootLayout() {
     safeListener('startUserAlertsListener', () => startUserAlertsListener(uid));
     safeListener('startUserDoc', () => startUserDoc(uid));
     safeListener('startSaved', () => startSaved(uid));
+    safeListener('startNotifications', () => startNotifications(uid));
     loadRatings(uid).catch(() => { });
 
     return () => {
@@ -187,37 +223,31 @@ export default function RootLayout() {
       safeListener('stopUserAlertsListener', stopUserAlertsListener);
       safeListener('stopUserDoc', stopUserDoc);
       safeListener('stopSaved', stopSaved);
+      safeListener('stopNotifications', stopNotifications);
     };
   }, [uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
-   * Per-trip listeners — start for every new trip, stop for removed trips.
-   * Ensures all trips have live data keyed by tripId.
+   * Per-trip listeners — subscribe only to active/upcoming trips (avoid wasting
+   * Firestore reads on completed/cancelled trips).
    */
   useEffect(() => {
     if (!uid) return;
 
-    const currentIds = new Set(trips.map((t) => t.id));
+    const monitoredIds = new Set(trips.filter((t) => isTripActive(t)).map((t) => t.id));
 
-    // Start listeners for newly added trips
-    currentIds.forEach((id) => {
+    monitoredIds.forEach((id) => {
       if (!activeTripListeners.current.has(id)) {
-        // Each listener is guarded individually: a throw from one store's
-        // start function (e.g. malformed trip fields) must not crash the root
-        // layout effect — that unmounts the whole app and restarts it at Home.
         safeListener(`startAlertsListener(${id})`, () => startAlertsListener(uid, id));
         safeListener(`startRecsListener(${id})`, () => startRecsListener(uid, id));
         safeListener(`startWeather(${id})`, () => startWeather(id));
         safeListener(`startFlight(${id})`, () => startFlight(id));
-        safeListener(`startMobility(${id})`, () => startMobility(id));
-        safeListener(`startTransport(${id})`, () => startTransport(id));
         activeTripListeners.current.add(id);
       }
     });
 
-    // Stop listeners for removed trips
     activeTripListeners.current.forEach((id) => {
-      if (!currentIds.has(id)) {
+      if (!monitoredIds.has(id)) {
         safeListener(`stopAlertsListener(${id})`, () => stopAlertsListener(id));
         safeListener(`stopRecsListener(${id})`, () => stopRecsListener(id));
         safeListener(`stopWeather(${id})`, () => stopWeather(id));
@@ -248,7 +278,7 @@ export default function RootLayout() {
           headerShown: false,
           contentStyle: { backgroundColor: darkNavTheme.colors.background },
           animation: "fade",
-          animationDuration: 4000,
+          animationDuration: 250,
         }}
       >
         <Stack.Screen name="index" />
@@ -273,6 +303,7 @@ export default function RootLayout() {
         <Stack.Screen name="last-mile/destination-select" />
         <Stack.Screen name="last-mile/ride-complete" />
         <Stack.Screen name="operator/select" />
+        <Stack.Screen name="operator/discover" />
         <Stack.Screen name="operator/recovery-trip/[tripId]" />
         <Stack.Screen name="explore" />
         <Stack.Screen name="explore/search" />

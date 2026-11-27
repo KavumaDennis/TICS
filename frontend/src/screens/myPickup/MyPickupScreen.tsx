@@ -97,7 +97,14 @@ export default function MyPickupScreen() {
           'Please go to the Bookings screen and select a tour operator first.',
           [
             { text: 'Cancel', style: 'cancel' },
-            { text: 'Select Operator', onPress: () => router.push({ pathname: '/operator/select' as any, params: { tripId: activeTripId } } as any) },
+            {
+              text: 'Find Operator',
+              onPress: () =>
+                router.push({
+                  pathname: '/operator/describe-trip' as any,
+                  params: { tripId: activeTripId, service: 'transport' },
+                } as any),
+            },
           ]
         );
       }
@@ -189,7 +196,12 @@ export default function MyPickupScreen() {
               Please go to the Bookings screen to select a tour operator who will manage your rides during this trip.
             </SafeText>
             <Pressable
-              onPress={() => router.push({ pathname: '/operator/select' as any, params: { tripId: activeTripId } } as any)}
+              onPress={() =>
+                router.push({
+                  pathname: '/operator/describe-trip' as any,
+                  params: { tripId: activeTripId, service: 'transport' },
+                } as any)
+              }
               style={{ marginTop: 8, borderRadius: 20, backgroundColor: '#F59E0B', paddingVertical: 14, paddingHorizontal: 32 }}
             >
               <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 14 }}>

@@ -17,6 +17,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -37,7 +38,7 @@ import type {
   TripDescription,
 } from '@/src/firebase/travelRequestTypes';
 import { validateTripDescription } from '@/src/utils/tripDescriptionValidation';
-import { fetchOperators } from './OperatorService';
+import { fetchOperators, selectOperator } from './OperatorService';
 import { rankOperators } from './OperatorMatchingService';
 import { notifyOperatorTravelRequest } from './NotificationService';
 
@@ -83,14 +84,16 @@ export interface CreateTravelRequestInput {
 
 /**
  * Find an open (pending/accepted/confirmed) request from the same traveler to
- * the same operator for the same destination + departure date. Used to prevent
- * accidental duplicate submissions.
+ * the same operator for the same destination + departure date. Requests are
+ * scoped by trip so a traveler can request the same destination twice for two
+ * different trips (and can reuse a destination across standalone requests).
  */
 export async function findOpenDuplicateTravelRequest(
   travelerId: string,
   operatorId: string,
   destination: string,
   departureDate: string,
+  tripId: string | null = null,
 ): Promise<(TravelRequestDoc & { id: string }) | null> {
   const db = getFirebaseFirestore();
   const q = query(
@@ -104,6 +107,7 @@ export async function findOpenDuplicateTravelRequest(
   const match = snap.docs.find((d) => {
     const data = d.data() as TravelRequestDoc;
     return (
+      (data.tripId ?? null) === (tripId ?? null) &&
       data.destination.trim().toLowerCase() === destination.trim().toLowerCase() &&
       data.departureDate === departureDate
     );
@@ -132,6 +136,7 @@ export async function createTravelRequest(
     input.operatorId,
     description.destination.name,
     description.departureDate!,
+    input.tripId ?? null,
   );
   if (duplicate) {
     throw new DuplicateTravelRequestError(duplicate.id);
@@ -165,6 +170,8 @@ export async function createTravelRequest(
 
     status: 'pending' as TravelRequestStatus,
     operatorResponse: null,
+    confirmedAt: null,
+    completedAt: null,
 
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -183,16 +190,86 @@ export async function createTravelRequest(
 
 /* ── Traveler status actions ──────────────────────────────────────────────── */
 
-/** Traveler confirms an operator's proposal (accepted → confirmed). */
+/**
+ * Traveler confirms an operator's proposal (accepted → confirmed).
+ * A confirmed request is the booking record — no trip is created here.
+ */
 export async function confirmTravelRequest(requestId: string): Promise<void> {
   const db = getFirebaseFirestore();
-  await updateDoc(doc(db, 'travelRequests', requestId), {
+  const reqRef = doc(db, 'travelRequests', requestId);
+  await updateDoc(reqRef, {
     status: 'confirmed',
+    confirmedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  // Client-side coordination bridge: ensure canonical travelerOperators link
+  // exists immediately even when Cloud Functions are unavailable/unbilled.
+  try {
+    const snap = await getDoc(reqRef);
+    const data = snap.data() as TravelRequestDoc | undefined;
+    if (data?.travelerId && data?.operatorId && data?.tripId) {
+      await selectOperator(
+        data.travelerId,
+        data.operatorId,
+        data.operatorName || 'Operator',
+        undefined,
+        undefined,
+        data.tripId,
+        data.travelerName || undefined,
+      );
+    }
+  } catch {
+    // Best-effort mirror; server trigger also bridges when deployed.
+  }
+}
+
+/** Traveler or operator marks a confirmed booking as delivered. */
+export async function completeTravelRequest(requestId: string): Promise<void> {
+  const db = getFirebaseFirestore();
+  await updateDoc(doc(db, 'travelRequests', requestId), {
+    status: 'completed',
+    completedAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
 }
 
-/** Traveler cancels their own request (any open state → cancelled). */
+/**
+ * Attach a standalone booking to an existing trip. Only the association is
+ * written: the request id, booking details and operator notifications stay
+ * untouched so no duplicate booking is created.
+ */
+export async function attachTravelRequestToTrip(
+  requestId: string,
+  tripId: string,
+): Promise<void> {
+  const db = getFirebaseFirestore();
+  const reqRef = doc(db, 'travelRequests', requestId);
+  await updateDoc(reqRef, {
+    tripId,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    const snap = await getDoc(reqRef);
+    const data = snap.data() as TravelRequestDoc | undefined;
+    if (data?.travelerId && data?.operatorId && data?.status === 'confirmed') {
+      await selectOperator(
+        data.travelerId,
+        data.operatorId,
+        data.operatorName || 'Operator',
+        undefined,
+        undefined,
+        tripId,
+        data.travelerName || undefined,
+      );
+    }
+  } catch {
+    // Best-effort bridge
+  }
+}
+
+/** Traveler cancels their own request/booking (open or confirmed → cancelled). */
 export async function cancelTravelRequest(requestId: string): Promise<void> {
   const db = getFirebaseFirestore();
   await updateDoc(doc(db, 'travelRequests', requestId), {

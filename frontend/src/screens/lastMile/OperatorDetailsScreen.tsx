@@ -20,6 +20,8 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 import { listenToActiveOperator } from '@/src/services/OperatorService';
 import type { OperatorDoc } from '@/src/firebase/lastMileTypes';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import OperatorGallerySection from '@/src/components/operator/OperatorGallerySection';
+import { getOperatorGalleryImages } from '@/src/utils/operatorGallery';
 
 const STAR_COLORS = ['#EF4444', '#F97316', '#F59E0B', '#22C55E', '#22C55E'];
 
@@ -118,6 +120,14 @@ export default function OperatorDetailsScreen() {
               }
               if (!operatorData.totalRatings) {
                 operatorData.totalRatings = userData.totalRatings || 0;
+              }
+              // Gallery lives on the canonical users doc; the operators doc may
+              // only mirror ratings, so fill it in when missing.
+              if (
+                (!operatorData.gallery || !operatorData.gallery.images?.length) &&
+                userData.gallery
+              ) {
+                operatorData.gallery = userData.gallery;
               }
             } else {
               // No operators doc found — use users doc directly
@@ -224,6 +234,7 @@ export default function OperatorDetailsScreen() {
   const displayName = operator?.lodgeName || operator?.name || activeOp?.operatorName || 'Operator';
   const hasLogo = operator?.logoUrl || operator?.profileImage;
   const displayRating = operator?.averageRating || operator?.rating;
+  const galleryImages = getOperatorGalleryImages(operator);
 
   return (
     <View className="flex-1 p-1">
@@ -260,14 +271,14 @@ export default function OperatorDetailsScreen() {
           </SafeText>
           <Pressable
             onPress={() => {
-              const params: any = {};
+              const params: any = { service: 'transport' };
               if (tripId) params.tripId = tripId;
-              router.push({ pathname: '/operator/select' as any, params } as any);
+              router.push({ pathname: '/operator/describe-trip' as any, params } as any);
             }}
             className="rounded-full mt-6"
             style={{ paddingHorizontal: 24, paddingVertical: 14, backgroundColor: '#3B82F6' }}
           >
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 13 }}>Select Operator</SafeText>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 13 }}>Find Matching Operator</SafeText>
           </Pressable>
         </View>
       ) : (
@@ -322,6 +333,12 @@ export default function OperatorDetailsScreen() {
               </View>
             ) : null}
           </View>
+
+          <OperatorGallerySection
+            images={galleryImages}
+            operatorName={displayName}
+            title="Showcase Your Place"
+          />
 
           {/* Contact Information */}
           <View className="rounded-4xl bg-tics-amber/25 border border-tics-amber/10" style={{ padding: 20 }}>

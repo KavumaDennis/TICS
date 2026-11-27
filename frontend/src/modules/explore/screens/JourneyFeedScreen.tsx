@@ -9,18 +9,17 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useMemo } from 'react';
 import {
   View,
-  Text,
   FlatList,
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
   ScrollView,
-  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { useJourneyFeed } from '@/src/modules/explore/hooks/useJourneyFeed';
 import { useExploreAnalytics } from '@/src/modules/explore/hooks/useExploreAnalytics';
 import { FeedCardSkeleton } from '@/src/modules/explore/components/LoadingSkeleton';
@@ -28,6 +27,13 @@ import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import { ExploreService } from '@/src/modules/explore/services';
 import type { JourneyFeedItem, Destination } from '@/src/modules/explore/types';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { useAlertModal } from '@/src/components/AlertModal';
+import {
+  FilterChip,
+  HeaderIconButton,
+  ScreenHeader,
+  StateView,
+} from '@/src/components/ui/TicsPrimitives';
 
 /* ── Types ──────────────────────────────────────────────────────────────────── */
 
@@ -74,28 +80,35 @@ export function JourneyFeedScreen({
   onCoordinateJourney,
   onBack,
 }: JourneyFeedScreenProps) {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<FeedTab>('for_you');
   const { items, loading, refreshing, hasMore, refresh, loadMore } = useJourneyFeed();
   const analytics = useExploreAnalytics();
+  const { modal: alertModal, showAlert } = useAlertModal();
 
   const handleItemPress = useCallback((item: JourneyFeedItem) => {
     analytics.trackFeedItemViewed(item.id, item.type);
-    onNavigateToDestination({ id: item.destinationId, name: item.title } as Destination);
-  }, [analytics, onNavigateToDestination]);
+    if (item.eventId) {
+      router.push(`/explore/event/${item.eventId}`);
+      return;
+    }
+    if (item.destinationId) {
+      onNavigateToDestination({ id: item.destinationId, name: item.title } as Destination);
+    }
+  }, [analytics, onNavigateToDestination, router]);
 
   const handleCoordinate = useCallback(async (item: JourneyFeedItem) => {
     analytics.trackCoordinateJourney(item.destinationId, item.title);
 
     if (!item.destinationId) {
-      Alert.alert(
+      showAlert(
         'Journey Unavailable',
         'This update is not linked to a destination, so there is nothing to coordinate yet.',
+        [{ text: 'OK', style: 'primary' }],
       );
       return;
     }
 
-    // The feed card only carries an id + title. Load the full destination so
-    // the coordinator has the country code and coordinates it needs.
     try {
       const result = await ExploreService.getDestinationById(item.destinationId);
       if (result.data) {
@@ -106,91 +119,78 @@ export function JourneyFeedScreen({
       console.warn('[JourneyFeedScreen] Failed to load destination for coordinate:', err);
     }
 
-    Alert.alert(
+    showAlert(
       'Journey Unavailable',
       'We could not load this destination’s details. Open it first, then coordinate the journey from there.',
+      [{ text: 'OK', style: 'primary' }],
     );
-  }, [analytics, onCoordinateJourney]);
+  }, [analytics, onCoordinateJourney, showAlert]);
 
-  const filteredItems = items.filter((item) => {
-    if (activeTab === 'for_you') return item.type === 'for_you' || item.type === 'recommended_experience';
-    if (activeTab === 'trending') return item.type === 'trending_destination' || item.type === 'popular_event' || item.type === 'trending_near_you';
-    if (activeTab === 'nearby') return item.type === 'trending_near_you';
-    if (activeTab === 'weekend') return item.type === 'weekend_escape' || item.type === 'seasonal_pick';
-    if (activeTab === 'alerts') return item.type === 'weather_alert' || item.type === 'travel_advisory';
-    return true;
-  });
+  const filteredItems = useMemo(() => {
+    return items.filter((item) => {
+      if (activeTab === 'for_you') return item.type === 'for_you' || item.type === 'recommended_experience';
+      if (activeTab === 'trending') return item.type === 'trending_destination' || item.type === 'popular_event' || item.type === 'trending_near_you';
+      if (activeTab === 'nearby') return item.type === 'trending_near_you';
+      if (activeTab === 'weekend') return item.type === 'weekend_escape' || item.type === 'seasonal_pick';
+      if (activeTab === 'alerts') return item.type === 'weather_alert' || item.type === 'travel_advisory';
+      return true;
+    });
+  }, [items, activeTab]);
 
   /* ── Render Feed Card ────────────────────────────────────────────────── */
 
   const renderFeedCard = useCallback(({ item }: { item: JourneyFeedItem }) => {
-    const typeColor = TYPE_COLORS[item.type] || '#0984E3';
+    const typeColor = item.badge?.color || TYPE_COLORS[item.type] || '#3B82F6';
+    const rawBadgeLabel = typeof item.badge === 'string' ? item.badge : item.badge?.label;
+    const badgeLabel =
+      rawBadgeLabel && rawBadgeLabel.trim().length > 0
+        ? rawBadgeLabel.replace(/^\s*[^a-zA-Z0-9]+/, '').trim() || 'Trending'
+        : 'Trending';
     return (
       <TouchableOpacity
-        className="mx-4 mt-4 rounded-2xl bg-white/[0.07] border border-white/[0.12]"
+        className="mx-4 mt-4 rounded-2xl bg-white/[0.06] border border-white/[0.12] overflow-hidden"
         onPress={() => handleItemPress(item)}
         activeOpacity={0.9}
       >
-        <FallbackImage
-          uri={item.imageUrl}
-          style={{ width: '100%', height: 160, aspectRatio: 16 / 9 }}
-          resizeMode="cover"
-        />
-        {item.badge && (
-          <View className="absolute top-2.5 left-2.5">
-            <View className="bg-orange-500 rounded-md px-2 py-1">
-              <SafeText className="text-white text-[10px] font-sharetech">🔥 Trending</SafeText>
+        <View style={{ position: 'relative' }}>
+          <FallbackImage
+            uri={item.imageUrl}
+            style={{ width: '100%', height: 168 }}
+            resizeMode="cover"
+          />
+          {item.badge && (
+            <View
+              className="absolute top-2.5 left-2.5 flex-row items-center gap-1 rounded-full px-2.5 py-1"
+              style={{ backgroundColor: typeColor }}
+            >
+              <Ionicons name="flame" size={11} color="#FFFFFF" />
+              <SafeText className="text-white text-[10px] font-sharetech">{badgeLabel}</SafeText>
             </View>
-          </View>
-        )}
+          )}
+        </View>
         <View className="p-3.5">
           <SafeText className="text-tics-text text-base mb-1 font-sharetech" numberOfLines={2} ellipsizeMode="tail">{item.title}</SafeText>
-          <SafeText className="text-gray-400 text-[13px] leading-[18px] mb-2.5 font-sharetech" numberOfLines={3} ellipsizeMode="tail">{item.description}</SafeText>
+          <SafeText className="text-slate-400 text-[13px] leading-[18px] mb-3 font-sharetech" numberOfLines={3} ellipsizeMode="tail">{item.description}</SafeText>
           <TouchableOpacity
-            className="bg-tics-blue rounded-lg py-2.5 items-center"
+            className="bg-tics-amber/40 border border-tics-amber/35 rounded-full py-2.5 items-center flex-row justify-center gap-1.5"
             onPress={() => handleCoordinate(item)}
           >
-            <SafeText className="text-white text-[13px] font-sharetech px-2" numberOfLines={1} ellipsizeMode="tail">{item.cta.label || 'Coordinate Journey'}</SafeText>
+            <Ionicons name="compass-outline" size={15} color="#FFFFFF" />
+            <SafeText className="text-white text-[13px] font-sharetech px-1" numberOfLines={1} ellipsizeMode="tail">
+              {item.cta.label || 'Coordinate Journey'}
+            </SafeText>
           </TouchableOpacity>
         </View>
       </TouchableOpacity>
     );
   }, [handleItemPress, handleCoordinate]);
 
-  /* ── Render Tab ──────────────────────────────────────────────────────── */
-
-  const renderTab = (tab: TabConfig) => {
-    const isActive = activeTab === tab.key;
-    return (
-      <TouchableOpacity
-        key={tab.key}
-        className={`flex-row items-center px-4 py-3 border border-tics-amber/25 rounded-full mr-2 ${isActive ? 'bg-tics-amber/35' : ''}`}
-        onPress={() => setActiveTab(tab.key)}
-      >
-        <Ionicons
-          name={tab.icon as any}
-          size={16}
-          color={isActive ? '#FFF' : '#94a3b8'}
-        />
-        <SafeText className={`text-xs font-sharetech ml-1.5 ${isActive ? 'text-white' : 'text-tics-muted'}`}>
-          {tab.label}
-        </SafeText>
-      </TouchableOpacity>
-    );
-  };
-
   /* ── Loading State ───────────────────────────────────────────────────── */
 
   if (loading && !items.length) {
     return (
       <View className="flex-1 bg-[#0a0b1e]">
-        <View className="flex-row items-center px-4 py-2 border-b border-tics-amber/10">
-          <TouchableOpacity onPress={onBack} style={{ width: 40, height: 40 }} className="items-center justify-center">
-            <Ionicons name="chevron-back" size={24} color="rgba(248,250,252,0.9)" />
-          </TouchableOpacity>
-          <SafeText className="text-lg text-tics-text font-sharetech flex-1 text-center" numberOfLines={1} ellipsizeMode="tail">Journey Feed</SafeText>
-          <View style={{ width: 40 }} />
-        </View>
+        <ScreenHeader title="Journey Feed" subtitle="Curated travel updates" onBack={onBack} />
         <FeedCardSkeleton />
       </View>
     );
@@ -200,27 +200,34 @@ export function JourneyFeedScreen({
 
   return (
     <View className="flex-1 bg-[#0a0b1e]">
-      <View className="p-2 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full mb-3">
-        <TouchableOpacity onPress={onBack}
-          style={{ height: 46, width: 46 }}
-          className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
-          <Ionicons name="arrow-back" size={24} color="rgba(248,250,252,0.9)" />
-        </TouchableOpacity>
-        <SafeText className="text-lg text-tics-text font-sharetech flex-1" numberOfLines={1} ellipsizeMode="tail">Journey Feed</SafeText>
-        <TouchableOpacity
-          style={{ height: 46, width: 46 }}
-          className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
-          <Ionicons name="options-outline" size={24} color="rgba(248,250,252,0.9)" />
-        </TouchableOpacity>
-      </View>
+      <ScreenHeader
+        title="Journey Feed"
+        subtitle={`${filteredItems.length} update${filteredItems.length === 1 ? '' : 's'}`}
+        onBack={onBack}
+        rightActions={
+          <HeaderIconButton
+            icon="refresh-outline"
+            onPress={refresh}
+            accessibilityLabel="Refresh journey feed"
+          />
+        }
+      />
 
-      <View className="border-b border-tics-amber/10">
+      <View className="border-b border-white/[0.08]">
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerClassName="px-3 py-2"
+          contentContainerStyle={{ paddingHorizontal: 12, paddingVertical: 8, gap: 8 }}
         >
-          {TABS.map((tab) => renderTab(tab))}
+          {TABS.map((tab) => (
+            <FilterChip
+              key={tab.key}
+              label={tab.label}
+              icon={tab.icon as keyof typeof Ionicons.glyphMap}
+              active={activeTab === tab.key}
+              onPress={() => setActiveTab(tab.key)}
+            />
+          ))}
         </ScrollView>
       </View>
 
@@ -229,7 +236,7 @@ export function JourneyFeedScreen({
         renderItem={renderFeedCard}
         keyExtractor={(item) => item.id}
         showsVerticalScrollIndicator={false}
-        contentContainerClassName="pb-4"
+        contentContainerStyle={{ paddingBottom: 32 }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor="#3B82F6" />
         }
@@ -244,14 +251,17 @@ export function JourneyFeedScreen({
         }
         ListEmptyComponent={
           !loading ? (
-            <View className="items-center justify-center pt-20 px-8">
-              <Ionicons name="newspaper-outline" size={48} color="#666" />
-              <SafeText className="text-lg font-sharetech text-gray-400 mt-4">No feed items yet</SafeText>
-              <SafeText className="text-sm text-gray-500 font-sharetech text-center mt-2">Pull to refresh and discover new experiences</SafeText>
-            </View>
+            <StateView
+              icon="newspaper-outline"
+              title="No feed items for this tab"
+              message="Try another tab or refresh to discover new travel updates."
+              actionLabel={activeTab !== 'for_you' ? 'Show For You' : 'Refresh'}
+              onAction={activeTab !== 'for_you' ? () => setActiveTab('for_you') : refresh}
+            />
           ) : null
         }
       />
+      {alertModal}
     </View>
   );
 }

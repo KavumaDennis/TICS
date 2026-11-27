@@ -17,11 +17,17 @@
 
 import * as admin from 'firebase-admin';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
-import { defineSecret } from 'firebase-functions/params';
 import { logger } from 'firebase-functions';
+import {
+  GEMINI_API_KEY,
+  OPENWEATHER_API_KEY,
+  PEXELS_API_KEY,
+} from './secrets';
 
+if (!admin.apps.length) {
+  admin.initializeApp();
+}
 const db = admin.firestore();
-const GEMINI_API_KEY = defineSecret('GEMINI_API_KEY');
 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
 
@@ -195,19 +201,21 @@ function haversineDistance(lat1: number, lng1: number, lat2: number, lng2: numbe
 }
 
 function hashContext(context: UserContext): string {
+  // Never mutate caller arrays in place
+  const sortedCopy = (arr?: string[]) => (Array.isArray(arr) ? [...arr].sort() : undefined);
   const relevant = {
     uid: context.uid,
     country: context.country,
     countryCode: context.countryCode,
-    travelPreferences: context.travelPreferences?.sort(),
-    interests: context.interests?.sort(),
-    savedDestinations: context.savedDestinations?.sort(),
+    travelPreferences: sortedCopy(context.travelPreferences),
+    interests: sortedCopy(context.interests),
+    savedDestinations: sortedCopy(context.savedDestinations),
     budget: context.budget,
-    favoriteTravelStyles: context.favoriteTravelStyles?.sort(),
+    favoriteTravelStyles: sortedCopy(context.favoriteTravelStyles),
     activeTrip: context.activeTrip?.destination ? { destination: context.activeTrip.destination } : null,
     previousTripPatterns: context.previousTripPatterns ? {
-      frequentCategories: context.previousTripPatterns.frequentCategories?.sort(),
-      frequentRegions: context.previousTripPatterns.frequentRegions?.sort(),
+      frequentCategories: sortedCopy(context.previousTripPatterns.frequentCategories),
+      frequentRegions: sortedCopy(context.previousTripPatterns.frequentRegions),
       travelStyle: context.previousTripPatterns.travelStyle,
     } : null,
     currentLat: context.currentLat ? Math.round(context.currentLat * 10) : undefined,
@@ -343,10 +351,13 @@ async function resolveImage(dest: FirestoreDestination): Promise<string> {
   } catch { /* proceed */ }
 
   try {
-    const apiKey = process.env.EXPO_PUBLIC_PEXELS_API_KEY || '';
+    const apiKey = PEXELS_API_KEY.value() || process.env.PEXELS_API_KEY || '';
     if (apiKey && dest.pexelsQuery) {
       const url = `https://api.pexels.com/v1/search?query=${encodeURIComponent(dest.pexelsQuery)}&per_page=3&orientation=landscape`;
-      const res = await fetch(url, { headers: { Authorization: apiKey } });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(url, { headers: { Authorization: apiKey }, signal: controller.signal });
+      clearTimeout(timer);
       if (res.ok) {
         const data: any = await res.json();
         if (data.photos?.length) {
@@ -585,17 +596,17 @@ Return ONLY the insight text, no prefixes, no markdown. Example: "Nairobi is ide
 /* ── Main Recommendation Pipeline ──────────────────────────────────────────── */
 
 export const generateDestinationRecommendations = onCall(
-  { secrets: [GEMINI_API_KEY] },
+  { secrets: [GEMINI_API_KEY, OPENWEATHER_API_KEY, PEXELS_API_KEY] },
   async (req) => {
     const uid = req.auth?.uid;
     if (!uid) throw new HttpsError('unauthenticated', 'Sign in required.');
 
-    const context = req.data as UserContext;
-    if (!context?.uid) throw new HttpsError('invalid-argument', 'User context is required.');
+    const rawContext = (req.data ?? {}) as UserContext;
+    const context: UserContext = { ...rawContext, uid };
 
     const { month } = getCurrentSeason();
     const geminiApiKey: string = GEMINI_API_KEY.value() || process.env.GEMINI_API_KEY || '';
-    const weatherApiKey: string = process.env.OPENWEATHER_API_KEY || '';
+    const weatherApiKey: string = OPENWEATHER_API_KEY.value() || process.env.OPENWEATHER_API_KEY || '';
 
     logger.info(`[DestinationRecs] Generating for ${uid} from ${context.country || 'unknown'} (${context.countryCode || '??'})`);
 
@@ -609,7 +620,14 @@ export const generateDestinationRecommendations = onCall(
         const currentHash = hashContext(context);
         if (age < CACHE_TTL_MS && cache.contextHash === currentHash) {
           logger.info(`[DestinationRecs] Cache hit for ${uid}`);
-          return { recommendations: cache.recommendations, categories: CATEGORIES, cacheAge: age };
+          const categorized = assignToCategories(cache.recommendations, context);
+          return {
+            recommendations: cache.recommendations,
+            categories: CATEGORIES,
+            categorized,
+            cached: true,
+            cacheAge: age,
+          };
         }
         await cacheSnap.docs[0].ref.delete();
       }
@@ -712,17 +730,19 @@ export const generateDestinationRecommendations = onCall(
       // Step 6: Gemini ranks the top candidates
       const ranked = await rankWithGemini(finalCandidates, context, geminiApiKey);
 
-      // Step 7: Generate reasons and AI insights for top 10
+      // Step 7: Generate reasons and batched AI insights for top 10 (concurrent bounded, not 10 sequential calls)
       const top10 = ranked.slice(0, TOP_RESULTS);
-      for (const dest of top10) {
-        if (!dest.reasons?.length) {
-          dest.reasons = generateReasons(dest, context, month);
-        }
-        dest.reason = dest.reasons?.[0] || dest.reason || 'Recommended for you';
-        const { insight, expiresAt } = await generateAIInsight(dest, context, geminiApiKey);
-        dest.aiInsight = insight;
-        dest.insightExpiresAt = expiresAt;
-      }
+      await Promise.all(
+        top10.map(async (dest) => {
+          if (!dest.reasons?.length) {
+            dest.reasons = generateReasons(dest, context, month);
+          }
+          dest.reason = dest.reasons?.[0] || dest.reason || 'Recommended for you';
+          const { insight, expiresAt } = await generateAIInsight(dest, context, geminiApiKey);
+          dest.aiInsight = insight;
+          dest.insightExpiresAt = expiresAt;
+        }),
+      );
 
       // Step 8: Cache the results
       await cacheRef.add({
@@ -745,6 +765,7 @@ export const generateDestinationRecommendations = onCall(
 
       return { recommendations: top10, categories: CATEGORIES, categorized, cached: false };
     } catch (err) {
+      if (err instanceof HttpsError) throw err;
       logger.error(`[DestinationRecs] Error for ${uid}:`, err);
       throw new HttpsError('internal', 'Failed to generate recommendations. Please try again.');
     }

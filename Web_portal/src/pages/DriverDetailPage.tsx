@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { doc, collection, query, where, onSnapshot } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
+import { useAuthStore } from '../store/authStore';
 import type { DriverDoc, AssignmentDoc } from '../types';
 import PageHeader from '../components/ui/PageHeader';
 import StatCard from '../components/ui/StatCard';
@@ -16,27 +17,39 @@ import { Skeleton } from '../components/ui/Skeleton';
 export default function DriverDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { operator } = useAuthStore();
   const [driver, setDriver] = useState<(DriverDoc & { id: string }) | null>(null);
   const [assignments, setAssignments] = useState<(AssignmentDoc & { id: string })[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!id) return;
+    if (!id || !operator?.uid) return;
     const db = getFirebaseFirestore();
     const unsubDriver = onSnapshot(doc(db, 'drivers', id), (snap) => {
       if (snap.exists()) {
-        setDriver({ id: snap.id, ...snap.data() } as DriverDoc & { id: string });
+        const data = snap.data() as DriverDoc;
+        // Enforce tenant ownership: deny viewing another operator's driver
+        if (operator.role === 'admin' || data.operatorId === operator.uid) {
+          setDriver({ id: snap.id, ...data });
+        } else {
+          setDriver(null);
+        }
       } else { setDriver(null); }
       setLoading(false);
+    }, () => {
+      setDriver(null);
+      setLoading(false);
     });
+    // Strict operator scoping on assignments
     const unsubAssign = onSnapshot(
-      query(collection(db, 'assignments'), where('status', 'in', ['completed', 'assigned', 'en_route', 'arrived', 'cancelled'])),
+      query(collection(db, 'assignments'), where('operatorId', '==', operator.uid)),
       (snap) => {
         setAssignments(snap.docs.map(d => ({ id: d.id, ...d.data() } as AssignmentDoc & { id: string })));
-      }
+      },
+      () => {},
     );
     return () => { unsubDriver(); unsubAssign(); };
-  }, [id]);
+  }, [id, operator?.uid, operator?.role]);
 
   if (loading) {
     return (
@@ -76,7 +89,11 @@ export default function DriverDetailPage() {
     );
   }
 
-  const driverAssignments = assignments.filter(a => a.driverName === driver.name && a.driverPhone === driver.phone);
+  const driverAssignments = assignments.filter(
+    (a) =>
+      (a as any).driverId === driver.id ||
+      (a.driverName === driver.name && a.driverPhone === driver.phone),
+  );
   const completedRides = driverAssignments.filter(a => a.status === 'completed').length;
   const activeRides = driverAssignments.filter(a => a.status !== 'completed' && a.status !== 'cancelled');
   const totalRides = driverAssignments.length;

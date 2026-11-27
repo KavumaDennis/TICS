@@ -23,10 +23,13 @@ import { useTripStatus } from '@/src/hooks/useTripStatus';
 import { useTripType } from '@/src/hooks/useTripType';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { fetchOperators, selectOperator, getActiveOperator } from '@/src/services/OperatorService';
+import { getOperatorOperatingCountries } from '@/src/services/OperatorMatchingService';
 import { notifyOperatorAccepted } from '@/src/services/NotificationService';
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 import type { OperatorDoc } from '@/src/firebase/lastMileTypes';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { detectTravelerCountry } from '@/src/utils/travelerCountry';
+import { getOperatorCoverUrl } from '@/src/utils/operatorGallery';
 
 type TabKey = 'flight' | 'operator' | 'transport';
 
@@ -96,16 +99,24 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
   const [selectedOp, setSelectedOp] = useState<(OperatorDoc & { id: string }) | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [currentOperator, setCurrentOperator] = useState<string | null>(null);
+  const [targetCountry, setTargetCountry] = useState<string>('');
 
   useEffect(() => {
     if (!uid || !tripId) return;
+    let mounted = true;
     (async () => {
       try {
+        const resolvedCountry = await detectTravelerCountry({
+          trip,
+          userCountry: (user as any)?.country,
+        });
+        if (mounted) setTargetCountry(resolvedCountry);
         const [ops, active] = await Promise.all([
-          fetchOperators(),
+          fetchOperators(resolvedCountry ? { country: resolvedCountry } : undefined),
           getActiveOperator(uid, tripId),
         ]);
-        console.log(`[OperatorSelection] Loaded ${ops.length} operators from Firestore`);
+        if (!mounted) return;
+        console.log(`[OperatorSelection] Loaded ${ops.length} operators for ${resolvedCountry || 'all countries'}`);
         setOperators(ops);
         if (active) {
           setCurrentOperator(active.operatorName || active.operatorId);
@@ -113,10 +124,13 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
       } catch (e: any) {
         console.error('[OperatorSelection] Failed to load operators:', e);
       } finally {
-        setLoading(false);
+        if (mounted) setLoading(false);
       }
     })();
-  }, [uid, tripId]);
+    return () => {
+      mounted = false;
+    };
+  }, [uid, tripId, trip, user]);
 
   const handleSelect = async () => {
     if (!selectedOp || !uid || !tripId) return;
@@ -151,10 +165,9 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
       {currentOperator && (
         <View className='rounded-full' style={{ padding: 14, backgroundColor: 'rgba(34,197,94,0.2)', borderWidth: 1, borderColor: 'rgba(34,197,94,0.1)' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Ionicons name="checkmark-circle" size={18} color="#22C55E" />
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', fontSize: 13 }}>
+            <Text className='uppercase' style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', fontSize: 13 }}>
               Currently assigned to {currentOperator}
-            </SafeText>
+            </Text>
           </View>
           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, marginTop: 4 }}>
             You can switch to a different operator below.
@@ -181,14 +194,20 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
         </View>
       ) : (
         <>
-          <View className='rounded-full p-4 px-5 bg-tics-amber/35 border border-tics-amber/20' style={{ }}>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 11, letterSpacing: 0.8, marginBottom: 4 }}>
-              TOUR OPERATORS
-            </SafeText>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11 }}>
-              Select a tour operator who will manage your rides during this trip
-            </SafeText>
-          </View>
+          <Pressable
+            onPress={() => router.push(`/operator/describe-trip?tripId=${tripId}` as any)}
+            className='rounded-3xl p-4 px-5 bg-tics-amber/35 border border-tics-amber/20 flex-row items-center justify-between'
+          >
+            <View style={{ flex: 1, marginRight: 10 }}>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 11, letterSpacing: 0.8, marginBottom: 4 }}>
+                {targetCountry ? `OPERATORS IN ${targetCountry.toUpperCase()}` : 'TOUR OPERATORS'}
+              </SafeText>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11 }}>
+                Tap to describe your required services for exact operator matching
+              </SafeText>
+            </View>
+            <Ionicons name="arrow-forward-circle" size={22} color="#60A5FA" />
+          </Pressable>
 
           {operators.map((item) => {
             const isSelected = selectedOp?.id === item.id;
@@ -196,6 +215,7 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
             const displayRating = item.averageRating ?? item.rating ?? null;
             const hasRating = displayRating != null && displayRating > 0;
             const displayTotalRatings = item.totalRatings ?? 0;
+            const cover = getOperatorCoverUrl(item);
             return (
               <Pressable
                 key={item.id}
@@ -217,9 +237,9 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
                       alignItems: 'center', justifyContent: 'center',
                       overflow: 'hidden',
                     }}>
-                    {item.logoUrl || item.profileImage ? (
+                    {cover ? (
                       <View style={{ width: 46, height: 46, overflow: 'hidden' }}>
-                        <Image source={{ uri: item.logoUrl || item.profileImage }} style={{ width: '100%', height: '100%' }} contentFit="cover" />
+                        <Image source={{ uri: cover }} style={{ width: '100%', height: '100%' }} contentFit="cover" transition={150} />
                       </View>
                     ) : (
                       <Ionicons name="business" size={26} color="#fff" />
@@ -268,10 +288,11 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
                         ))}
                       </View>
                     ) : null}
-                    <View style={{ flexDirection: 'row', gap: 12, marginTop: 2 }}>
-                      {item.country && (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginTop: 2 }}>
+                      {getOperatorOperatingCountries(item).length > 0 && (
                         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 10 }}>
-                          <Ionicons name="location" size={10} color="#64748b" /> {item.country}
+                          <Ionicons name="location" size={10} color="#64748b" />{' '}
+                          {getOperatorOperatingCountries(item).slice(0, 3).join(', ')}
                         </SafeText>
                       )}
                       {item.availableDrivers != null && (
@@ -280,6 +301,17 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
                         </SafeText>
                       )}
                     </View>
+                    {Array.isArray(item.services) && item.services.length > 0 && (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                        {item.services.slice(0, 3).map((svc) => (
+                          <View key={svc} style={{ borderRadius: 99, backgroundColor: 'rgba(59,130,246,0.12)', paddingHorizontal: 8, paddingVertical: 2 }}>
+                            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#3B82F6', fontSize: 9, textTransform: 'capitalize' }}>
+                              {svc.replace(/_/g, ' ')}
+                            </SafeText>
+                          </View>
+                        ))}
+                      </View>
+                    )}
                     {item.phone && (
                       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#60A5FA', fontSize: 10 }}>
                         <Ionicons name="call" size={10} color="#60A5FA" /> {item.phone}
@@ -391,7 +423,7 @@ function TransportTabContent({ trip, tripId }: { trip: any; tripId?: string }) {
       {/* Header card */}
       <View className='rounded-4xl bg-tics-amber/25 border border-tics-amber/10' style={{ padding: 20 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-          <Ionicons name="navigate-outline" size={18} color="#22C55E" />
+          
           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', fontSize: 12, letterSpacing: 0.8 }}>
             LAST-MILE TRANSPORT
           </SafeText>
@@ -443,7 +475,6 @@ function TransportTabContent({ trip, tripId }: { trip: any; tripId?: string }) {
           {/* Driver & destination details */}
           <View className='rounded-4xl' style={{ padding: 18, borderWidth: 1, borderColor: 'rgba(34,197,94,0.1)', backgroundColor: 'rgba(34,197,94,0.2)' }}>
             <View className="flex-row items-center gap-2 mb-3">
-              <Ionicons name="checkmark-circle" size={20} color="#4ADE80" />
               <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#4ADE80', fontSize: 12, letterSpacing: 0.8 }}>LAST MILE SET</SafeText>
             </View>
 
@@ -549,7 +580,6 @@ function TransportTabContent({ trip, tripId }: { trip: any; tripId?: string }) {
       {!isLocalTrip && (
         <Pressable onPress={() => trip && router.push(({ pathname: `/last-mile/${trip.id}` } as any))}>
           <View className='py-6 rounded-full bg-tics-amber/35 border border-tics-amber/20' style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-            <Ionicons name="navigate-outline" size={18} color="#fff" />
             <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 13 }}>Full last-mile coordination</SafeText>
           </View>
         </Pressable>

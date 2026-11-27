@@ -19,7 +19,6 @@ const MARGIN_BOTTOM = 120;
 
 export default function AIHubTab() {
   const toggle = useAIHubStore((s) => s.toggle);
-  const open = useAIHubStore((s) => s.open);
   const setOpen = useAIHubStore((s) => s.setOpen);
 
   const screenHeight = Dimensions.get('window').height;
@@ -48,12 +47,13 @@ export default function AIHubTab() {
         const distance = gesture.dy;
 
         // Detect swipe
+        const isOpen = useAIHubStore.getState().open;
         if (distance < -60 || velocity < -0.4) {
           // Swipe up = open
-          if (!open) setOpen(true);
+          if (!isOpen) setOpen(true);
         } else if (distance > 60 || velocity > 0.4) {
           // Swipe down = close
-          if (open) setOpen(false);
+          if (isOpen) setOpen(false);
         }
 
         // Clamp to valid range

@@ -4,10 +4,19 @@ import {
   createUserWithEmailAndPassword,
   signOut,
   onAuthStateChanged,
+  type Unsubscribe,
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { getFirebaseAuth, getFirebaseFirestore } from '../lib/firebase';
+import { doc, getDoc } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+import {
+  getFirebaseAuth,
+  getFirebaseFirestore,
+  getFirebaseFunctions,
+  isUsingFirebaseEmulators,
+  firebaseEmulatorHost,
+} from '../lib/firebase';
 import type { OperatorUser } from '../types';
+
 interface AuthState {
   user: any;
   operator: OperatorUser | null;
@@ -15,80 +24,182 @@ interface AuthState {
   error: string | null;
   initialized: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, name: string, lodgeName?: string, country?: string) => Promise<void>;
+  register: (
+    email: string,
+    password: string,
+    name: string,
+    lodgeName?: string,
+    country?: string,
+    services?: string[],
+    operatingCountries?: string[],
+  ) => Promise<{ status: 'pending' }>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
   clearError: () => void;
 }
+
+let activeAuthUnsub: Unsubscribe | null = null;
+
+async function syncClaimsBestEffort(user: any): Promise<void> {
+  try {
+    const syncFn = httpsCallable(getFirebaseFunctions(), 'syncOperatorClaims');
+    await syncFn({});
+    await user.getIdToken(true);
+  } catch {
+    // Non-fatal if functions emulator is offline; Firestore server-locked role fallback still applies
+  }
+}
+
 export const useAuthStore = create<AuthState>((set) => ({
   user: null,
   operator: null,
   loading: true,
   error: null,
   initialized: false,
+
   login: async (email, password) => {
     set({ loading: true, error: null });
+    const auth = getFirebaseAuth();
     try {
-      const auth = getFirebaseAuth();
       const result = await signInWithEmailAndPassword(auth, email, password);
       const db = getFirebaseFirestore();
       const userDoc = await getDoc(doc(db, 'users', result.user.uid));
-      if (!userDoc.exists()) throw new Error('Operator account not found');
-      const data = userDoc.data() as OperatorUser;
-      if (data.role !== 'operator' && data.role !== 'admin')
-        throw new Error('Access denied: operator role required');
-      set({ user: result.user, operator: { ...data, uid: result.user.uid }, loading: false });
+      const tokenResult = await result.user.getIdTokenResult();
+      const claimRole = tokenResult.claims?.role;
+      const data = userDoc.exists() ? (userDoc.data() as OperatorUser) : null;
+      const effectiveRole = claimRole === 'operator' || claimRole === 'admin' ? claimRole : data?.role;
+
+      if (effectiveRole !== 'operator' && effectiveRole !== 'admin') {
+        // Immediately terminate unauthorized session so non-operators never retain an active portal session
+        await signOut(auth);
+        throw new Error('Access denied: approved operator role required');
+      }
+
+      // Ensure Firebase Auth Custom Claims are synced for RTDB/Firestore rules
+      if (claimRole !== effectiveRole) {
+        await syncClaimsBestEffort(result.user);
+      }
+
+      set({
+        user: result.user,
+        operator: {
+          ...(data ?? { name: result.user.displayName || email, email, role: effectiveRole }),
+          role: effectiveRole,
+          uid: result.user.uid,
+        },
+        loading: false,
+      });
     } catch (err: any) {
-      const message = err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential'
-        ? 'Invalid email or password' : err.message || 'Login failed';
+      const message =
+        err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential'
+          ? 'Invalid email or password'
+          : err.code === 'auth/network-request-failed'
+            ? isUsingFirebaseEmulators
+              ? `Cannot reach the local Firebase Auth emulator at http://${firebaseEmulatorHost}:9099. Start the Firebase emulators or set VITE_USE_EMULATORS=false in Web_portal/.env and restart Vite.`
+              : 'Network request failed while contacting Firebase Auth. Check your internet connection, VPN/ad-blocker, or firewall.'
+            : err.message || 'Login failed';
       set({ error: message, loading: false });
       throw new Error(message);
     }
   },
-  register: async (email, password, name, lodgeName, country) => {
+
+  /**
+   * Approval-controlled operator onboarding:
+   * Creates a standard Auth account and submits an operator application via
+   * Cloud Function `requestOperatorOnboarding`. Never self-assigns `role: 'operator'`.
+   */
+  register: async (email, password, name, lodgeName, country, services = [], operatingCountries = []) => {
     set({ loading: true, error: null });
+    const auth = getFirebaseAuth();
     try {
-      const auth = getFirebaseAuth();
-      const result = await createUserWithEmailAndPassword(auth, email, password);
-      const db = getFirebaseFirestore();
-      const userData: OperatorUser = {
-        name, email, role: 'operator',
-        lodgeName: lodgeName || '', country: country || '', createdAt: serverTimestamp(),
-      };
-      await setDoc(doc(db, 'users', result.user.uid), userData);
-      set({ user: result.user, operator: { ...userData, uid: result.user.uid }, loading: false });
+      await createUserWithEmailAndPassword(auth, email, password);
+      const requestOnboarding = httpsCallable(getFirebaseFunctions(), 'requestOperatorOnboarding');
+      await requestOnboarding({
+        name: name.trim(),
+        email: email.trim(),
+        lodgeName: (lodgeName || '').trim(),
+        country: (country || '').trim(),
+        services,
+        operatingCountries,
+      });
+      // Sign out immediately until an administrator approves the application and issues operator claims
+      await signOut(auth);
+      set({ user: null, operator: null, loading: false });
+      return { status: 'pending' };
     } catch (err: any) {
-      const message = err.code === 'auth/email-already-in-use'
-        ? 'An account with this email already exists' : err.message || 'Registration failed';
+      await signOut(auth).catch(() => {});
+      const message =
+        err.code === 'auth/email-already-in-use'
+          ? 'An account with this email already exists'
+          : err.code === 'auth/network-request-failed'
+            ? isUsingFirebaseEmulators
+              ? `Cannot reach the local Firebase Auth emulator at http://${firebaseEmulatorHost}:9099. Start the Firebase emulators or set VITE_USE_EMULATORS=false in Web_portal/.env and restart Vite.`
+              : 'Network request failed while contacting Firebase Auth. Check your internet connection, VPN/ad-blocker, or firewall.'
+            : err.message || 'Operator application failed';
       set({ error: message, loading: false });
       throw new Error(message);
     }
   },
+
   logout: async () => {
     const auth = getFirebaseAuth();
     await signOut(auth);
     set({ user: null, operator: null });
   },
+
   checkAuth: async () => {
     const auth = getFirebaseAuth();
+    if (activeAuthUnsub) {
+      activeAuthUnsub();
+      activeAuthUnsub = null;
+    }
+
     return new Promise<void>((resolve) => {
-      onAuthStateChanged(auth, async (user) => {
+      let resolved = false;
+      activeAuthUnsub = onAuthStateChanged(auth, async (user) => {
         if (user) {
           try {
             const db = getFirebaseFirestore();
-            const userDoc = await getDoc(doc(db, 'users', user.uid));
-            if (userDoc.exists()) {
-              const data = userDoc.data() as OperatorUser;
-              if (data.role === 'operator' || data.role === 'admin') {
-                set({ user, operator: { ...data, uid: user.uid }, loading: false, initialized: true });
-              } else { set({ user: null, operator: null, loading: false, initialized: true }); }
-            } else { set({ user: null, operator: null, loading: false, initialized: true }); }
-          } catch { set({ user: null, operator: null, loading: false, initialized: true }); }
-        } else { set({ user: null, operator: null, loading: false, initialized: true }); }
-        resolve();
+            const [userDoc, tokenResult] = await Promise.all([
+              getDoc(doc(db, 'users', user.uid)),
+              user.getIdTokenResult(),
+            ]);
+            const claimRole = tokenResult.claims?.role;
+            const data = userDoc.exists() ? (userDoc.data() as OperatorUser) : null;
+            const effectiveRole = claimRole === 'operator' || claimRole === 'admin' ? claimRole : data?.role;
+
+            if (effectiveRole === 'operator' || effectiveRole === 'admin') {
+              if (claimRole !== effectiveRole) {
+                void syncClaimsBestEffort(user);
+              }
+              set({
+                user,
+                operator: {
+                  ...(data ?? { name: user.displayName || user.email || '', email: user.email || '', role: effectiveRole }),
+                  role: effectiveRole,
+                  uid: user.uid,
+                },
+                loading: false,
+                initialized: true,
+              });
+            } else {
+              await signOut(auth).catch(() => {});
+              set({ user: null, operator: null, loading: false, initialized: true });
+            }
+          } catch {
+            set({ user: null, operator: null, loading: false, initialized: true });
+          }
+        } else {
+          set({ user: null, operator: null, loading: false, initialized: true });
+        }
+
+        if (!resolved) {
+          resolved = true;
+          resolve();
+        }
       });
     });
   },
+
   clearError: () => set({ error: null }),
 }));
-

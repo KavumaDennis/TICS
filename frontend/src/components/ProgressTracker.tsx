@@ -18,7 +18,7 @@ const CONNECTOR_HEIGHT = 4;
 
 export default function ProgressTracker({ steps }: ProgressTrackerProps) {
   return (
-    <View className="flex-row items-start px-2 py-3">
+    <View className="flex-row items-start p-2 bg-tics-amber/30 rounded-full">
       {steps.map((s, idx) => {
         const isDone = s.state === 'done';
         const isActive = s.state === 'active';
@@ -26,9 +26,9 @@ export default function ProgressTracker({ steps }: ProgressTrackerProps) {
         const circleClasses = [
           'items-center justify-center rounded-full border',
           isDone
-            ? 'border-tics-green bg-tics-green/20'
+            ? 'border-tics-green/20 bg-tics-green/40'
             : isActive
-              ? 'border-sky-400/60 bg-sky-400/15'
+              ? 'border-sky-400/20 bg-sky-400/40'
               : 'border-white/15 bg-white/5',
         ].join(' ');
 
@@ -56,19 +56,13 @@ export default function ProgressTracker({ steps }: ProgressTrackerProps) {
               >
                 <Ionicons name={isDone ? 'checkmark' : s.icon} size={18} color={iconColor} />
               </View>
-              <SafeText
-                className={labelClasses}
-                style={{ marginTop: 6, width: 72, textAlign: 'center', letterSpacing: 0.4 }}
-              >
-                {s.label}
-              </SafeText>
             </View>
 
             {idx < steps.length - 1 ? (
               <View
                 className={[
                   'flex-1 rounded-full',
-                  isDone ? 'bg-tics-green/60' : 'bg-white/10',
+                  isDone ? 'bg-tics-green/60' : 'bg-tics-amber/40',
                 ].join(' ')}
                 style={{
                   height: CONNECTOR_HEIGHT,

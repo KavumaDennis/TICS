@@ -343,18 +343,32 @@ export async function writeAIAlerts(
 ): Promise<void> {
   const batch = db.batch();
 
-  // Clear ALL old alerts for this trip (regardless of source) to remove stale static content
-  const oldAlerts = await db.collection('alerts').where('tripId', '==', tripId).get();
-  oldAlerts.docs.forEach((d) => batch.delete(d.ref));
+  // ONLY replace prior AI-generated alerts — NEVER delete deterministic provider
+  // alerts (aviationstack / openweather) or risk alerts!
+  const oldAiAlerts = await db
+    .collection('alerts')
+    .where('tripId', '==', tripId)
+    .where('source', '==', 'ai')
+    .get();
+  const keepIds = new Set<string>();
 
-  // Also clear from subcollection
-  const oldTripAlerts = await db.collection('trips').doc(tripId).collection('alerts').get();
-  oldTripAlerts.docs.forEach((d) => batch.delete(d.ref));
-
-  // Write new AI-generated alerts
   for (let i = 0; i < alerts.length; i++) {
     const a = alerts[i]!;
-    const alertId = `${tripId}_ai_alert_${i}_${Date.now()}`;
+    // Deterministic stable ID per trip+category+slot prevents 15-minute FCM push spam
+    const alertId = `${tripId}_ai_${a.category}_${i}`;
+    keepIds.add(alertId);
+
+    const existingDoc = oldAiAlerts.docs.find((d) => d.id === alertId)?.data();
+    const unchanged =
+      existingDoc &&
+      existingDoc.title === a.title &&
+      existingDoc.message === a.message &&
+      existingDoc.severity === a.severity;
+
+    if (unchanged) {
+      continue;
+    }
+
     const data = {
       userId: trip.userId,
       tripId,
@@ -365,8 +379,9 @@ export async function writeAIAlerts(
       recommendation: a.recommendation ?? null,
       source: 'ai' as const,
       active: true,
-      read: false,
-      createdAt: FieldValue.serverTimestamp(),
+      read: existingDoc ? Boolean(existingDoc.read) : false,
+      updatedAt: FieldValue.serverTimestamp(),
+      ...(existingDoc ? {} : { createdAt: FieldValue.serverTimestamp() }),
     };
 
     batch.set(db.collection('alerts').doc(alertId), data, { merge: true });
@@ -377,8 +392,16 @@ export async function writeAIAlerts(
     );
   }
 
+  // Delete only obsolete AI alerts no longer produced
+  oldAiAlerts.docs.forEach((d) => {
+    if (!keepIds.has(d.id)) {
+      batch.delete(d.ref);
+      batch.delete(db.collection('trips').doc(tripId).collection('alerts').doc(d.id));
+    }
+  });
+
   await batch.commit();
-  logger.info(`writeAIAlerts: wrote ${alerts.length} alerts for trip ${tripId}`);
+  logger.info(`writeAIAlerts: synced ${alerts.length} AI alerts for trip ${tripId} (deterministic provider alerts preserved)`);
 }
 
 export async function writeAIRecommendations(
@@ -388,17 +411,14 @@ export async function writeAIRecommendations(
 ): Promise<void> {
   const batch = db.batch();
 
-  // Clear ALL old recommendations for this trip (regardless of source)
   const oldRecs = await db.collection('recommendations').where('tripId', '==', tripId).get();
-  oldRecs.docs.forEach((d) => batch.delete(d.ref));
+  const keepIds = new Set<string>();
 
-  const oldTripRecs = await db.collection('trips').doc(tripId).collection('recommendations').get();
-  oldTripRecs.docs.forEach((d) => batch.delete(d.ref));
-
-  // Write new AI-generated recommendations
   for (let i = 0; i < recs.length; i++) {
     const r = recs[i]!;
-    const recId = `${tripId}_ai_rec_${i}_${Date.now()}`;
+    // Stable slot ID avoids churning recommendation docs every 15 minutes
+    const recId = `${tripId}_ai_rec_${i}`;
+    keepIds.add(recId);
     const data = {
       userId: trip.userId,
       tripId,
@@ -410,6 +430,8 @@ export async function writeAIRecommendations(
       details: r.details ?? null,
       confidenceScore: r.confidenceScore ?? 0.85,
       actionText: r.actionText ?? null,
+      source: 'ai' as const,
+      updatedAt: FieldValue.serverTimestamp(),
       createdAt: FieldValue.serverTimestamp(),
     };
 
@@ -421,6 +443,13 @@ export async function writeAIRecommendations(
     );
   }
 
+  oldRecs.docs.forEach((d) => {
+    if (!keepIds.has(d.id)) {
+      batch.delete(d.ref);
+      batch.delete(db.collection('trips').doc(tripId).collection('recommendations').doc(d.id));
+    }
+  });
+
   await batch.commit();
-  logger.info(`writeAIRecommendations: wrote ${recs.length} recommendations for trip ${tripId}`);
+  logger.info(`writeAIRecommendations: synced ${recs.length} recommendations for trip ${tripId}`);
 }

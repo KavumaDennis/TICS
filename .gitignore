@@ -35,6 +35,8 @@ frontend/scripts/.prod-destinations.json
 frontend/scripts/.curate-*.log
 
 # Web portal dependencies and generated files
+Web_portal/.env
+Web_portal/.env.local
 Web_portal/node_modules/
 Web_portal/dist/
 Web_portal/node_modules/.vite/

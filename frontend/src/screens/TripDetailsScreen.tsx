@@ -9,7 +9,7 @@
 import { Fontisto, Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -131,7 +131,6 @@ function InternationalTripInfo({ trip, classification }: { trip: any; classifica
   return (
     <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-4xl" style={{ padding: 16, gap: 12 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Ionicons name="airplane-outline" size={16} color="#3B82F6" />
         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#3B82F6', fontSize: 12, letterSpacing: 0.8 }}>
           INTERNATIONAL TRAVEL
         </SafeText>
@@ -182,8 +181,7 @@ function InfoChip({ icon, label, value }: { icon: string; label: string; value: 
 
 function SectionHeader({ title, icon, color }: { title: string; icon?: string; color?: string }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8, marginTop: 4 }}>
-      {icon && <Ionicons name={icon as any} size={16} color={color || '#94a3b8'} />}
+    <View className='ml-1' style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8, marginTop: 4 }}>
       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: color || '#94a3b8', fontSize: 12, letterSpacing: 0.8 }}>
         {title.toUpperCase()}
       </SafeText>
@@ -258,6 +256,44 @@ export default function TripDetailsScreen() {
 
   const isCompletedOrCancelled = isCompleted || isCancelled;
   const activeAlert = useMemo(() => alerts.find((a) => a.active && !a.read && showLiveAlerts) ?? null, [alerts, showLiveAlerts]);
+  const statusBadge = useMemo(() => ({
+    label: statusInfo.label,
+    color: statusInfo.color,
+    bg: statusInfo.bgColor,
+  }), [statusInfo]);
+
+  const deleteTrip = useTripStore((s) => s.deleteTrip);
+
+  const handleEditTrip = () => {
+    if (!trip) return;
+    router.push({
+      pathname: '/trip-input' as any,
+      params: { existingTripId: trip.id, editMode: 'true' },
+    } as any);
+  };
+
+  const handleDeleteTrip = () => {
+    if (!trip) return;
+    Alert.alert(
+      'Delete Trip',
+      `Are you sure you want to permanently delete "${trip.title}"? Associated monitoring data will also be removed.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteTrip(trip.id);
+              router.back();
+            } catch (e: any) {
+              Alert.alert('Delete Failed', e?.message ?? 'Could not delete trip.');
+            }
+          },
+        },
+      ],
+    );
+  };
 
   if (!trip) {
     return (
@@ -287,12 +323,6 @@ export default function TripDetailsScreen() {
     );
   }
 
-  const statusBadge = useMemo(() => ({
-    label: statusInfo.label,
-    color: statusInfo.color,
-    bg: statusInfo.bgColor,
-  }), [statusInfo]);
-
   /* ── Render appropriate trip info based on type ──────────────────────── */
 
   function renderTripInfoSection() {
@@ -319,8 +349,14 @@ export default function TripDetailsScreen() {
               {trip.title.length > 20 && <TripTypeBadge type={tripType} />}
             </View>
           </View>
+          <Pressable onPress={handleEditTrip} accessibilityLabel="Edit trip" style={{ height: 42, width: 42 }} className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
+            <Ionicons name="create-outline" size={17} color="#fff" />
+          </Pressable>
+          <Pressable onPress={handleDeleteTrip} accessibilityLabel="Delete trip" style={{ height: 42, width: 42 }} className="items-center justify-center rounded-full bg-red-500/20 border border-red-400/30">
+            <Ionicons name="trash-outline" size={17} color="#FCA5A5" />
+          </Pressable>
           {canMonitor && (
-            <Pressable onPress={() => router.push(({ pathname: `/monitoring/${trip.id}` } as any))} style={{ height: 46, width: 46 }} className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
+            <Pressable onPress={() => router.push(({ pathname: `/monitoring/${trip.id}` } as any))} style={{ height: 42, width: 42 }} className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
               <Ionicons name="pulse" size={17} color="#fff" />
             </Pressable>
           )}
@@ -501,13 +537,11 @@ export default function TripDetailsScreen() {
                 <View style={{ flexDirection: 'row', gap: 12 }}>
                   <Pressable style={{ flex: 1 }} onPress={() => router.push(`/timeline/${trip.id}` as any)}>
                     <View className="rounded-full p-6 bg-tics-amber/35 border border-tics-amber/20" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                      <Ionicons name="timer-outline" size={18} color="#fff" />
                       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 13 }}>Timeline</SafeText>
                     </View>
                   </Pressable>
                   <Pressable style={{ flex: 1 }} onPress={() => router.push(({ pathname: `/bookings/${trip.id}` } as any))}>
                     <View className="bg-white/[0.05] border border-tics-amber/50 rounded-full p-6" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                      <Ionicons name="document-text-outline" size={18} color="#1e56cd" />
                       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#1e56cd', fontSize: 13 }}>Bookings</SafeText>
                     </View>
                   </Pressable>
@@ -673,7 +707,7 @@ export default function TripDetailsScreen() {
                         <Pressable onPress={() => router.push(({ pathname: `/last-mile/${trip.id}` } as any))} className="bg-tics-amber/35 border border-tics-amber/20 flex-1 items-center p-6 rounded-full">
                           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 13 }}>Coordinate</SafeText>
                         </Pressable>
-                        <Pressable onPress={() => router.push(({ pathname: `/trips/${trip.id}/map` } as any))} className="bg-white/[0.05] border border-tics-amber/50 flex-1 items-center p-6 rounded-full">
+                        <Pressable onPress={() => router.push({ pathname: '/trips/[id]/map', params: { id: trip.id } })} className="bg-white/[0.05] border border-tics-amber/50 flex-1 items-center p-6 rounded-full">
                           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: 'rgba(248,250,252,0.8)', fontSize: 13 }}>View Map</SafeText>
                         </Pressable>
                       </View>

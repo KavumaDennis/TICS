@@ -17,23 +17,34 @@ service cloud.firestore {
       return s is string && s.size() >= 16;
     }
 
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.get('role', '') == 'admin'
+        || (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin'
+        )
+      );
+    }
+
+    // Prefer zero-read server-managed Auth Custom Claims (`role: 'operator' | 'admin'`),
+    // with backward-compatible fallback to server-locked `users/{uid}.role`.
     function isOperator() {
-      return isSignedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.keys().hasAny(['role'])
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['operator', 'admin'];
+      return isSignedIn() && (
+        request.auth.token.get('role', '') in ['operator', 'admin']
+        || (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') in ['operator', 'admin']
+        )
+      );
     }
 
-    function isTravelerOfTrip(tripId) {
-      return isSignedIn()
-        && exists(/databases/$(database)/documents/trips/$(tripId))
-        && get(/databases/$(database)/documents/trips/$(tripId)).data.userId == request.auth.uid;
-    }
-
-    function isTravelerOfAssignment(assignmentId) {
-      return isSignedIn()
-        && exists(/databases/$(database)/documents/assignments/$(assignmentId))
-        && get(/databases/$(database)/documents/assignments/$(assignmentId)).data.travelerId == request.auth.uid;
+    // True when `request.auth.uid` is an active operator linked to `travelerId`
+    // via canonical deterministic link `travelerOperators/{travelerId}_{operatorId}`.
+    function hasActiveOperatorLink(travelerId) {
+      return isOperator()
+        && exists(/databases/$(database)/documents/travelerOperators/$(travelerId + '_' + request.auth.uid))
+        && get(/databases/$(database)/documents/travelerOperators/$(travelerId + '_' + request.auth.uid)).data.active == true;
     }
 
     function ownsTrip(tripId) {
@@ -42,30 +53,63 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/trips/$(tripId)).data.userId == request.auth.uid;
     }
 
+    function isLinkedOperatorOfTrip(tripId) {
+      return isOperator()
+        && exists(/databases/$(database)/documents/trips/$(tripId))
+        && (
+          isAdmin()
+          || hasActiveOperatorLink(get(/databases/$(database)/documents/trips/$(tripId)).data.userId)
+          || (
+            exists(/databases/$(database)/documents/recoveryPlans/$(tripId))
+            && get(/databases/$(database)/documents/recoveryPlans/$(tripId)).data.operatorId == request.auth.uid
+          )
+        );
+    }
+
+    function isTravelerOfAssignment(assignmentId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/assignments/$(assignmentId))
+        && get(/databases/$(database)/documents/assignments/$(assignmentId)).data.travelerId == request.auth.uid;
+    }
+
+    function targetIsOperator(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data.get('role', '') in ['operator', 'admin'];
+    }
+
     /* ── Users ─────────────────────────────────────────────────────────── */
+    // SECURITY: Clients can NEVER set or mutate `role` or `premium`.
+    // Operator/admin roles are granted exclusively by Cloud Functions / Admin SDK.
 
     match /users/{userId} {
-      allow read: if isOwner(userId) || isOperator() || (isSignedIn() && resource.data.role == 'operator');
+      // Owner, admin, linked operator, or signed-in discovery of operator profiles
+      // (operator public catalog is also mirrored in `operators/{operatorId}`).
+      allow read: if isOwner(userId)
+        || isAdmin()
+        || hasActiveOperatorLink(userId)
+        || (isSignedIn() && resource.data.get('role', '') == 'operator');
 
       allow create: if isOwner(userId)
         && request.resource.data.keys().hasOnly([
-          'email','name','phone','devicePushTokens','premium',
-          'travel_behavior','averageRating','totalRatings',
-          'role','lodgeName','country','notificationPreferences',
-          'createdAt','updatedAt'
+          'email','name','phone','photoURL','devicePushTokens',
+          'travel_behavior','country','notificationPreferences',
+          'homeCountry','preferences','createdAt','updatedAt'
         ])
+        && !('role' in request.resource.data)
+        && !('premium' in request.resource.data)
         && request.resource.data.email is string;
 
       allow update: if isOwner(userId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'email','name','phone','photoURL','devicePushTokens',
-          'travel_behavior','averageRating','totalRatings',
-          'role','lodgeName','logoUrl','description',
-          'location','country','contactPhone','contactEmail',
-          'availableDrivers','website','languages',
-          'recentlyViewed','notificationPreferences',
-          'updatedAt'
+          'lodgeName','logoUrl','description','services',
+          'location','country','operatingCountries','contactPhone','contactEmail',
+          'availableDrivers','fleetSize','priceFrom','priceCurrency','servicePricing',
+          'website','languages','gallery',
+          'recentlyViewed','notificationPreferences','homeCountry',
+          'preferences','updatedAt'
         ])
+        && !('role' in request.resource.data.diff(resource.data).affectedKeys())
         && !('premium' in request.resource.data.diff(resource.data).affectedKeys());
 
       allow delete: if isOwner(userId);
@@ -94,29 +138,92 @@ service cloud.firestore {
       }
 
       match /recommendationCache/{cacheId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId);
+        allow write: if isOwner(userId);
       }
 
       match /destinationInteractions/{interactionId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId);
+        allow update, delete: if false;
       }
 
       match /destinationScores/{scoreId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId);
+        allow write: if false;
+      }
+
+      match /conversations/{conversationId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId);
+        allow update: if isOwner(userId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'summary', 'lastMessage', 'status', 'messageCount', 'updatedAt'
+          ]);
+        allow delete: if false;
+
+        match /messages/{messageId} {
+          allow read: if isOwner(userId);
+          allow create, update, delete: if false; // Server-only via assistantChat
+        }
+      }
+
+      match /memory/{docId} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && request.resource.data.keys().hasOnly(['preferences', 'importantFacts', 'updatedAt']);
+        allow delete: if false;
       }
     }
 
-    /* ── Operators ──────────────────────────────────────────────────────── */
+    /* ── Operator Onboarding Applications (Approval-Controlled) ───────── */
+
+    match /operatorApplications/{applicantId} {
+      allow read: if isOwner(applicantId) || isAdmin();
+      allow create, update, delete: if false; // Managed via requestOperatorOnboarding / approveOperatorApplication
+    }
+
+    /* ── Operators (Public Catalog + Ratings Mirror) ──────────────────── */
 
     match /operators/{operatorId} {
       allow read: if isSignedIn();
-      allow create: if isSignedIn() && request.resource.data.keys().hasOnly([
-        'averageRating', 'totalRatings', 'updatedAt'
-      ]);
-      allow update: if isSignedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-        'averageRating', 'totalRatings', 'updatedAt'
-      ]) || (isSignedIn() && request.auth.uid == operatorId);
-      allow delete: if isOperator();
+
+      // Owning operator can create/update their own public catalog profile (not rating/performance aggregates).
+      allow create: if isOperator()
+        && request.auth.uid == operatorId
+        && request.resource.data.keys().hasOnly([
+          'operatorId','name','email','role','lodgeName','logoUrl','description',
+          'location','country','operatingCountries','phone','contactPhone','contactEmail',
+          'availableDrivers','fleetSize','priceFrom','priceCurrency','servicePricing',
+          'services','languages','website',
+          'gallery','active','createdAt','updatedAt'
+        ]);
+
+      allow update: if (
+          isOperator()
+          && request.auth.uid == operatorId
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'averageRating', 'totalRatings',
+            'avgResponseMinutes', 'acceptanceRate',
+            'completedBookings', 'completionRate',
+            'totalHandledRequests', 'metricsUpdatedAt'
+          ])
+        )
+        || (
+          // Rating aggregate update requires the traveler to have a corresponding rating doc.
+          isSignedIn()
+          && exists(/databases/$(database)/documents/users/$(request.auth.uid)/ratings/$(operatorId))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'averageRating', 'totalRatings', 'updatedAt'
+          ])
+          && request.resource.data.averageRating is number
+          && request.resource.data.averageRating >= 1
+          && request.resource.data.averageRating <= 5
+          && request.resource.data.totalRatings is number
+          && request.resource.data.totalRatings >= 1
+        );
+
+      allow delete: if isAdmin() || (isOperator() && request.auth.uid == operatorId);
     }
 
     /* ── Trips ─────────────────────────────────────────────────────────── */
@@ -126,7 +233,7 @@ service cloud.firestore {
       allow read: if (
         isSignedIn()
         && resource.data.userId == request.auth.uid
-      ) || isOperator();
+      ) || isAdmin() || hasActiveOperatorLink(resource.data.userId);
 
       allow create: if isSignedIn()
         && request.resource.data.userId == request.auth.uid
@@ -138,68 +245,50 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && (
-          // Traveler can update their own trip
+          // Traveler can update their own trip (cannot change ownership)
           (resource.data.userId == request.auth.uid
             && request.resource.data.userId == resource.data.userId)
-          // Operator can update last-mile operational fields only
-          || (isOperator()
+          // Linked operator can update last-mile operational fields only
+          || (hasActiveOperatorLink(resource.data.userId)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'lastMileStatus', 'assignmentId', 'assignedDriverId', 'pickupEta', 'updatedAt'
             ]))
+          || isAdmin()
         );
 
       allow delete: if isSignedIn()
         && resource.data.userId == request.auth.uid;
 
-      /* ── Trip Alerts ─────────────────────────────────────────────── */
-
       match /alerts/{alertId} {
-
-        allow read: if ownsTrip(tripId) || isOperator();
-
+        allow read: if ownsTrip(tripId) || isLinkedOperatorOfTrip(tripId);
         allow update: if ownsTrip(tripId)
-          && request.resource.data.diff(resource.data)
-              .affectedKeys()
-              .hasOnly(['read']);
-
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
         allow create, delete: if false;
       }
 
-      /* ── Trip Recommendations ────────────────────────────────────── */
-
       match /recommendations/{recId} {
-        allow read: if ownsTrip(tripId) || isOperator();
+        allow read: if ownsTrip(tripId) || isLinkedOperatorOfTrip(tripId);
         allow create, update: if false;
-        // Trip owner may dismiss their own recommendations; generation stays
-        // server-only.
         allow delete: if ownsTrip(tripId);
       }
 
-      /* ── Trip Weather ────────────────────────────────────────────── */
-
       match /weather_monitoring/{docId} {
-        allow read: if ownsTrip(tripId) || isOperator();
+        allow read: if ownsTrip(tripId) || isLinkedOperatorOfTrip(tripId);
         allow write: if false;
       }
-
-      /* ── Trip Flight Monitoring ─────────────────────────────────── */
 
       match /flight_monitoring/{docId} {
-        allow read: if ownsTrip(tripId) || isOperator();
+        allow read: if ownsTrip(tripId) || isLinkedOperatorOfTrip(tripId);
         allow write: if false;
       }
-
-      /* ── Trip Monitoring ────────────────────────────────────────── */
 
       match /monitoring/{docId} {
-        allow read: if ownsTrip(tripId) || isOperator();
+        allow read: if ownsTrip(tripId) || isLinkedOperatorOfTrip(tripId);
         allow write: if false;
       }
 
-      /* ── Shared Updates ─────────────────────────────────────────── */
-
       match /sharedUpdates/{updateId} {
-        allow read: if ownsTrip(tripId) || isOperator();
+        allow read: if ownsTrip(tripId) || isLinkedOperatorOfTrip(tripId);
         allow write: if false;
       }
     }
@@ -207,32 +296,24 @@ service cloud.firestore {
     /* ── Flat Alerts ─────────────────────────────────────────────────── */
 
     match /alerts/{alertId} {
-
       allow read: if (
-        isSignedIn()
-        && resource.data.userId == request.auth.uid
-      ) || isOperator();
+        isSignedIn() && resource.data.userId == request.auth.uid
+      ) || isAdmin() || hasActiveOperatorLink(resource.data.userId);
 
       allow update: if isSignedIn()
         && resource.data.userId == request.auth.uid
-        && request.resource.data.diff(resource.data)
-            .affectedKeys()
-            .hasOnly(['read']);
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
 
       allow create, delete: if false;
     }
 
-    /* ── Flat Recommendations ───────────────────────────────────────── */
+    /* ── Flat Recommendations (Single Authoritative Block) ──────────── */
 
     match /recommendations/{recId} {
-
       allow read: if (
-        isSignedIn()
-        && resource.data.userId == request.auth.uid
-      ) || isOperator();
+        isSignedIn() && resource.data.userId == request.auth.uid
+      ) || isAdmin() || hasActiveOperatorLink(resource.data.userId);
 
-      // Travellers may dismiss their own recommendations (e.g. "Clear
-      // completed"); generation and updates stay server-only.
       allow create, update: if false;
       allow delete: if isSignedIn()
         && resource.data.userId == request.auth.uid;
@@ -241,41 +322,57 @@ service cloud.firestore {
     /* ── Transport Options ──────────────────────────────────────────── */
 
     match /transport_options/{optId} {
-      allow read: if isSignedIn();
+      allow read: if isSignedIn() && (
+        resource.data.get('userId', '') == request.auth.uid
+        || (resource.data.get('tripId', '') != '' && (ownsTrip(resource.data.tripId) || isLinkedOperatorOfTrip(resource.data.tripId)))
+        || isAdmin()
+      );
       allow write: if false;
     }
 
-    /* ── Monitoring Collections ────────────────────────────────────── */
+    /* ── Monitoring Collections (Scoped to Trip Owner / Linked Operator) */
 
-    match /weather_monitoring/{docId} {
-      allow read: if isSignedIn();
+    match /weather_monitoring/{tripId} {
+      allow read: if ownsTrip(tripId) || isLinkedOperatorOfTrip(tripId);
       allow write: if false;
     }
 
-    match /flight_monitoring/{docId} {
-      allow read: if isSignedIn();
+    match /flight_monitoring/{tripId} {
+      allow read: if ownsTrip(tripId) || isLinkedOperatorOfTrip(tripId);
       allow write: if false;
     }
 
-    /* ── Mobility ──────────────────────────────────────────────────── */
+    /* ── Mobility (Server-Managed Route Cache) ──────────────────────── */
 
-    match /mobility/{docId} {
-      allow read, write: if isSignedIn();
+    match /mobility/{tripId} {
+      allow read: if ownsTrip(tripId) || isLinkedOperatorOfTrip(tripId);
+      allow write: if false;
     }
 
-    /* ── Assignments ───────────────────────────────────────────────── */
+    /* ── Assignments (Strict Operator Tenant Scoping) ───────────────── */
 
     match /assignments/{assignmentId} {
+      allow read: if isSignedIn() && (
+        resource.data.travelerId == request.auth.uid
+        || (isOperator() && resource.data.get('operatorId', '') == request.auth.uid)
+        || (isOperator() && resource.data.get('assignedBy', '') == request.auth.uid)
+        || isAdmin()
+      );
 
-      allow read: if (
-        isSignedIn()
-        && resource.data.travelerId == request.auth.uid
-      ) || isOperator();
+      allow create: if isOperator()
+        && request.resource.data.operatorId == request.auth.uid
+        && request.resource.data.travelerId is string
+        && hasActiveOperatorLink(request.resource.data.travelerId);
 
-      allow create: if isOperator();
-
-      allow update: if isOperator()
-        // OR the traveler who owns this assignment can update ride tracking fields
+      allow update: if (
+          isOperator()
+          && (
+            resource.data.get('operatorId', '') == request.auth.uid
+            || resource.data.get('assignedBy', '') == request.auth.uid
+            || isAdmin()
+          )
+        )
+        // Traveler who owns this assignment may update ride tracking fields only.
         || (isTravelerOfAssignment(assignmentId)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'status', 'driverArrivedAt', 'rideStartedAt', 'completedAt',
@@ -283,23 +380,23 @@ service cloud.firestore {
               'currentLat', 'currentLng', 'distanceRemaining',
               'rideDurationSeconds', 'finalDistanceMeters',
               'updatedAt'
-            ]));
+            ])
+            && request.resource.data.status in [
+              'assigned', 'en_route', 'driver_en_route', 'arrived',
+              'driver_arrived', 'ride_started', 'in_progress',
+              'near_destination', 'completed', 'cancelled'
+            ]);
 
       allow delete: if false;
     }
 
-    /* ── Drivers ───────────────────────────────────────────────────── */
+    /* ── Drivers (Strict Operator Tenant Scoping) ───────────────────── */
 
     match /drivers/{driverId} {
-
-      allow read: if isSignedIn()
-        && (
-          // Admin can read all drivers
-          isOperator()
-          // Operator can only read their own drivers
-          || (isSignedIn()
-            && resource.data.operatorId == request.auth.uid)
-        );
+      allow read: if isSignedIn() && (
+        isAdmin()
+        || (isOperator() && resource.data.operatorId == request.auth.uid)
+      );
 
       allow create: if isOperator()
         && request.resource.data.operatorId == request.auth.uid;
@@ -312,33 +409,38 @@ service cloud.firestore {
         && resource.data.operatorId == request.auth.uid;
     }
 
-    /* ── Destinations (metadata) ─────────────────────────────── */
+    /* ── Destinations (Single Authoritative Block) ──────────────────── */
 
     match /destinations/{destinationId} {
       allow read: if isSignedIn();
-      allow write: if isOperator();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (
+          isSignedIn()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['popularity'])
+          && request.resource.data.popularity is number
+        );
     }
 
-    /* ── Country Images Cache (Pexels) ──────────────────────────── */
+    /* ── Country Images Cache (Server-Managed) ──────────────────────── */
 
     match /country_images/{countryCode} {
       allow read: if isSignedIn();
-      allow create, update: if isSignedIn()
-        && request.resource.data.keys().hasOnly(['country', 'images', 'updatedAt'])
-        && request.resource.data.images is list
-        && request.resource.data.images.size() <= 5;
-      allow delete: if false;
+      allow write: if false;
     }
 
     /* ── Trip Pickup Preferences ─────────────────────────────────── */
 
     match /tripPickupPreferences/{tripId} {
       allow read: if isSignedIn()
-        && resource.data.travelerId == request.auth.uid;
+        && (resource.data.travelerId == request.auth.uid || isLinkedOperatorOfTrip(tripId));
       allow create, update: if isSignedIn()
         && request.resource.data.travelerId == request.auth.uid
         && request.resource.data.tripId == tripId
-        && request.resource.data.keys().hasOnly(['tripId', 'travelerId', 'pickupLocation', 'dropoffLocation', 'driverNotes', 'updatedAt']);
+        && ownsTrip(tripId)
+        && request.resource.data.keys().hasOnly([
+          'tripId', 'travelerId', 'pickupLocation', 'dropoffLocation', 'driverNotes', 'updatedAt'
+        ]);
       allow delete: if false;
     }
 
@@ -349,261 +451,393 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    /* ── Assistant Conversations ─────────────────────────────────── */
+    /* ── Legacy Assistant Conversations ───────────────────────────── */
 
     match /assistant_conversations/{conversationId} {
-
       allow read: if isSignedIn()
-        && conversationId.matches(request.auth.uid + '_.*');
+        && (
+          conversationId.matches(request.auth.uid + '_.*')
+          || conversationId.matches('conv_' + request.auth.uid + '_.*')
+        );
 
       match /assistant_messages/{msgId} {
-
         allow read: if isSignedIn()
-          && conversationId.matches(request.auth.uid + '_.*');
-
+          && (
+            conversationId.matches(request.auth.uid + '_.*')
+            || conversationId.matches('conv_' + request.auth.uid + '_.*')
+          );
         allow create, update, delete: if false;
       }
     }
 
-    /* ── Traveler ↔ Operator Relationship ──────────────────────────── */
+    /* ── Traveler ↔ Operator Relationship (Tenant-Scoped) ──────────── */
 
     match /travelerOperators/{docId} {
       allow read: if isSignedIn() && (
         resource.data.travelerId == request.auth.uid
-        || isOperator()
+        || (isOperator() && resource.data.operatorId == request.auth.uid)
+        || isAdmin()
       );
       allow create: if isSignedIn() && (
-        request.resource.data.travelerId == request.auth.uid
-        || isOperator()
+        (request.resource.data.travelerId == request.auth.uid
+          && request.resource.data.operatorId is string
+          && docId == (request.auth.uid + '_' + request.resource.data.operatorId))
+        || (isOperator() && request.resource.data.operatorId == request.auth.uid)
+        || isAdmin()
       );
       allow update: if isSignedIn() && (
-        resource.data.travelerId == request.auth.uid
-        || isOperator()
+        (resource.data.travelerId == request.auth.uid
+          && request.resource.data.travelerId == resource.data.travelerId
+          && request.resource.data.operatorId == resource.data.operatorId)
+        || (isOperator()
+          && resource.data.operatorId == request.auth.uid
+          && request.resource.data.operatorId == resource.data.operatorId
+          && request.resource.data.travelerId == resource.data.travelerId)
+        || isAdmin()
       );
       allow delete: if false;
     }
 
-    /* ── Ride Requests ─────────────────────────────────────────────── */
+    /* ── Ride Requests (Tenant-Scoped) ─────────────────────────────── */
 
     match /rideRequests/{docId} {
       allow read: if isSignedIn() && (
         resource.data.travelerId == request.auth.uid
-        || isOperator()
+        || (isOperator() && resource.data.operatorId == request.auth.uid)
+        || isAdmin()
       );
-      allow create: if isSignedIn() && (
-        request.resource.data.travelerId == request.auth.uid
-        || isOperator()
-      );
+      allow create: if isSignedIn()
+        && request.resource.data.travelerId == request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.operatorId is string;
       allow update: if isSignedIn() && (
-        resource.data.travelerId == request.auth.uid
-        || isOperator()
+        (resource.data.travelerId == request.auth.uid
+          && request.resource.data.travelerId == resource.data.travelerId
+          && request.resource.data.operatorId == resource.data.operatorId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'notes', 'destination', 'destinationLat', 'destinationLng', 'updatedAt'
+          ])
+          && request.resource.data.status in ['pending', 'completed', 'cancelled'])
+        || (isOperator()
+          && resource.data.operatorId == request.auth.uid
+          && request.resource.data.operatorId == resource.data.operatorId
+          && request.resource.data.travelerId == resource.data.travelerId)
+        || isAdmin()
       );
       allow delete: if false;
     }
 
-    /* ── Rides (completed ride records) ────────────────────────────── */
+    /* ── Rides (Single Authoritative Block, Tenant-Scoped) ─────────── */
 
     match /rides/{docId} {
       allow read: if isSignedIn() && (
         resource.data.travelerId == request.auth.uid
-        || isOperator()
+        || (isOperator() && resource.data.operatorId == request.auth.uid)
+        || isAdmin()
       );
-      allow create: if isOperator();
-      allow update: if isOperator();
+
+      allow create: if isSignedIn() && (
+        request.auth.uid == request.resource.data.travelerId
+        || (isOperator() && request.resource.data.operatorId == request.auth.uid)
+        || isAdmin()
+      );
+
+      allow update: if isSignedIn() && (
+        (request.auth.uid == resource.data.travelerId
+          && request.resource.data.travelerId == resource.data.travelerId
+          && request.resource.data.operatorId == resource.data.operatorId)
+        || (isOperator()
+          && resource.data.operatorId == request.auth.uid
+          && request.resource.data.operatorId == resource.data.operatorId
+          && request.resource.data.travelerId == resource.data.travelerId)
+        || isAdmin()
+      );
+
       allow delete: if false;
     }
 
-    /* ── Traveler Locations (live GPS) ─────────────────────────────── */
+    /* ── Traveler Locations (Strict Linked-Operator Read Only) ─────── */
 
     match /travelerLocations/{travelerId} {
+      // Only the traveller, an admin, or the traveller's actively linked operator
+      // may read live GPS coordinates. Unrelated operators are denied.
       allow read: if isSignedIn() && (
         travelerId == request.auth.uid
-        || isOperator()
+        || hasActiveOperatorLink(travelerId)
+        || isAdmin()
       );
-      allow create, update: if isSignedIn() && (
-        travelerId == request.auth.uid
-        || isOperator()
-      );
+
+      // Only the traveller may publish their own position. Operators never
+      // write location documents.
+      allow create, update: if isSignedIn()
+        && travelerId == request.auth.uid
+        && request.resource.data.travelerId == request.auth.uid
+        && request.resource.data.keys().hasOnly([
+          'travelerId','lat','lng','heading','speed','accuracy',
+          'timestamp','updatedAt','sharing','status','platform','source'
+        ])
+        && (
+          request.resource.data.keys().hasAny(['sharing','status'])
+            ? (
+              request.resource.data.status in [
+                'live','background','permission_denied','gps_disabled','unavailable','disabled'
+              ]
+              && (
+                request.resource.data.status == 'disabled'
+                  ? request.resource.data.sharing == false
+                  : request.resource.data.sharing == true
+              )
+              && (
+                request.resource.data.status == 'live'
+                  ? (
+                    request.resource.data.lat is number
+                    && request.resource.data.lat >= -90
+                    && request.resource.data.lat <= 90
+                    && request.resource.data.lng is number
+                    && request.resource.data.lng >= -180
+                    && request.resource.data.lng <= 180
+                    && request.resource.data.timestamp is timestamp
+                  )
+                  : true
+              )
+            )
+            : (
+              request.resource.data.lat is number
+              && request.resource.data.lat >= -90
+              && request.resource.data.lat <= 90
+              && request.resource.data.lng is number
+              && request.resource.data.lng >= -180
+              && request.resource.data.lng <= 180
+              && request.resource.data.timestamp is timestamp
+            )
+        )
+        && (!('accuracy' in request.resource.data) || request.resource.data.accuracy == null || request.resource.data.accuracy is number)
+        && (!('speed' in request.resource.data) || request.resource.data.speed == null || request.resource.data.speed is number)
+        && (!('heading' in request.resource.data) || request.resource.data.heading == null || request.resource.data.heading is number)
+        && (!('timestamp' in request.resource.data) || request.resource.data.timestamp is timestamp)
+        && (!('updatedAt' in request.resource.data) || request.resource.data.updatedAt is timestamp)
+        && (!('platform' in request.resource.data) || request.resource.data.platform is string)
+        && (!('source' in request.resource.data)
+          || request.resource.data.source in ['foreground','ride']);
+
       allow delete: if false;
     }
 
-    /* ── Driver Locations (live GPS) ───────────────────────────────── */
+    /* ── Driver Locations (No Traveler Spoofing) ───────────────────── */
 
     match /driverLocations/{driverId} {
       allow read: if isSignedIn() && (
-        isOperator()
-        || resource.data.driverId == request.auth.uid
+        driverId == request.auth.uid
+        || (isOperator() && resource.data.get('operatorId', '') == request.auth.uid)
+        || isAdmin()
       );
-      allow create, update: if isSignedIn();
+      allow create, update: if isSignedIn() && (
+        (driverId == request.auth.uid && request.resource.data.driverId == request.auth.uid)
+        || (isOperator() && request.resource.data.get('operatorId', '') == request.auth.uid)
+        || isAdmin()
+      );
       allow delete: if false;
     }
 
-    /* ── Notifications ─────────────────────────────────────────────── */
+    /* ── Notifications (Authorized Senders Only) ───────────────────── */
 
     match /notifications/{docId} {
       allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow create: if isSignedIn();
-      allow update: if isSignedIn() && resource.data.userId == request.auth.uid
+
+      allow create: if isSignedIn()
+        && request.resource.data.keys().hasOnly([
+          'userId', 'userType', 'type', 'title', 'message',
+          'data', 'read', 'priority', 'deepLink', 'expiresAt', 'createdAt'
+        ])
+        && request.resource.data.userId is string
+        && request.resource.data.title is string
+        && request.resource.data.message is string
+        && request.resource.data.read == false
+        && (
+          // Self-notification
+          request.resource.data.userId == request.auth.uid
+          // Operator notifying a linked traveler or traveler with matching request/recovery plan
+          || (
+            isOperator()
+            && request.resource.data.userType == 'traveler'
+            && (
+              isAdmin()
+              || hasActiveOperatorLink(request.resource.data.userId)
+              || (
+                request.resource.data.data is map
+                && request.resource.data.data.get('tripId', '') != ''
+                && exists(/databases/$(database)/documents/recoveryPlans/$(request.resource.data.data.tripId))
+                && get(/databases/$(database)/documents/recoveryPlans/$(request.resource.data.data.tripId)).data.operatorId == request.auth.uid
+              )
+              || (
+                request.resource.data.data is map
+                && request.resource.data.data.get('requestId', '') != ''
+                && exists(/databases/$(database)/documents/travelRequests/$(request.resource.data.data.requestId))
+                && get(/databases/$(database)/documents/travelRequests/$(request.resource.data.data.requestId)).data.operatorId == request.auth.uid
+              )
+            )
+          )
+          // Traveler notifying an operator account about a valid operational event
+          || (
+            request.resource.data.userType == 'operator'
+            && targetIsOperator(request.resource.data.userId)
+            && request.resource.data.type in [
+              'new_traveler', 'ride_requested', 'travel_request',
+              'travel_request_created', 'travel_request_confirmed',
+              'travel_request_cancelled', 'travel_request_completed',
+              'recovery_plan', 'recovery_assistance',
+              'traveler_arrived', 'ride_cancelled'
+            ]
+          )
+        );
+
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+
       allow delete: if false;
     }
 
-    /* ── Trip History (timeline) ───────────────────────────────────── */
+    /* ── Trip History (Tenant-Scoped Timeline) ─────────────────────── */
 
     match /tripHistory/{docId} {
       allow read: if isSignedIn() && (
         resource.data.travelerId == request.auth.uid
-        || isOperator()
+        || (isOperator() && resource.data.get('operatorId', '') == request.auth.uid)
+        || hasActiveOperatorLink(resource.data.travelerId)
+        || isAdmin()
       );
-      allow create: if isOperator();
-      allow update: if isOperator();
-      allow delete: if false;
-    }
-
-    /* ── AI Assistant Conversations (new structure) ───────────────── */
-
-    match /users/{userId}/conversations/{conversationId} {
-      allow read: if isOwner(userId);
-      allow create: if isOwner(userId);
-      allow update: if isOwner(userId)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          'summary', 'lastMessage', 'status', 'messageCount', 'updatedAt'
-        ]);
-      allow delete: if false;
-
-      match /messages/{messageId} {
-        allow read: if isOwner(userId);
-        allow create: if false;  // Only through callable function
-        allow update, delete: if false;
-      }
-    }
-
-    /* ── AI Assistant Memory (new structure) ─────────────────────── */
-
-    match /users/{userId}/memory/{docId} {
-      allow read: if isOwner(userId);
-      allow create, update: if isOwner(userId)
-        && request.resource.data.keys().hasAny(['preferences', 'importantFacts', 'updatedAt']);
+      allow create: if isOperator()
+        && request.resource.data.operatorId == request.auth.uid
+        && hasActiveOperatorLink(request.resource.data.travelerId);
+      allow update: if isOperator()
+        && resource.data.get('operatorId', '') == request.auth.uid;
       allow delete: if false;
     }
 
     /* ── Explore Module Collections ───────────────────────────────── */
-    
+
     match /exploreCategories/{docId} {
       allow read: if isSignedIn();
-      allow write: if isOperator();
+      allow write: if isAdmin();
     }
-    
-    match /destinations/{docId} {
-      allow read: if isSignedIn();
-      allow write: if isOperator();
-      allow update: if isSignedIn() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['popularity']);
-    }
-    
+
     match /events/{docId} {
       allow read: if isSignedIn();
-      allow write: if isOperator();
+      allow write: if isAdmin();
     }
-    
+
     match /journeyFeed/{docId} {
       allow read: if isSignedIn();
-      allow write: if isOperator();
+      allow write: if isAdmin();
     }
-    
+
     match /nearbyPlaces/{docId} {
       allow read: if isSignedIn();
-      allow write: if isOperator();
+      allow write: if isAdmin();
     }
-    
+
     match /exploreAnalytics/{docId} {
-      allow read: if isOperator();
-      allow write: if isSignedIn();
+      allow read: if isAdmin();
+      // Append-only analytics scoped to the signed-in user; no update/delete.
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if false;
     }
-    
+
     match /searchHistory/{docId} {
       allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
       allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow update: if false;
     }
-    
+
     match /savedPlaces/{docId} {
       allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
       allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == resource.data.userId;
       allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
-      allow update: if isSignedIn() && resource.data.userId == request.auth.uid;
-    }
-    
-    match /recommendations/{docId} {
-      allow read: if isSignedIn();
-      allow write: if isOperator();
     }
 
-    /* Travel Requests (mobile Describe-Your-Trip workflow) */
+    /* ── Travel Requests (Trip-Optional Operator Marketplace) ─────── */
 
     match /travelRequests/{docId} {
       allow read: if isSignedIn()
         && (
           resource.data.travelerId == request.auth.uid
           || (resource.data.operatorId == request.auth.uid && isOperator())
+          || isAdmin()
         );
 
       allow create: if isSignedIn()
         && request.auth.uid == request.resource.data.travelerId
-        && request.resource.data.status == 'pending';
+        && request.resource.data.status == 'pending'
+        && request.resource.data.operatorResponse == null
+        && request.resource.data.confirmedAt == null
+        && request.resource.data.completedAt == null
+        && request.resource.data.keys().hasOnly([
+          'travelerId','travelerName','operatorId','operatorName','tripId',
+          'destination','destinationCountry','destinationId',
+          'departureDate','returnDate','travelers','tripType','services',
+          'otherServiceDetails','budgetMin','budgetMax','currency','notes',
+          'status','operatorResponse','confirmedAt','completedAt',
+          'createdAt','updatedAt'
+        ])
+        && (
+          request.resource.data.get('tripId', null) == null
+          || ownsTrip(request.resource.data.tripId)
+        );
 
       allow update: if isSignedIn()
         && (
-          // Traveler: may cancel an open request, or confirm an accepted proposal
           (request.auth.uid == resource.data.travelerId
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
             && (
-              (request.resource.data.status == 'cancelled'
-                && resource.data.status in ['pending', 'accepted'])
-              || (request.resource.data.status == 'confirmed'
+              (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+                && (
+                  (request.resource.data.status == 'confirmed'
+                    && resource.data.status == 'accepted')
+                  || (request.resource.data.status == 'cancelled'
+                    && resource.data.status in ['pending', 'accepted', 'confirmed'])
+                ))
+              || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'confirmedAt', 'updatedAt'])
+                && request.resource.data.status == 'confirmed'
                 && resource.data.status == 'accepted')
+              || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
+                && request.resource.data.status == 'completed'
+                && resource.data.status == 'confirmed')
+              || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['tripId', 'updatedAt'])
+                && resource.data.status in ['pending', 'accepted', 'confirmed']
+                && (
+                  request.resource.data.get('tripId', null) == null
+                  || ownsTrip(request.resource.data.tripId)
+                ))
             ))
-          // Operator: may only respond to a request that is still pending
           || (request.auth.uid == resource.data.operatorId && isOperator()
-            && resource.data.status == 'pending'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'operatorResponse', 'updatedAt'])
-            && request.resource.data.status in ['accepted', 'declined'])
+            && (
+              (resource.data.status == 'pending'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'operatorResponse', 'updatedAt'])
+                && request.resource.data.status in ['accepted', 'declined']
+                && request.resource.data.operatorResponse != null
+                && request.resource.data.operatorResponse.decision == request.resource.data.status)
+              || (resource.data.status == 'confirmed'
+                && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'completedAt', 'updatedAt'])
+                && request.resource.data.status == 'completed')
+            ))
         );
 
       allow delete: if false;
     }
 
-    /* Ride history (written by traveler app on ride completion, read by operator portal) */
-
-    match /rides/{docId} {
-      allow read: if isSignedIn()
-        && (
-          resource.data.travelerId == request.auth.uid
-          || (resource.data.operatorId == request.auth.uid && isOperator())
-        );
-
-      allow create: if isSignedIn()
-        && request.auth.uid == request.resource.data.travelerId;
-
-      allow update: if isSignedIn()
-        && (
-          request.auth.uid == resource.data.travelerId
-          || (request.auth.uid == resource.data.operatorId && isOperator())
-        );
-
-      allow delete: if false;
-    }
-
-    /* ── Recovery Plans (traveler trip recovery, shared with operator portal) ──
-       One plan per trip: doc id == tripId.
-       - Traveler owns the plan lifecycle (create, actions, status, assistance).
-       - Operator may only add an operatorResponse note; status is untouched.
-       - Terminal states (completed/dismissed) cannot be re-opened. */
+    /* ── Recovery Plans (Trip-Scoped, Strict State Machine) ───────── */
 
     match /recoveryPlans/{tripId} {
       allow read: if isSignedIn()
         && (
           resource.data.travelerId == request.auth.uid
           || (resource.data.operatorId == request.auth.uid && isOperator())
+          || isAdmin()
         );
 
       allow create: if isSignedIn()
@@ -614,13 +848,10 @@ service cloud.firestore {
 
       allow update: if isSignedIn()
         && (
-          // Traveler: action check-offs, status transitions, assistance message
           (request.auth.uid == resource.data.travelerId
             && (
-              // Action completion only (no status change)
               (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['actions', 'updatedAt'])
                 && request.resource.data.status == resource.data.status)
-              // Status transition, possibly with an assistance message
               || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'assistanceMessage', 'updatedAt'])
                 && (
                   (request.resource.data.status == 'accepted'
@@ -634,26 +865,27 @@ service cloud.firestore {
                   || (request.resource.data.status == 'active'
                     && resource.data.status == 'assistance_requested')
                 ))
-              // Plan refresh: a subsequent disruption supersedes the current
-              // plan. Previous state must be archived in `history`; only
-              // allowed when the disruption TYPE actually changed (covers both
-              // mid-trip supersede and terminal re-activation) — same-type
-              // rewrites and bare status flips are rejected.
               || (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
                     'disruption', 'actions', 'newETA', 'summary', 'status',
-                    'assistanceMessage', 'operatorResponse', 'history', 'updatedAt'
+                    'assistanceMessage', 'operatorResponse', 'operatorId', 'history', 'updatedAt'
                   ])
                 && request.resource.data.status == 'active'
                 && request.resource.data.travelerId == resource.data.travelerId
                 && request.resource.data.disruption.type != resource.data.disruption.type)
             ))
-          // Operator: response note only — never status or actions
           || (request.auth.uid == resource.data.operatorId && isOperator()
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['operatorResponse', 'updatedAt'])
             && request.resource.data.status == resource.data.status)
         );
 
       allow delete: if false;
+    }
+
+    /* ── Operational Platform Metrics (Admin-Only Read) ───────────── */
+
+    match /operationalMetrics/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
     /* ── Catch All ────────────────────────────────────────────────── */

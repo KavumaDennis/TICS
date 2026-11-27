@@ -293,26 +293,8 @@ export async function addTimelineEntry(
 }
 
 /* ── Traveler Location (live GPS) ─────────────────────────────────────────── */
-
-export async function updateTravelerGPS(
-  travelerId: string,
-  lat: number,
-  lng: number,
-  heading?: number,
-  speed?: number,
-  accuracy?: number,
-): Promise<void> {
-  const db = getFirebaseFirestore();
-  await setDoc(doc(db, 'travelerLocations', travelerId), {
-    travelerId,
-    lat,
-    lng,
-    heading: heading ?? null,
-    speed: speed ?? null,
-    accuracy: accuracy ?? null,
-    timestamp: serverTimestamp(),
-  });
-}
+// Traveller positions are published only by LiveLocationService, which enforces
+// the sharing preference and per-ride authorization. Do not add a second writer.
 
 export function listenToTravelerGPS(
   travelerId: string,

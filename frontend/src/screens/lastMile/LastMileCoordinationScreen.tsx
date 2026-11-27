@@ -7,6 +7,7 @@
  * Travelers can now request a ride which appears in operator dashboard.
  */
 import { Ionicons } from '@expo/vector-icons';
+import * as Location from 'expo-location';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useState, useEffect, useCallback } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
@@ -24,6 +25,8 @@ import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 import { createRideRequest, listenToTravelerRideRequests } from '@/src/services/RideRequestService';
 import { listenToTravelerTravelRequests } from '@/src/services/TravelRequestService';
 import { listenToActiveOperator, getActiveOperator } from '@/src/services/OperatorService';
+import { revokeLocationSharing } from '@/src/services/LiveLocationService';
+import { useLocationSharingStore } from '@/src/store/locationSharingStore';
 import type { RideRequestDoc } from '@/src/firebase/lastMileTypes';
 import type { TravelerOperatorDoc } from '@/src/firebase/lastMileTypes';
 import type { TravelRequestDoc } from '@/src/firebase/travelRequestTypes';
@@ -57,6 +60,35 @@ export default function LastMileCoordinationScreen() {
   const user = useAuthStore((s) => s.user);
   const [refreshing, setRefreshing] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [togglingLocation, setTogglingLocation] = useState(false);
+
+  const locationSharingEnabled = useLocationSharingStore(
+    (s) => !!uid && s.hydrated && s.enabled && s.ownerUid === uid,
+  );
+  const setLocationSharingEnabled = useLocationSharingStore((s) => s.setEnabled);
+
+  const handleToggleOperatorLocation = useCallback(async () => {
+    if (!uid || togglingLocation) return;
+    setTogglingLocation(true);
+    try {
+      if (locationSharingEnabled) {
+        await setLocationSharingEnabled(uid, false);
+        await revokeLocationSharing(uid);
+      } else {
+        const perm = await Location.requestForegroundPermissionsAsync();
+        if (perm.status !== 'granted') {
+          Alert.alert(
+            'Location Permission Required',
+            'Allow location access so your operator can view your live and last-known position for pickup coordination.',
+          );
+          return;
+        }
+        await setLocationSharingEnabled(uid, true);
+      }
+    } finally {
+      setTogglingLocation(false);
+    }
+  }, [uid, togglingLocation, locationSharingEnabled, setLocationSharingEnabled]);
 
   const trips = useTripStore((s) => s.trips);
   const trip = useMemo(
@@ -243,7 +275,11 @@ export default function LastMileCoordinationScreen() {
           { text: 'Cancel', style: 'cancel' },
           {
             text: 'Select Operator',
-            onPress: () => router.push({ pathname: '/operator/select' as any, params: { tripId: trip?.id } } as any),
+            onPress: () =>
+              router.push({
+                pathname: '/operator/describe-trip' as any,
+                params: { tripId: trip?.id, service: 'transport' },
+              } as any),
           },
         ],
       );
@@ -479,9 +515,9 @@ export default function LastMileCoordinationScreen() {
           {refreshing ? <ActivityIndicator size={14} color="#fff" /> : <Ionicons name="refresh" size={17} color="#fff" />}
         </Pressable>
         {/* View Map button → opens the trip route map */}
-        {trip && (
+        {trip?.id && (
           <Pressable
-            onPress={() => router.push({ pathname: `/trips/${trip.id}/map` as any, params: { id: trip.id } } as any)}
+            onPress={() => router.push({ pathname: '/trips/[id]/map', params: { id: trip.id } })}
             className="bg-tics-amber/35 border border-tics-amber/20 rounded-full"
             style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
           >
@@ -532,8 +568,10 @@ export default function LastMileCoordinationScreen() {
           {/* Action buttons */}
           <View className="w-full" style={{ flexDirection: 'row', gap: 10, marginTop: 16 }}>
             <Pressable
-              onPress={() => trip && router.push({ pathname: `/trips/${trip.id}/map` } as any)}
+              onPress={() => trip?.id && router.push({ pathname: '/trips/[id]/map', params: { id: trip.id } })}
+              disabled={!trip?.id}
               className="bg-tics-amber/35 border border-tics-amber/20 items-center justify-center p-6 text-sm rounded-full flex-1"
+              style={{ opacity: trip?.id ? 1 : 0.5 }}
             >
               <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff' }}>View map</SafeText>
             </Pressable>
@@ -554,7 +592,7 @@ export default function LastMileCoordinationScreen() {
             <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 12, marginTop: 6 }}>Loading operator info...</SafeText>
           </View>
         ) : activeOperator ? (
-          <View className="rounded-full border border-tics-amber/30 bg-white/[0.05]" style={{ padding: 16 }}>
+          <View className="rounded-3xl border border-tics-amber/30 bg-white/[0.05]" style={{ padding: 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(34,197,94,0.2)', alignItems: 'center', justifyContent: 'center' }}>
                 <Ionicons name="business" size={20} color="#22C55E" />
@@ -591,6 +629,63 @@ export default function LastMileCoordinationScreen() {
                 </SafeText>
               </Pressable>
             </View>
+
+            {/* 1-tap Live & Last-Known Location sharing toggle for operator */}
+            <View
+              style={{
+                marginTop: 12,
+                paddingTop: 12,
+                borderTopWidth: 1,
+                borderTopColor: 'rgba(255,255,255,0.08)',
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <Ionicons
+                name={locationSharingEnabled ? 'locate' : 'locate-outline'}
+                size={16}
+                color={locationSharingEnabled ? '#22C55E' : '#94a3b8'}
+              />
+              <View style={{ flex: 1 }}>
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 12 }}>
+                  {locationSharingEnabled
+                    ? 'Location visible to operator'
+                    : 'Share location with operator'}
+                </SafeText>
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 10, marginTop: 1 }}>
+                  {locationSharingEnabled
+                    ? 'Live GPS while app is open · last known position saved on close'
+                    : 'Enable so your operator can coordinate your airport & hotel pickup'}
+                </SafeText>
+              </View>
+              <Pressable
+                onPress={handleToggleOperatorLocation}
+                disabled={togglingLocation}
+                className="rounded-full"
+                style={{
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  backgroundColor: locationSharingEnabled
+                    ? 'rgba(34,197,94,0.18)'
+                    : 'rgba(59,130,246,0.28)',
+                  borderWidth: 1,
+                  borderColor: locationSharingEnabled
+                    ? 'rgba(34,197,94,0.45)'
+                    : 'rgba(59,130,246,0.55)',
+                }}
+              >
+                <SafeText
+                  style={{
+                    fontFamily: 'ShareTech_400Regular',
+                    color: locationSharingEnabled ? '#4ADE80' : '#fff',
+                    fontSize: 11,
+                  }}
+                >
+                  {togglingLocation ? '...' : locationSharingEnabled ? 'On' : 'Enable'}
+                </SafeText>
+              </Pressable>
+            </View>
           </View>
         ) : (
           <View className="rounded-4xl" style={{ padding: 16, alignItems: 'center', backgroundColor: 'rgba(139,92,246,0.20)', borderWidth: 1, borderColor: 'rgba(139,92,246,0.10)' }}>
@@ -602,10 +697,15 @@ export default function LastMileCoordinationScreen() {
               Select an operator to request a ride
             </SafeText>
             <Pressable
-              onPress={() => router.push({ pathname: '/operator/select' as any, params: { tripId: trip?.id } } as any)}
+              onPress={() =>
+                router.push({
+                  pathname: '/operator/describe-trip' as any,
+                  params: { tripId: trip?.id, service: 'transport' },
+                } as any)
+              }
               className="rounded-full mt-3 p-6 w-full items-center bg-tics-amber/35 border border-tics-amber/20"
             >
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 12 }}>Select Operator</SafeText>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 12 }}>Find Matching Operator</SafeText>
             </Pressable>
           </View>
         )}
@@ -621,7 +721,14 @@ export default function LastMileCoordinationScreen() {
                   'Please select an operator first to request a ride.',
                   [
                     { text: 'Cancel', style: 'cancel' },
-                    { text: 'Select Operator', onPress: () => router.push({ pathname: '/operator/select' as any, params: { tripId: trip?.id } } as any) },
+                    {
+                      text: 'Find Operator',
+                      onPress: () =>
+                        router.push({
+                          pathname: '/operator/describe-trip' as any,
+                          params: { tripId: trip?.id, service: 'transport' },
+                        } as any),
+                    },
                   ],
                 );
                 return;

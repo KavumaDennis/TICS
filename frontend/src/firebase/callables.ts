@@ -28,8 +28,9 @@ export async function assistantChat(input: {
   message: string;
   tripId?: string | null;
   conversationId?: string | null;
+  reset?: boolean;
   history?: AssistantHistoryItem[];
-  /** Prompt instruction prefix, e.g. "Analyze this alert for the user" */
+  /** @deprecated Structured Explore AI now uses exploreDiscoverAI */
   instruction?: string;
 }) {
   const fn = httpsCallable(getFirebaseFunctions(), 'assistantChat');
@@ -38,7 +39,31 @@ export async function assistantChat(input: {
   return {
     answer: String(data?.answer ?? ''),
     conversationId: data?.conversationId ? String(data.conversationId) : null,
+    degraded: Boolean(data?.degraded),
   };
+}
+
+/** Stateless structured AI callable for Explore Discovery & Ranking */
+export async function exploreDiscoverAI(input: {
+  systemPrompt?: string;
+  userPrompt: string;
+  maxOutputTokens?: number;
+  temperature?: number;
+}): Promise<{ text: string; model: string }> {
+  const fn = httpsCallable(getFirebaseFunctions(), 'exploreDiscoverAI');
+  const res = await fn(input);
+  const data: any = res.data;
+  return {
+    text: String(data?.text ?? ''),
+    model: String(data?.model ?? ''),
+  };
+}
+
+/** Unregister a push token on sign-out */
+export async function unregisterPushToken(token: string): Promise<boolean> {
+  const fn = httpsCallable(getFirebaseFunctions(), 'unregisterPushToken');
+  const res = await fn({ token });
+  return Boolean((res.data as any)?.ok);
 }
 
 /** Ensure user Firestore document exists */

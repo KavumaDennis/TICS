@@ -49,6 +49,50 @@ export interface ConversationSummary {
   updatedAt: FirebaseFirestore.Timestamp;
 }
 
+export interface LiveTripIntelligence {
+  flight?: {
+    flightNumber?: string | null;
+    status?: string | null;
+    normalizedStatus?: string | null;
+    rawProviderStatus?: string | null;
+    gate?: string | null;
+    terminal?: string | null;
+    delayMinutes?: number | null;
+    scheduledArrival?: string | null;
+    estimatedArrival?: string | null;
+    actualArrival?: string | null;
+    arrivalEstimateSource?: string | null;
+    lastSyncedAt?: string | null;
+  } | null;
+  weather?: {
+    location?: string | null;
+    tempC?: number | null;
+    description?: string | null;
+    windKph?: number | null;
+    riskScore?: number | null;
+    riskSummary?: string | null;
+  } | null;
+  alerts: Array<{ severity: string; category: string; title: string; message: string; source?: string }>;
+  recovery?: {
+    status: string;
+    disruptionType?: string | null;
+    summary?: string | null;
+    newETA?: string | null;
+    operatorNote?: string | null;
+  } | null;
+  accommodation?: Array<{ name?: string; address?: string; checkInAt?: string }> | null;
+  lastMile?: {
+    assignmentStatus?: string | null;
+    driverName?: string | null;
+    vehicle?: string | null;
+    operatorName?: string | null;
+    pickupLocation?: string | null;
+    destination?: string | null;
+    eta?: string | null;
+    activeTravelRequests: Array<{ operatorName?: string; destination?: string; status: string }>;
+  } | null;
+}
+
 export interface AssistantContext {
   userProfile: {
     name: string | null;
@@ -58,6 +102,7 @@ export interface AssistantContext {
   currentTrip: TripContext | null;
   recentTrips: TripContext[];
   tripHistory: TripContext[];
+  liveIntelligence: LiveTripIntelligence | null;
   recentConversationSummary: string | null;
 }
 
@@ -293,18 +338,22 @@ export async function getConversationHistory(
       .doc(conversationId)
       .collection('messages');
 
+    // Fetch the MOST RECENT N messages in reverse chronological order, then
+    // reverse back to chronological order for Gemini turns.
     const snap = await msgCol
-      .orderBy('timestamp', 'asc')
+      .orderBy('timestamp', 'desc')
       .limit(limitCount)
       .get();
 
-    return snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        role: data.role === 'assistant' ? 'assistant' : 'user',
-        text: String(data.content ?? ''),
-      };
-    });
+    return snap.docs
+      .reverse()
+      .map((d) => {
+        const data = d.data();
+        return {
+          role: data.role === 'assistant' ? 'assistant' : 'user',
+          text: String(data.content ?? ''),
+        };
+      });
   } catch (e) {
     logger.warn(`[assistant/context] getConversationHistory error for ${uid}/${conversationId}:`, e);
     return [];
@@ -456,9 +505,109 @@ export async function incrementMessageCount(
  *   tripHistory
  * }
  */
+async function getLiveTripIntelligence(
+  uid: string,
+  tripId: string,
+  rawTripData?: Record<string, any> | null,
+): Promise<LiveTripIntelligence> {
+  const [flightSnap, weatherSnap, alertsSnap, recoverySnap, assignSnap, reqSnap] = await Promise.all([
+    db.collection('flight_monitoring').doc(tripId).get().catch(() => null),
+    db.collection('weather_monitoring').doc(tripId).get().catch(() => null),
+    db.collection('alerts').where('tripId', '==', tripId).where('userId', '==', uid).limit(8).get().catch(() => null),
+    db.collection('recoveryPlans').doc(tripId).get().catch(() => null),
+    db.collection('assignments').where('travelerId', '==', uid).where('tripId', '==', tripId).limit(3).get().catch(() => null),
+    db.collection('travelRequests').where('travelerId', '==', uid).limit(5).get().catch(() => null),
+  ]);
+
+  const flightData = flightSnap?.exists ? flightSnap.data() : null;
+  const weatherData = weatherSnap?.exists ? weatherSnap.data() : null;
+  const recoveryData = recoverySnap?.exists ? recoverySnap.data() : null;
+
+  const alerts = (alertsSnap?.docs ?? []).map((d) => {
+    const a = d.data();
+    return {
+      severity: String(a.severity ?? 'info'),
+      category: String(a.category ?? 'general'),
+      title: String(a.title ?? ''),
+      message: String(a.message ?? ''),
+      source: a.source ? String(a.source) : undefined,
+    };
+  });
+
+  const assignments = (assignSnap?.docs ?? []).map((d) => d.data());
+  const latestAssign = assignments[0] ?? null;
+  const activeTravelRequests = (reqSnap?.docs ?? [])
+    .map((d) => d.data())
+    .filter((r) => ['pending', 'accepted', 'confirmed'].includes(String(r.status ?? '')))
+    .map((r) => ({
+      operatorName: r.operatorName ? String(r.operatorName) : undefined,
+      destination: r.destination ? String(r.destination) : undefined,
+      status: String(r.status),
+    }));
+
+  const hotels = Array.isArray(rawTripData?.hotels) && rawTripData!.hotels.length > 0
+    ? rawTripData!.hotels
+    : rawTripData?.hotelName
+      ? [{ name: String(rawTripData.hotelName) }]
+      : null;
+
+  return {
+    flight: flightData
+      ? {
+          flightNumber: flightData.flightNumber ?? null,
+          status: flightData.status ?? null,
+          normalizedStatus: flightData.normalizedStatus ?? flightData.status ?? null,
+          rawProviderStatus: flightData.rawProviderStatus ?? null,
+          gate: flightData.gate ?? null,
+          terminal: flightData.terminal ?? null,
+          delayMinutes: typeof flightData.delayMinutes === 'number' ? flightData.delayMinutes : null,
+          scheduledArrival: flightData.scheduledArrival ?? null,
+          estimatedArrival: flightData.estimatedArrival ?? flightData.calculatedArrivalPrediction ?? null,
+          actualArrival: flightData.actualArrival ?? null,
+          arrivalEstimateSource: flightData.arrivalEstimateSource ?? null,
+          lastSyncedAt: flightData.lastSyncedAt ?? null,
+        }
+      : null,
+    weather: weatherData
+      ? {
+          location: weatherData.location ?? null,
+          tempC: typeof weatherData.tempC === 'number' ? weatherData.tempC : null,
+          description: weatherData.description ?? null,
+          windKph: typeof weatherData.windKph === 'number' ? weatherData.windKph : null,
+          riskScore: typeof weatherData.riskScore === 'number' ? weatherData.riskScore : null,
+          riskSummary: weatherData.riskSummary ?? null,
+        }
+      : null,
+    alerts,
+    recovery: recoveryData
+      ? {
+          status: String(recoveryData.status ?? 'active'),
+          disruptionType: recoveryData.disruption?.type ?? null,
+          summary: recoveryData.summary ?? null,
+          newETA: recoveryData.newETA ?? null,
+          operatorNote: recoveryData.operatorResponse?.note ?? null,
+        }
+      : null,
+    accommodation: hotels,
+    lastMile: latestAssign || activeTravelRequests.length > 0
+      ? {
+          assignmentStatus: latestAssign?.status ?? null,
+          driverName: latestAssign?.driverName ?? null,
+          vehicle: latestAssign?.vehicle ?? null,
+          operatorName: latestAssign?.operatorName ?? null,
+          pickupLocation: latestAssign?.pickupLocation ?? null,
+          destination: latestAssign?.destination ?? null,
+          eta: latestAssign?.eta ?? null,
+          activeTravelRequests,
+        }
+      : null,
+  };
+}
+
 export async function buildAssistantContext(
   uid: string,
   conversationId: string | null = null,
+  requestedTripId: string | null = null,
 ): Promise<AssistantContext> {
   const [userProfile, memory, tripCtx, recentSummary] = await Promise.all([
     getUserProfile(uid),
@@ -467,65 +616,154 @@ export async function buildAssistantContext(
     conversationId ? null : getRecentConversationSummary(uid),
   ]);
 
+  let focusTrip = tripCtx.currentTrip;
+  let rawFocusTripData: Record<string, any> | null = null;
+
+  // Honor explicit client-selected tripId after verifying ownership
+  if (requestedTripId) {
+    try {
+      const snap = await db.collection('trips').doc(requestedTripId).get();
+      if (snap.exists && snap.data()?.userId === uid) {
+        const d = snap.data()!;
+        rawFocusTripData = d;
+        focusTrip = {
+          id: snap.id,
+          origin: d.from ?? d.departureAirport?.city ?? 'Unknown',
+          destination: d.to ?? d.destinationAirport?.city ?? 'Unknown',
+          status: d.status ?? 'upcoming',
+          startedAt: d.departureTime ?? null,
+          endedAt: d.arrivalTime ?? null,
+          title: d.title ?? null,
+          flightNumber: d.flightNumber ?? null,
+          airline: d.airline ?? null,
+        };
+      }
+    } catch (e) {
+      logger.warn(`[assistant/context] Could not load requestedTripId=${requestedTripId}:`, e);
+    }
+  } else if (!focusTrip) {
+    // Fallback to nearest upcoming trip if no trip has status=='active'
+    const upcoming = tripCtx.recentTrips.find((t) => t.status === 'upcoming');
+    if (upcoming) focusTrip = upcoming;
+  }
+
+  let liveIntelligence: LiveTripIntelligence | null = null;
+  if (focusTrip?.id) {
+    if (!rawFocusTripData) {
+      const rawSnap = await db.collection('trips').doc(focusTrip.id).get().catch(() => null);
+      rawFocusTripData = rawSnap?.exists ? rawSnap.data() ?? null : null;
+    }
+    liveIntelligence = await getLiveTripIntelligence(uid, focusTrip.id, rawFocusTripData);
+  }
+
   return {
     userProfile,
     memory,
-    currentTrip: tripCtx.currentTrip,
+    currentTrip: focusTrip,
     recentTrips: tripCtx.recentTrips,
     tripHistory: tripCtx.tripHistory,
+    liveIntelligence,
     recentConversationSummary: recentSummary,
   };
 }
 
 /**
- * Build a system prompt string from the assistant context.
+ * Build a system prompt string grounded in verified backend context.
  */
 export function buildSystemPromptFromContext(
   context: AssistantContext,
   conversationSummary?: string | null,
 ): string {
   const parts: string[] = [];
-  parts.push('You are TICS, a smart real-time travel intelligence assistant. Be concise, actionable, and specific.');
+  parts.push('You are TICS, a real-time travel intelligence and coordination assistant. Be concise, accurate, and actionable.');
 
-  // User identity
   if (context.userProfile.name) {
-    parts.push(`The user's name is ${context.userProfile.name}.`);
+    parts.push(`Traveler name: ${context.userProfile.name}.`);
   }
 
-  // Current trip
   if (context.currentTrip) {
     const t = context.currentTrip;
-    const tripLine = `Current trip: Trip from ${t.origin} to ${t.destination}. Status: ${t.status}.`;
-    parts.push(tripLine);
+    parts.push(`FOCUSED TRIP (Verified): ${t.title || `${t.origin} to ${t.destination}`} | Route: ${t.origin} -> ${t.destination} | Status: ${t.status}.`);
     if (t.flightNumber) {
       parts.push(`Flight: ${t.flightNumber}${t.airline ? ` (${t.airline})` : ''}.`);
     }
-    if (t.startedAt) {
-      try {
-        const depDate = new Date(t.startedAt).toLocaleDateString('en-GB', {
-          day: 'numeric', month: 'short', year: 'numeric',
-        });
-        parts.push(`Departure: ${depDate}.`);
-      } catch (_) { /* ignore date parse errors */ }
-    }
+    if (t.startedAt) parts.push(`Scheduled Departure: ${t.startedAt}.`);
+    if (t.endedAt) parts.push(`Scheduled Arrival: ${t.endedAt}.`);
   } else {
-    // No active trip – check recent trips
     if (context.recentTrips.length > 0) {
-      const recent = context.recentTrips.slice(0, 2);
       parts.push('Recent trips:');
-      for (const t of recent) {
-        parts.push(`- ${t.origin} → ${t.destination} (${t.status})`);
+      for (const t of context.recentTrips.slice(0, 3)) {
+        parts.push(`- ${t.origin} -> ${t.destination} (${t.status})`);
       }
     }
-    parts.push('The user has no active trip currently.');
+    parts.push('No active or upcoming trip is currently selected.');
   }
 
-  // Trip history awareness
-  if (context.tripHistory.length > 0) {
-    parts.push('Trip history available for reference if asked.');
+  // Live backend intelligence (flight, weather, risks, recovery, accommodation, Last Mile)
+  const live = context.liveIntelligence;
+  if (live) {
+    if (live.flight) {
+      const f = live.flight;
+      parts.push(
+        `LIVE FLIGHT MONITORING (Provider: AviationStack, synced: ${f.lastSyncedAt ?? 'unknown'}): ` +
+        `status=${f.normalizedStatus ?? f.status ?? 'unknown'} (raw=${f.rawProviderStatus ?? 'n/a'}), ` +
+        `delay=${f.delayMinutes != null ? `${f.delayMinutes} min` : 'none reported'}, ` +
+        `terminal=${f.terminal ?? 'unavailable'}, gate=${f.gate ?? 'unavailable'}, ` +
+        `estimatedArrival=${f.estimatedArrival ?? 'unavailable'} (source=${f.arrivalEstimateSource ?? 'unavailable'}), ` +
+        `actualArrival=${f.actualArrival ?? 'not arrived'}.`,
+      );
+    } else {
+      parts.push('LIVE FLIGHT MONITORING: Unavailable (no live flight record synced yet).');
+    }
+
+    if (live.weather) {
+      const w = live.weather;
+      parts.push(
+        `LIVE WEATHER MONITORING (Provider: OpenWeather, location=${w.location ?? 'destination'}): ` +
+        `${w.description ?? 'unknown'}, temp=${w.tempC != null ? `${Math.round(w.tempC)}°C` : 'n/a'}, ` +
+        `wind=${w.windKph != null ? `${Math.round(w.windKph)} km/h` : 'n/a'}, ` +
+        `riskScore=${w.riskScore != null ? `${w.riskScore}/10` : 'n/a'} (${w.riskSummary ?? 'no summary'}).`,
+      );
+    } else {
+      parts.push('LIVE WEATHER MONITORING: Unavailable.');
+    }
+
+    if (live.alerts.length > 0) {
+      parts.push('ACTIVE ALERTS & RISKS:');
+      for (const a of live.alerts.slice(0, 5)) {
+        parts.push(`- [${a.severity.toUpperCase()} / ${a.source ?? 'system'}] ${a.title}: ${a.message}`);
+      }
+    }
+
+    if (live.recovery) {
+      parts.push(
+        `ACTIVE RECOVERY PLAN: status=${live.recovery.status}, disruption=${live.recovery.disruptionType ?? 'unknown'}, ` +
+        `newETA=${live.recovery.newETA ?? 'unavailable'}, summary=${live.recovery.summary ?? ''}` +
+        `${live.recovery.operatorNote ? `, operatorNote="${live.recovery.operatorNote}"` : ''}.`,
+      );
+    }
+
+    if (live.accommodation && live.accommodation.length > 0) {
+      const h = live.accommodation[0]!;
+      parts.push(`ACCOMMODATION: ${h.name ?? 'Recorded'}${h.address ? ` (${h.address})` : ''}${h.checkInAt ? `, check-in ${h.checkInAt}` : ''}.`);
+    }
+
+    if (live.lastMile) {
+      const lm = live.lastMile;
+      if (lm.assignmentStatus) {
+        parts.push(
+          `LAST MILE ARRANGEMENT (Confirmed Assignment): status=${lm.assignmentStatus}, operator=${lm.operatorName ?? 'assigned'}, ` +
+          `driver=${lm.driverName ?? 'pending'}, vehicle=${lm.vehicle ?? 'pending'}, pickup=${lm.pickupLocation ?? 'TBD'}, dropoff=${lm.destination ?? 'TBD'}, eta=${lm.eta ?? 'TBD'}.`,
+        );
+      }
+      if (lm.activeTravelRequests.length > 0) {
+        parts.push(
+          `OPERATOR TRAVEL REQUESTS: ${lm.activeTravelRequests.map((r) => `${r.operatorName ?? 'Operator'} (${r.destination ?? 'trip'}): ${r.status}`).join('; ')}.`,
+        );
+      }
+    }
   }
 
-  // User memory / preferences
   if (context.memory) {
     const mem = context.memory;
     if (mem.preferences?.preferredTransport) {
@@ -534,33 +772,26 @@ export function buildSystemPromptFromContext(
     if (mem.preferences?.commonRoutes && mem.preferences.commonRoutes.length > 0) {
       parts.push(`Common routes: ${mem.preferences.commonRoutes.join(', ')}.`);
     }
-    if (mem.preferences?.savedPlaces && mem.preferences.savedPlaces.length > 0) {
-      parts.push(`Saved places: ${mem.preferences.savedPlaces.join(', ')}.`);
-    }
     if (mem.importantFacts && mem.importantFacts.length > 0) {
-      parts.push('Important facts about the user:');
+      parts.push('Traveler preferences/facts:');
       for (const fact of mem.importantFacts) {
         parts.push(`- ${fact}`);
       }
     }
   }
 
-  // Previous conversation summary
   const summary = conversationSummary ?? context.recentConversationSummary;
   if (summary) {
     parts.push(`Previous conversation summary: ${summary}`);
   }
 
-  // Important rules
   parts.push('');
-  parts.push('IMPORTANT RULES:');
-  parts.push('- Only mention information relevant to the user\'s question.');
-  parts.push('- Never guess trip status — always reference it from provided context.');
-  parts.push('- If a trip is completed, do not suggest continuing that trip.');
-  parts.push('- If the user asks about an active trip, provide real-time relevant details.');
-  parts.push('- For cancelled trips, acknowledge the cancellation and offer to help rebook.');
-  parts.push('- Answer naturally and conversationally.');
-  parts.push('- If unsure, say so and suggest checking the airline app or contacting support.');
+  parts.push('GROUNDING & SAFETY RULES (STRICT):');
+  parts.push('- Clearly distinguish VERIFIED FACTS (from live monitoring/records above), PROVIDER ESTIMATES, AI SUGGESTIONS, and UNAVAILABLE INFORMATION.');
+  parts.push('- NEVER invent flight statuses, gate/terminal numbers, weather conditions, driver assignments, or confirmed bookings when marked unavailable.');
+  parts.push('- Never represent a transportation suggestion or pending travel request as a confirmed booking.');
+  parts.push('- If a trip is completed or cancelled, acknowledge that status clearly.');
+  parts.push('- Keep responses concise, structured, and directly relevant to the traveler\'s question.');
 
   return parts.join('\n');
 }

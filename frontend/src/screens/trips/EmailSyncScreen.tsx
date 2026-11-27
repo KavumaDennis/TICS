@@ -183,7 +183,7 @@ export default function EmailSyncScreen() {
               <View className="ml-3 flex-1">
                 <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px] font-semibold">How to get email content</SafeText>
                 <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-1 text-tics-muted text-[11px] leading-4">
-                  Open the travel confirmation email in Gmail or Outlook, select "Copy" or "Show original", and paste the full content above.
+                  Open the travel confirmation email in Gmail or Outlook, select &quot;Copy&quot; or &quot;Show original&quot;, and paste the full content above.
                 </Text>
               </View>
             </View>

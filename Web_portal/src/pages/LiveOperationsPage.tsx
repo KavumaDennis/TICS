@@ -10,8 +10,9 @@ import {
   ArrowRight,
   Car,
 } from 'lucide-react';
-import { collection, query, where, onSnapshot, orderBy, doc, updateDoc } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, orderBy, doc, updateDoc, addDoc, serverTimestamp } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
+import { useAuthStore } from '../store/authStore';
 import type { AssignmentDoc } from '../types';
 import PageHeader from '../components/ui/PageHeader';
 import EmptyState from '../components/ui/EmptyState';
@@ -74,20 +75,32 @@ function stepIndex(status: string): number {
 
 export default function LiveOperationsPage() {
   const { toast } = useToast();
+  const { operator } = useAuthStore();
   const [assignments, setAssignments] = useState<(AssignmentDoc & { id: string })[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<string>('active');
 
   useEffect(() => {
+    if (!operator?.uid) {
+      setLoading(false);
+      return;
+    }
     const db = getFirebaseFirestore();
-    // The mobile app uses ride_started / driver_arrived / near_destination statuses;
-    // the web portal uses en_route / arrived. Both write to the same assignments
-    // collection, so the active filter must include all variants.
-    const activeStatuses = filter === 'active' ? ACTIVE_STATUSES : [filter];
+    // Map each filter tab to both portal and mobile status equivalents
+    const statusBuckets: Record<string, string[]> = {
+      active: ACTIVE_STATUSES,
+      assigned: ['assigned'],
+      en_route: ['en_route', 'driver_en_route', 'ride_started', 'in_progress'],
+      arrived: ['arrived', 'driver_arrived', 'near_destination'],
+      completed: ['completed'],
+    };
+    const activeStatuses = statusBuckets[filter] ?? [filter];
+    // Strict operator tenant scoping — never read or mutate other operators' assignments
     const q = query(
       collection(db, 'assignments'),
+      where('operatorId', '==', operator.uid),
       where('status', 'in', activeStatuses),
-      orderBy('assignedAt', 'desc')
+      orderBy('assignedAt', 'desc'),
     );
 
     const unsub = onSnapshot(q, (snap) => {
@@ -99,15 +112,51 @@ export default function LiveOperationsPage() {
     });
 
     return () => unsub();
-  }, [filter]);
+  }, [filter, operator?.uid]);
 
-  const updateStatus = async (id: string, status: AssignmentDoc['status'], travelerName?: string) => {
+  const updateStatus = async (assignment: AssignmentDoc & { id: string }, status: AssignmentDoc['status']) => {
     try {
       const db = getFirebaseFirestore();
-      await updateDoc(doc(db, 'assignments', id), { status });
+      const patch: Record<string, any> = {
+        status,
+        updatedAt: serverTimestamp(),
+      };
+      if (status === 'completed') {
+        patch.completedAt = serverTimestamp();
+      }
+      await updateDoc(doc(db, 'assignments', assignment.id), patch);
+
+      // Keep rides history and trip.lastMileStatus synchronized on completion
+      if (status === 'completed') {
+        await addDoc(collection(db, 'rides'), {
+          travelerId: assignment.travelerId || '',
+          operatorId: operator?.uid || assignment.operatorId || '',
+          operatorName: operator?.lodgeName || operator?.name || '',
+          tripId: assignment.tripId || '',
+          assignmentId: assignment.id,
+          driverId: (assignment as any).driverId || '',
+          driverName: assignment.driverName || '',
+          driverPhone: assignment.driverPhone || '',
+          vehicle: assignment.vehicle || '',
+          plateNumber: assignment.plateNumber || '',
+          pickupLocation: assignment.pickupLocation || '',
+          destination: assignment.destination || '',
+          status: 'completed',
+          completedAt: serverTimestamp(),
+          createdAt: serverTimestamp(),
+        }).catch(() => {});
+
+        if (assignment.tripId) {
+          await updateDoc(doc(db, 'trips', assignment.tripId), {
+            lastMileStatus: 'completed',
+            updatedAt: serverTimestamp(),
+          }).catch(() => {});
+        }
+      }
+
       toast({
         title: 'Status updated',
-        description: `${travelerName || 'The ride'} is now ${status.replace(/_/g, ' ')}.`,
+        description: `${assignment.travelerName || 'The ride'} is now ${status.replace(/_/g, ' ')}.`,
         tone: 'success',
       });
     } catch (err) {
@@ -263,23 +312,23 @@ export default function LiveOperationsPage() {
                 <div className="mt-auto flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.06] pt-3.5">
                   {assignment.status === 'assigned' && (
                     <button
-                      onClick={() => assignment.id && updateStatus(assignment.id, 'en_route', assignment.travelerName)}
+                      onClick={() => updateStatus(assignment, 'en_route')}
                       className="btn-secondary"
                     >
                       Mark en route
                     </button>
                   )}
-                  {assignment.status === 'en_route' && (
+                  {(assignment.status === 'en_route' || assignment.status === 'ride_started' || (assignment.status as string) === 'in_progress' || (assignment.status as string) === 'driver_en_route') && (
                     <button
-                      onClick={() => assignment.id && updateStatus(assignment.id, 'arrived', assignment.travelerName)}
+                      onClick={() => updateStatus(assignment, 'arrived')}
                       className="btn-secondary"
                     >
                       Mark arrived
                     </button>
                   )}
-                  {(assignment.status === 'arrived' || assignment.status === 'driver_arrived') && (
+                  {(assignment.status === 'arrived' || assignment.status === 'driver_arrived' || assignment.status === 'near_destination' || assignment.status === 'ride_started' || (assignment.status as string) === 'in_progress') && (
                     <button
-                      onClick={() => assignment.id && updateStatus(assignment.id, 'completed', assignment.travelerName)}
+                      onClick={() => updateStatus(assignment, 'completed')}
                       className="btn-primary"
                     >
                       <CheckCircle className="h-4 w-4" />

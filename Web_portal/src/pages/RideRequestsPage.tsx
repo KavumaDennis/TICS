@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  AlertTriangle,
   Car,
+  CheckCircle2,
   Clock,
   Navigation,
   UserCheck,
@@ -9,7 +11,7 @@ import {
   ChevronDown,
   MapPin,
 } from 'lucide-react';
-import { collection, query, where, onSnapshot, doc, updateDoc, addDoc, serverTimestamp, orderBy } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc, updateDoc, addDoc, setDoc, serverTimestamp, orderBy } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
 import { useAuthStore } from '../store/authStore';
 import type { DriverDoc } from '../types';
@@ -18,6 +20,18 @@ import EmptyState from '../components/ui/EmptyState';
 import Modal from '../components/ui/Modal';
 import { CardGridSkeleton } from '../components/ui/Skeleton';
 import { useToast } from '../components/ui/Toast';
+
+interface FlightDisruptionAdvisory {
+  flightNumber?: string;
+  disruptionType?: string;
+  severity?: 'critical' | 'warning' | 'info';
+  delayMinutes?: number | null;
+  revisedArrivalIso?: string | null;
+  headline?: string;
+  recommendedAction?: string;
+  requiresPickupAdjustment?: boolean;
+  acknowledgedAt?: any;
+}
 
 interface RideRequest {
   id: string;
@@ -31,6 +45,7 @@ interface RideRequest {
   status: string;
   travelerName?: string;
   notes?: string;
+  flightDisruption?: FlightDisruptionAdvisory | null;
   createdAt: any;
 }
 
@@ -42,6 +57,47 @@ export default function RideRequestsPage() {
   const [drivers, setDrivers] = useState<(DriverDoc & { id: string })[]>([]);
   const [selectedRequest, setSelectedRequest] = useState<RideRequest | null>(null);
   const [assigning, setAssigning] = useState(false);
+  const [acknowledgingId, setAcknowledgingId] = useState<string | null>(null);
+
+  const handleAcknowledgeDisruption = async (req: RideRequest) => {
+    if (!operator || !req.flightDisruption) return;
+    setAcknowledgingId(req.id);
+    try {
+      const db = getFirebaseFirestore();
+      await updateDoc(doc(db, 'rideRequests', req.id), {
+        'flightDisruption.acknowledgedAt': serverTimestamp(),
+        'flightDisruption.acknowledgedBy': operator.uid,
+        updatedAt: serverTimestamp(),
+      });
+      await setDoc(
+        doc(db, 'notifications', `pickup_adjusted_${req.id}`),
+        {
+          userId: req.travelerId,
+          userType: 'traveler',
+          type: 'driver_arriving',
+          title: 'Pickup schedule adjusted for your flight',
+          message: `${operator.name || 'Your operator'} received your ${req.flightDisruption.headline || 'flight update'} and is aligning your airport pickup accordingly.`,
+          data: { tripId: req.tripId, rideRequestId: req.id },
+          read: false,
+          createdAt: serverTimestamp(),
+        },
+        { merge: true },
+      ).catch(() => {});
+      toast({
+        title: 'Pickup adjustment acknowledged',
+        description: `${req.travelerName || 'The traveler'} has been notified that pickup timing is being updated.`,
+        tone: 'success',
+      });
+    } catch (err: any) {
+      toast({
+        title: 'Could not acknowledge disruption',
+        description: err?.message || 'Please try again.',
+        tone: 'danger',
+      });
+    } finally {
+      setAcknowledgingId(null);
+    }
+  };
 
   useEffect(() => {
     if (!operator?.uid) return;
@@ -180,11 +236,15 @@ export default function RideRequestsPage() {
         />
       ) : (
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-          {requests.map((req) => (
-            <article key={req.id} className="card flex flex-col p-4">
+          {requests.map((req, cardIndex) => (
+            <article
+              key={req.id}
+              style={{ animationDelay: `${Math.min(cardIndex, 10) * 45}ms` }}
+              className="card-hover flex flex-col p-4 animate-cascade-in"
+            >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-warning-500/10 text-warning-400">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-warning-500/25 bg-warning-500/10 text-warning-400">
                     <Clock className="h-4 w-4" strokeWidth={1.85} />
                   </span>
                   <div className="min-w-0">
@@ -192,7 +252,10 @@ export default function RideRequestsPage() {
                     <p className="font-data text-[10px] text-ink-subtle">ID {req.travelerId.slice(0, 8)}</p>
                   </div>
                 </div>
-                <span className="badge-yellow shrink-0">Pending</span>
+                <span className="badge-yellow shrink-0">
+                  <span className="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-warning-400" />
+                  Pending
+                </span>
               </div>
 
               <div className="mt-3.5 rounded-xl border border-white/[0.06] bg-navy-900/40 p-3">
@@ -235,6 +298,39 @@ export default function RideRequestsPage() {
                 <p className="mt-2.5 border-l-2 border-white/10 pl-3 text-xs italic leading-relaxed text-ink-subtle">
                   “{req.notes}”
                 </p>
+              )}
+
+              {req.flightDisruption?.requiresPickupAdjustment && (
+                <div className="mt-3 rounded-xl border border-warning-500/30 bg-warning-500/10 p-3">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-400" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-warning-300">
+                        {req.flightDisruption.headline || 'Flight disruption detected'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-ink-muted">
+                        {req.flightDisruption.recommendedAction || 'Review arrival timing before dispatching driver.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-end">
+                    {req.flightDisruption.acknowledgedAt ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success-400">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Pickup timing adjusted & traveler notified
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={acknowledgingId === req.id}
+                        onClick={() => handleAcknowledgeDisruption(req)}
+                        className="btn-secondary px-3 py-1.5 text-xs"
+                      >
+                        {acknowledgingId === req.id ? 'Updating…' : 'Acknowledge & adjust pickup'}
+                      </button>
+                    )}
+                  </div>
+                </div>
               )}
 
               <div className="mt-auto flex flex-col gap-2 border-t border-white/[0.06] pt-3.5 sm:flex-row sm:justify-end">

@@ -7,12 +7,8 @@
 
 import React, { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { ThemeProvider } from '@react-navigation/native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import PersistentTabBar from '@/src/components/PersistentTabBar';
-import { darkNavTheme } from '@/src/constants/theme';
-import AIHubTab from '@/src/components/AIHubButton';
-import AIHubBottomSheet from '@/src/components/AIHubBottomSheet';
 import { ExploreHomeScreen } from '@/src/modules/explore/screens/ExploreHomeScreen';
 import { logExploreDestinationNavigation } from '@/src/modules/explore/navigation/logExploreNavigation';
 import { getCurrentPosition } from '@/src/services/LocationService';
@@ -22,11 +18,15 @@ import { ExploreService } from '@/src/modules/explore/services/ExploreService';
 import { resolveCountryCode } from '@/src/utils/countryCodes';
 
 export default function ExploreScreen() {
-  const router = require('expo-router').useRouter();
+  const router = useRouter();
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | undefined>(undefined);
 
   const navigateToSearch = (initialQuery?: string) => {
-    router.push(`/explore/search${initialQuery ? `?q=${encodeURIComponent(initialQuery)}` : ''}`);
+    if (initialQuery) {
+      router.push({ pathname: '/explore/search', params: { q: initialQuery } });
+    } else {
+      router.push('/explore/search');
+    }
   };
   const navigateToCategory = (category: any) => {
     if (category?.id) router.push(`/explore/category/${category.id}`);
@@ -40,11 +40,18 @@ export default function ExploreScreen() {
   };
   const navigateToJourneyFeed = () => router.push('/explore/journey-feed');
   const navigateToNearby = () => router.push('/explore/nearby');
-  const navigateToAIDiscovery = () =>
+  const navigateToAIDiscovery = () => {
     // Pass the validated session location through so AI discovery never falls
     // back to a hardcoded default while fresh GPS exists.
-    router.push(`/explore/discovery${userLocation ? `?lat=${userLocation.lat}&lng=${userLocation.lng}` : ''}`);
-  const navigateToAIDiscoveryFeed = () => router.push(`/explore/discovery${userLocation ? `?lat=${userLocation.lat}&lng=${userLocation.lng}` : ''}`);
+    if (userLocation) {
+      router.push({
+        pathname: '/explore/discovery',
+        params: { lat: String(userLocation.lat), lng: String(userLocation.lng) },
+      });
+    } else {
+      router.push('/explore/discovery');
+    }
+  };
   const navigateToWeekendEscapes = () => router.push('/explore/weekend-escapes');
   const navigateToEvents = () => router.push('/explore/events');
   const coordinateJourney = async (item: any) => {
@@ -186,29 +193,22 @@ export default function ExploreScreen() {
   }, []);
 
   return (
-    <SafeAreaProvider>
-      <ThemeProvider value={darkNavTheme}>
-        <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
-          <ExploreHomeScreen
-            onNavigateToSearch={navigateToSearch}
-            onNavigateToCategory={navigateToCategory}
-            onNavigateToDestination={navigateToDestination}
-            onNavigateToEvent={navigateToEvent}
-            onNavigateToJourneyFeed={navigateToJourneyFeed}
-            onNavigateToNearby={navigateToNearby}
-            onNavigateToAIDiscovery={navigateToAIDiscovery}
-            onNavigateToWeekendEscapes={navigateToWeekendEscapes}
-            onNavigateToEvents={navigateToEvents}
-            onCoordinateJourney={coordinateJourney}
-            userLocation={userLocation}
-          />
+    <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <ExploreHomeScreen
+        onNavigateToSearch={navigateToSearch}
+        onNavigateToCategory={navigateToCategory}
+        onNavigateToDestination={navigateToDestination}
+        onNavigateToEvent={navigateToEvent}
+        onNavigateToJourneyFeed={navigateToJourneyFeed}
+        onNavigateToNearby={navigateToNearby}
+        onNavigateToAIDiscovery={navigateToAIDiscovery}
+        onNavigateToWeekendEscapes={navigateToWeekendEscapes}
+        onNavigateToEvents={navigateToEvents}
+        onCoordinateJourney={coordinateJourney}
+        userLocation={userLocation}
+      />
 
-          <PersistentTabBar />
-          <AIHubTab />
-        </View>
-
-        <AIHubBottomSheet />
-      </ThemeProvider>
-    </SafeAreaProvider>
+      <PersistentTabBar />
+    </View>
   );
 }

@@ -160,7 +160,8 @@ export default function DestinationSelectScreen() {
   };
 
   const handleManualSubmit = async () => {
-    if (!manualAddr.trim() || !assignmentId) return;
+    if (!manualAddr.trim()) return;
+    if (!assignmentId && !(uid && operatorId && tripId)) return;
     setLoading(true);
     setError(null);
     try {
@@ -172,15 +173,32 @@ export default function DestinationSelectScreen() {
       if (!loc) {
         throw new Error('Could not find that address. Please be more specific.');
       }
-      await saveDestinationAndStartRide(assignmentId, {
-        name: formatted,
-        latitude: loc.lat,
-        longitude: loc.lng,
-      });
-      router.replace({
-        pathname: '/last-mile/tracking' as any,
-        params: { assignmentId, step: 'tracking' },
-      } as any);
+      if (assignmentId) {
+        await saveDestinationAndStartRide(assignmentId, {
+          name: formatted,
+          latitude: loc.lat,
+          longitude: loc.lng,
+        });
+        router.replace({
+          pathname: '/last-mile/tracking' as any,
+          params: { assignmentId, tripId: tripId || '', step: 'tracking' },
+        } as any);
+      } else if (uid && operatorId && tripId) {
+        await createRideRequest(
+          uid,
+          operatorId,
+          tripId,
+          'Airport arrival',
+          undefined,
+          undefined,
+          formatted,
+          loc.lat,
+          loc.lng,
+          '',
+          user?.name || user?.email || undefined,
+        );
+        router.replace({ pathname: `/last-mile/${tripId}` as any } as any);
+      }
     } catch (e: any) {
       Alert.alert('Geocoding Error', e?.message || 'Could not find that address.');
     } finally {

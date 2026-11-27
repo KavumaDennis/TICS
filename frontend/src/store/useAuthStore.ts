@@ -9,6 +9,7 @@ import {
 } from 'firebase/auth';
 
 import {
+  arrayRemove,
   arrayUnion,
   doc,
   getDoc,
@@ -21,6 +22,9 @@ import { Platform } from 'react-native';
 
 import { ensureUserDoc, registerPushToken } from '@/src/firebase/callables';
 import { getFirebaseAuth, getFirebaseFirestore } from '@/src/firebase/firebaseApp';
+import { stopPresence } from '@/src/services/PresenceService';
+import { stopSharingForSignOut } from '@/src/services/LiveLocationService';
+import { usePushTokenStore } from '@/src/store/pushTokenStore';
 
 export type AuthUser = {
   uid: string;
@@ -89,6 +93,29 @@ async function syncUserDoc(user: User, fallbackName?: string | null) {
   }
 }
 
+// Sign-out cleanup talks to the network. Bound it so an offline device can
+// still log out instead of hanging on uncleared presence/location writes.
+function withTimeout(promise: Promise<unknown>, ms: number): Promise<void> {
+  return Promise.race([
+    promise.then(
+      () => undefined,
+      () => undefined,
+    ),
+    new Promise<void>((resolve) => setTimeout(resolve, ms)),
+  ]);
+}
+
+// Wipe any legacy plaintext credentials saved by older builds.
+async function purgeLegacyStoredCredentials(): Promise<void> {
+  if (Platform.OS === 'web') return;
+  try {
+    await SecureStore.deleteItemAsync('tics_login_email');
+    await SecureStore.deleteItemAsync('tics_login_password');
+  } catch {
+    // Best-effort cleanup
+  }
+}
+
 export const useAuthStore = create<AuthState>((set, get) => {
   let authUnsub: (() => void) | null = null;
 
@@ -101,19 +128,16 @@ export const useAuthStore = create<AuthState>((set, get) => {
     user: null,
 
     hydrate: async () => {
-      console.log("hydrate() called");
+      // Immediately clear any legacy plaintext password entries from older app versions.
+      void purgeLegacyStoredCredentials();
 
       // Ensure hydration completes even if Firebase init fails.
       // Without this guard the app blocks forever on the loading screen.
       try {
         const auth = getFirebaseAuth();
-        console.log("firebase auth instance", auth);
-
         const db = getFirebaseFirestore();
 
         await new Promise<void>((resolve) => {
-          console.log("registering auth listener");
-
           if (authUnsub) authUnsub();
 
           // Timeout: if onAuthStateChanged never fires (e.g. production
@@ -127,17 +151,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
 
           authUnsub = onAuthStateChanged(auth, async (u) => {
             clearTimeout(timeout);
-            console.log("AUTH CALLBACK", u);
 
             if (!u) {
-              // Try auto-login from stored credentials
-              try {
-                const autoLoggedIn = await get().autoLogin();
-                if (autoLoggedIn) {
-                  // onAuthStateChanged will fire again with the user
-                  return;
-                }
-              } catch {}
+              // Rely strictly on Firebase Authentication persistent sessions — never replay plaintext passwords.
               set({ token: null, user: null, hydrated: true });
               return resolve();
             }
@@ -167,7 +183,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           });
         });
       } catch (err) {
-        console.error("[AUTH] onAuthStateChanged did not fire within 10 seconds. Continuing startup. Resolving anyway", err);
+        console.error("[AUTH] onAuthStateChanged failed during hydration", err);
         set({ hydrated: true, error: err instanceof Error ? err.message : String(err) });
       }
     },
@@ -183,7 +199,7 @@ export const useAuthStore = create<AuthState>((set, get) => {
           password
         );
 
-        await syncUserDoc(user, email.trim());
+        await syncUserDoc(user, null);
         await ensureUserDoc();
 
         set({
@@ -191,16 +207,6 @@ export const useAuthStore = create<AuthState>((set, get) => {
           user: toAuthUser(user),
           loading: false,
         });
-
-        // Persist credentials for auto-login on next app open
-        if (Platform.OS !== 'web') {
-          try {
-            await SecureStore.setItemAsync('tics_login_email', email.trim());
-            await SecureStore.setItemAsync('tics_login_password', password);
-          } catch (e) {
-            console.warn('[AUTH] Failed to persist credentials', e);
-          }
-        }
 
         return true;
       } catch (e: any) {
@@ -228,16 +234,6 @@ export const useAuthStore = create<AuthState>((set, get) => {
           user: toAuthUser(user, { name: name?.trim() ?? null }),
           loading: false,
         });
-
-        // Persist credentials for auto-login on next app open
-        if (Platform.OS !== 'web') {
-          try {
-            await SecureStore.setItemAsync('tics_login_email', email.trim());
-            await SecureStore.setItemAsync('tics_login_password', password);
-          } catch (e) {
-            console.warn('[AUTH] Failed to persist credentials', e);
-          }
-        }
 
         return true;
       } catch (e: any) {
@@ -276,15 +272,39 @@ export const useAuthStore = create<AuthState>((set, get) => {
     logout: async () => {
       set({ loading: true });
 
+      // Clear live presence, shared location, and push token while the session is still
+      // authenticated, so the operator map does not retain a stale position and this device
+      // stops receiving notifications for the signed-out account.
+      const signedInUid = get().token;
+      const pushTokens = usePushTokenStore.getState().devicePushTokens;
+      if (signedInUid) {
+        await withTimeout(stopSharingForSignOut(signedInUid), 4000);
+        if (pushTokens.length > 0) {
+          const db = getFirebaseFirestore();
+          await withTimeout(
+            updateDoc(doc(db, 'users', signedInUid), {
+              devicePushTokens: arrayRemove(...pushTokens),
+              updatedAt: serverTimestamp(),
+            }),
+            3000,
+          );
+        }
+      }
+      usePushTokenStore.getState().clear();
+      await withTimeout(stopPresence({ removeNode: true }), 4000);
+
       try {
-        await signOut(getFirebaseAuth());
-        // Clear stored credentials on logout
         if (Platform.OS !== 'web') {
           try {
-            await SecureStore.deleteItemAsync('tics_login_email');
-            await SecureStore.deleteItemAsync('tics_login_password');
-          } catch {}
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const { GoogleSignin } = require('@react-native-google-signin/google-signin');
+            await withTimeout(GoogleSignin.signOut(), 2000);
+          } catch {
+            // Google Sign-In may not be initialized or signed in
+          }
         }
+        await signOut(getFirebaseAuth());
+        await purgeLegacyStoredCredentials();
       } finally {
         set({
           token: null,
@@ -295,24 +315,9 @@ export const useAuthStore = create<AuthState>((set, get) => {
     },
 
     autoLogin: async () => {
-      // Try to restore credentials from SecureStore
-      if (Platform.OS === 'web') return false;
-      try {
-        const savedEmail = await SecureStore.getItemAsync('tics_login_email');
-        const savedPassword = await SecureStore.getItemAsync('tics_login_password');
-        if (!savedEmail || !savedPassword) return false;
-
-        const auth = getFirebaseAuth();
-        await signInWithEmailAndPassword(auth, savedEmail, savedPassword);
-        return true;
-      } catch {
-        // Clean up stale credentials
-        try {
-          await SecureStore.deleteItemAsync('tics_login_email');
-          await SecureStore.deleteItemAsync('tics_login_password');
-        } catch {}
-        return false;
-      }
+      // Disabled by design: Firebase Auth manages persistent session tokens securely.
+      await purgeLegacyStoredCredentials();
+      return false;
     },
 
     setDevicePushToken: async (token) => {

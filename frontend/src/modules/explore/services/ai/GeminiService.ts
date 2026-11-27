@@ -31,96 +31,36 @@ interface GeminiResponse {
 
 export const GeminiService = {
   /**
-   * Call Gemini API with a complete prompt.
-   * Uses the Firebase callable function if available, otherwise direct API.
+   * Call Gemini via dedicated stateless Firebase callable (`exploreDiscoverAI`).
+   * Never uses client-bundled Gemini API keys or deprecated `gemini-pro`, and
+   * never pollutes conversational `assistantChat` history.
    */
   async callGemini(prompt: string): Promise<GeminiResponse> {
     const startTime = Date.now();
-
-    try {
-      // Try Firebase callable first
-      const response = await this.callFirebaseFunction(prompt);
-      console.log('[GeminiService] Firebase function responded in', Date.now() - startTime, 'ms');
-      return response;
-    } catch (firebaseErr) {
-      console.warn('[GeminiService] Firebase function failed, trying direct API:', firebaseErr);
-      
-      // Fallback to direct Gemini API
-      try {
-        const response = await this.callDirectGemini(prompt);
-        console.log('[GeminiService] Direct Gemini API responded in', Date.now() - startTime, 'ms');
-        return response;
-      } catch (directErr) {
-        console.error('[GeminiService] Direct Gemini API also failed:', directErr);
-        throw directErr;
-      }
-    }
+    const response = await this.callFirebaseFunction(prompt);
+    console.log('[GeminiService] exploreDiscoverAI responded in', Date.now() - startTime, 'ms');
+    return response;
   },
 
   /**
-   * Call Gemini via Firebase callable function.
+   * Call Gemini via stateless Firebase callable function (`exploreDiscoverAI`).
    */
   async callFirebaseFunction(prompt: string): Promise<GeminiResponse> {
-    // Dynamically import to avoid circular deps
-    const { assistantChat } = await import('@/src/firebase/callables');
+    const { exploreDiscoverAI } = await import('@/src/firebase/callables');
 
-    const result = await assistantChat({
-      message: prompt,
-      instruction: 'You are a travel recommendation AI. Return ONLY valid JSON. No markdown, no code blocks, no explanation outside the JSON. Parse the user request and generate structured travel recommendations.',
+    const result = await exploreDiscoverAI({
+      systemPrompt:
+        'You are TICS travel discovery AI. Return ONLY valid JSON matching the requested schema. No markdown, no code fences, no commentary outside JSON.',
+      userPrompt: prompt,
+      maxOutputTokens: 1600,
+      temperature: 0.4,
     });
 
-    if (!result?.answer) {
-      throw new Error('Empty response from Gemini function');
+    if (!result?.text) {
+      throw new Error('Empty response from exploreDiscoverAI');
     }
 
-    return this.parseGeminiResponse(result.answer);
-  },
-
-  /**
-   * Call Gemini directly via REST API.
-   */
-  async callDirectGemini(prompt: string): Promise<GeminiResponse> {
-    const apiKey = process.env.EXPO_PUBLIC_GEMINI_API_KEY || process.env.GEMINI_API_KEY;
-    
-    if (!apiKey) {
-      throw new Error('GEMINI_API_KEY not configured');
-    }
-
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=${apiKey}`;
-    
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{
-          parts: [{ text: prompt }],
-        }],
-        generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 4096,
-          topP: 0.95,
-          topK: 40,
-        },
-      }),
-    });
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      if (response.status === 429) {
-        throw new Error('QUOTA_EXCEEDED');
-      } else if (response.status === 500 || response.status === 503) {
-        throw new Error('GEMINI_UNAVAILABLE');
-      }
-      throw new Error(`Gemini API error ${response.status}: ${errorText}`);
-    }
-
-    const data = await response.json();
-    
-    if (!data?.candidates?.[0]?.content?.parts?.[0]?.text) {
-      throw new Error('INVALID_RESPONSE');
-    }
-
-    return this.parseGeminiResponse(data.candidates[0].content.parts[0].text);
+    return this.parseGeminiResponse(result.text);
   },
 
   /**

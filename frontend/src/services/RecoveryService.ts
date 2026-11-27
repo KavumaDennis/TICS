@@ -772,8 +772,10 @@ const ACTIVE_TRIP_STATUSES = new Set(['upcoming', 'boarding', 'active', 'airborn
  */
 export function analyzeTripRecovery(input: RecoveryAnalysisInput): RecoveryPlan | null {
   const { trip } = input;
-  if (!trip || trip.status === 'completed' || trip.status === 'canceled') return null;
-  if (!ACTIVE_TRIP_STATUSES.has(trip.status ?? '')) return null;
+  if (!trip || trip.status === 'completed') return null;
+  const isAirlineCancelled = trip.status === 'canceled' && input.flight?.status === 'canceled';
+  if (trip.status === 'canceled' && !isAirlineCancelled) return null;
+  if (!isAirlineCancelled && !ACTIVE_TRIP_STATUSES.has(trip.status ?? '')) return null;
 
   const now = Date.now();
   const plannedETA =
@@ -948,6 +950,7 @@ export async function saveRecoveryPlan(
     status: 'active',
     assistanceMessage: null,
     operatorResponse: null,
+    operatorId: operatorId ?? prev.operatorId ?? null,
     history: [...(prev.history ?? []), archiveSnapshot(prev)],
     updatedAt: serverTimestamp(),
   });

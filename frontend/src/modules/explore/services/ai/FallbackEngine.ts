@@ -162,7 +162,7 @@ export const FallbackEngine = {
     const budget = dest.estimatedBudget;
     if (!budget) return 5;
 
-    const destAvgCost = (budget.min || 0) + (budget.max || 0) / 2;
+    const destAvgCost = ((budget.min || 0) + (budget.max || 0)) / 2;
     if (destAvgCost <= entities.budget) {
       matchReasons.push(`Within your ${entities.currency || 'USD'} ${entities.budget} budget`);
       return 20;

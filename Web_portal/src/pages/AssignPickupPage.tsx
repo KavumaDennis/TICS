@@ -112,6 +112,9 @@ export default function AssignPickupPage() {
           tripId,
           travelerId: trip?.userId || '',
           travelerName: trip?.title || '',
+          operatorId: operator.uid,
+          operatorName: operator.lodgeName || operator.name || '',
+          driverId: selectedDriver.id,
           driverName: selectedDriver.name,
           driverPhone: selectedDriver.phone,
           vehicle: selectedDriver.vehicle,
@@ -119,6 +122,7 @@ export default function AssignPickupPage() {
           eta: etaDate,
           assignedBy: operator.uid,
           assignedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
           status: 'assigned',
           notes: data.notes || '',
           pickupLocation: trip?.to || '',
@@ -143,6 +147,7 @@ export default function AssignPickupPage() {
       try {
         const rideRequestsQuery = query(
           collection(db, 'rideRequests'),
+          where('operatorId', '==', operator.uid),
           where('tripId', '==', tripId),
           where('status', '==', 'pending')
         );

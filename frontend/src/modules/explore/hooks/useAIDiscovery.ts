@@ -7,7 +7,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { AIDiscoveryService } from '@/src/modules/explore/services/ai';
 import type { AIDiscoveryResponse, AIUserContext, AIDiscoveryError } from '@/src/modules/explore/services/ai';
@@ -65,6 +65,36 @@ export function useAIDiscovery(): UseAIDiscoveryReturn {
   }, [user]);
 
   /**
+   * Execute the actual discovery request.
+   */
+  const executeDiscovery = useCallback(async (prompt: string, isFollowUp: boolean) => {
+    setState((prev) => ({ ...prev, loading: true, error: null, isFollowUp }));
+
+    try {
+      const userContext = buildUserContext();
+      const response = await AIDiscoveryService.discover(prompt, userContext, {
+        userId: user?.uid,
+      });
+
+      setState({
+        response,
+        loading: false,
+        error: null,
+        conversationId: response.conversationId,
+        isFollowUp: false,
+      });
+    } catch (err) {
+      const error = err as AIDiscoveryError;
+      setState((prev) => ({
+        ...prev,
+        loading: false,
+        error,
+        isFollowUp: false,
+      }));
+    }
+  }, [buildUserContext, user?.uid]);
+
+  /**
    * Submit a prompt to the AI Discovery service.
    * Automatically debounces rapid submissions.
    */
@@ -98,37 +128,7 @@ export function useAIDiscovery(): UseAIDiscoveryReturn {
     }
 
     await executeDiscovery(trimmed, isFollowUp);
-  }, [state.conversationId]);
-
-  /**
-   * Execute the actual discovery request.
-   */
-  const executeDiscovery = useCallback(async (prompt: string, isFollowUp: boolean) => {
-    setState((prev) => ({ ...prev, loading: true, error: null, isFollowUp }));
-
-    try {
-      const userContext = buildUserContext();
-      const response = await AIDiscoveryService.discover(prompt, userContext, {
-        userId: user?.uid,
-      });
-
-      setState({
-        response,
-        loading: false,
-        error: null,
-        conversationId: response.conversationId,
-        isFollowUp: false,
-      });
-    } catch (err) {
-      const error = err as AIDiscoveryError;
-      setState((prev) => ({
-        ...prev,
-        loading: false,
-        error,
-        isFollowUp: false,
-      }));
-    }
-  }, [buildUserContext, user?.uid]);
+  }, [state.conversationId, executeDiscovery]);
 
   /**
    * Retry the last prompt.
@@ -160,11 +160,13 @@ export function useAIDiscovery(): UseAIDiscoveryReturn {
     };
   }, []);
 
-  return {
+  const suggestedPrompts = useMemo(() => AIDiscoveryService.getSuggestedPrompts(), []);
+
+  return useMemo(() => ({
     ...state,
     discover,
     clear,
     retry,
-    suggestedPrompts: AIDiscoveryService.getSuggestedPrompts(),
-  };
+    suggestedPrompts,
+  }), [state, discover, clear, retry, suggestedPrompts]);
 }

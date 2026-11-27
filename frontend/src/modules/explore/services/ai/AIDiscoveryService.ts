@@ -27,7 +27,7 @@ import { GeminiService } from './GeminiService';
 import { FallbackEngine } from './FallbackEngine';
 import { AIDiscoveryCache } from './AIDiscoveryCache';
 import { ConversationManager } from './ConversationManager';
-import { getAllDestinations } from '@/src/services/DestinationsService';
+import { FirestoreExploreRepository } from '../firestore/FirestoreExploreRepository';
 
 /* ── Constants ──────────────────────────────────────────────────────────────── */
 
@@ -236,25 +236,26 @@ export const AIDiscoveryService = {
   },
 
   /**
-   * Load destinations from Firestore for context.
+   * Load destinations from the cached FirestoreExploreRepository (12h TTL)
+   * instead of running an uncached full-collection scan on every AI query.
    */
   async loadDestinations(): Promise<any[]> {
     try {
-      const destinations = await getAllDestinations();
-      return destinations.map((d: any) => ({
+      const dataset = await FirestoreExploreRepository.load();
+      return dataset.destinations.map((d: any) => ({
         ...d,
         name: d.name,
         country: d.country,
         countryCode: d.countryCode,
         description: d.description,
-        categories: d.travelCategories || d.categories || [],
+        categories: d.categories || d.rawCategories || [],
         bestTimeToVisit: d.bestTimeToVisit,
         estimatedBudget: d.estimatedBudget,
         topAttractions: d.topAttractions || [],
         rating: d.rating || 0,
         popularity: d.popularity || 0,
         images: d.images || [],
-        coordinates: d.coordinates || (d.lat && d.lng ? { lat: d.lat, lng: d.lng } : undefined),
+        coordinates: d.coordinates,
       }));
     } catch (err) {
       console.warn('[AIDiscoveryService] Failed to load destinations:', err);
@@ -339,16 +340,16 @@ export const AIDiscoveryService = {
    */
   getSuggestedPrompts(): Array<{ id: string; text: string; icon: string; category: string }> {
     return [
-      { id: '1', text: 'Weekend getaway near me', icon: '🌴', category: 'Weekend' },
-      { id: '2', text: 'Beach destinations under $1000', icon: '🏖️', category: 'Beach' },
-      { id: '3', text: 'Romantic honeymoon', icon: '💑', category: 'Romance' },
-      { id: '4', text: 'Wildlife adventures', icon: '🦁', category: 'Wildlife' },
-      { id: '5', text: 'Family vacation ideas', icon: '👨‍👩‍👧‍👦', category: 'Family' },
-      { id: '6', text: 'Road trips', icon: '🚗', category: 'Adventure' },
-      { id: '7', text: 'Luxury escapes', icon: '✨', category: 'Luxury' },
-      { id: '8', text: 'Business travel', icon: '💼', category: 'Business' },
-      { id: '9', text: 'Festivals this month', icon: '🎉', category: 'Festivals' },
-      { id: '10', text: 'Food and culture', icon: '🍽️', category: 'Culture' },
+      { id: '1', text: 'Weekend getaway near me', icon: 'sunny-outline', category: 'Weekend' },
+      { id: '2', text: 'Beach destinations under $1000', icon: 'water-outline', category: 'Beach' },
+      { id: '3', text: 'Romantic honeymoon', icon: 'heart-outline', category: 'Romance' },
+      { id: '4', text: 'Wildlife adventures', icon: 'paw-outline', category: 'Wildlife' },
+      { id: '5', text: 'Family vacation ideas', icon: 'people-outline', category: 'Family' },
+      { id: '6', text: 'Road trips', icon: 'car-outline', category: 'Adventure' },
+      { id: '7', text: 'Luxury escapes', icon: 'sparkles-outline', category: 'Luxury' },
+      { id: '8', text: 'Business travel', icon: 'briefcase-outline', category: 'Business' },
+      { id: '9', text: 'Festivals this month', icon: 'calendar-outline', category: 'Festivals' },
+      { id: '10', text: 'Food and culture', icon: 'restaurant-outline', category: 'Culture' },
     ];
   },
 

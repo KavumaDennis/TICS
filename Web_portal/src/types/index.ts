@@ -1,3 +1,19 @@
+export interface OperatorGalleryImage {
+  id: string;
+  url: string;
+  storagePath: string;
+  order: number;
+  isPrimary: boolean;
+  uploadedAt?: any;
+}
+
+export interface OperatorGallery {
+  images: OperatorGalleryImage[];
+  coverImageUrl?: string;
+  imageCount?: number;
+  updatedAt?: any;
+}
+
 export interface OperatorUser {
   uid?: string;
   name: string;
@@ -5,6 +21,8 @@ export interface OperatorUser {
   role: 'operator' | 'admin';
   lodgeName?: string;
   country?: string;
+  operatingCountries?: string[];
+  services?: string[];
   // Optional operator profile fields, editable via OperatorProfilePage and
   // stored on the operator's Firestore record (users/{uid}, synced to operators/{uid}).
   // Optional because registration does not set them and existing records may lack them.
@@ -14,6 +32,15 @@ export interface OperatorUser {
   contactPhone?: string;
   contactEmail?: string;
   availableDrivers?: number;
+  priceFrom?: number;
+  priceCurrency?: string;
+  servicePricing?: Record<string, number>;
+  fleetSize?: number;
+  avgResponseMinutes?: number | null;
+  acceptanceRate?: number | null;
+  completedBookings?: number;
+  completionRate?: number | null;
+  gallery?: OperatorGallery;
   createdAt?: any;
   updatedAt?: any;
 }
@@ -54,6 +81,8 @@ export interface AssignmentDoc {
   tripId: string;
   travelerId: string;
   travelerName?: string;
+  operatorId?: string;
+  operatorName?: string;
   driverId?: string;
   driverName: string;
   driverPhone: string;
@@ -62,7 +91,7 @@ export interface AssignmentDoc {
   eta: string;
   assignedBy: string;
   assignedAt: any;
-  status: 'assigned' | 'en_route' | 'arrived' | 'completed' | 'cancelled' | 'driver_arrived' | 'ride_started' | 'near_destination';
+  status: 'assigned' | 'en_route' | 'driver_en_route' | 'arrived' | 'completed' | 'cancelled' | 'driver_arrived' | 'ride_started' | 'in_progress' | 'near_destination';
   pickupLocation?: string;
   notes?: string;
   phone?: string;
@@ -130,8 +159,17 @@ export interface TravelRequest {
   budgetMax?: number | null;
   currency?: string | null;
   notes?: string;
-  status: 'pending' | 'accepted' | 'confirmed' | 'declined' | 'cancelled';
-  operatorResponse?: { decision: 'accepted' | 'declined'; message?: string | null; respondedAt: any } | null;
+  status: 'pending' | 'accepted' | 'confirmed' | 'completed' | 'declined' | 'cancelled';
+  operatorResponse?: {
+    decision: 'accepted' | 'declined';
+    message?: string | null;
+    proposedPrice?: number | null;
+    currency?: string | null;
+    timeline?: string | null;
+    respondedAt: any;
+  } | null;
+  confirmedAt?: any;
+  completedAt?: any;
   createdAt: any;
   updatedAt?: any;
 }

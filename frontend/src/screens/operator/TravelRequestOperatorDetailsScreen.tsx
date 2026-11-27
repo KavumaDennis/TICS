@@ -28,6 +28,8 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 import { useTripRequestStore } from '@/src/store/tripRequestStore';
 import { FLOW_STEP_STATES, buildFlowSteps } from './flowSteps';
 import type { OperatorDoc } from '@/src/firebase/lastMileTypes';
+import OperatorGallerySection from '@/src/components/operator/OperatorGallerySection';
+import { getOperatorGalleryImages } from '@/src/utils/operatorGallery';
 
 export default function TravelRequestOperatorDetailsScreen() {
   const router = useRouter();
@@ -35,6 +37,9 @@ export default function TravelRequestOperatorDetailsScreen() {
   const { operatorId } = useLocalSearchParams<{ operatorId: string }>();
   const uid = useAuthStore((s) => s.token);
   const storeSetSelectedOperator = useTripRequestStore((s) => s.setSelectedOperator);
+  const draftReady = useTripRequestStore(
+    (s) => !!s.draft.destination.name && !!s.draft.departureDate,
+  );
 
   const [operator, setOperator] = useState<OperatorDoc & { id: string } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -64,6 +69,16 @@ export default function TravelRequestOperatorDetailsScreen() {
               opData = { id: snap.id, ...snap.data() } as OperatorDoc & { id: string };
             }
           } catch {}
+        } else if (!opData.gallery || !opData.gallery.images?.length) {
+          // The canonical profile lives in users; the legacy operators doc may
+          // hold the gallery if the profile was saved before the users mirror.
+          try {
+            const snap = await getDoc(doc(db, 'operators', operatorId));
+            if (snap.exists()) {
+              const legacy = snap.data() as OperatorDoc;
+              if (legacy.gallery) opData.gallery = legacy.gallery;
+            }
+          } catch {}
         }
 
         if (opData) setOperator(opData);
@@ -79,8 +94,14 @@ export default function TravelRequestOperatorDetailsScreen() {
   const handleSendRequest = useCallback(() => {
     if (!operator || !uid) return;
     storeSetSelectedOperator(operator.id);
-    router.push({ pathname: '/operator/request-confirm' } as any);
-  }, [operator, uid, router, storeSetSelectedOperator]);
+    // From the matching flow the traveler has already described the trip;
+    // from the standalone directory they must describe the service first.
+    if (draftReady) {
+      router.push({ pathname: '/operator/request-confirm' } as any);
+    } else {
+      router.push(`/operator/describe-trip?operatorId=${operator.id}` as any);
+    }
+  }, [operator, uid, router, storeSetSelectedOperator, draftReady]);
 
   const handleCall = useCallback((phone: string) => {
     Linking.openURL(`tel:${phone}`).catch(() => {
@@ -96,7 +117,7 @@ export default function TravelRequestOperatorDetailsScreen() {
 
   if (loading) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e', paddingTop: insets.top }}>
+      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e', }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <ActivityIndicator size={32} color="#3B82F6" />
@@ -108,7 +129,7 @@ export default function TravelRequestOperatorDetailsScreen() {
 
   if (error || !operator) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e', paddingTop: insets.top }}>
+      <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <Ionicons name="alert-circle" size={48} color="#EF4444" style={{ marginBottom: 16 }} />
@@ -129,9 +150,10 @@ export default function TravelRequestOperatorDetailsScreen() {
   const phone = operator.phone || operator.contactPhone;
   const email = operator.email || operator.contactEmail;
   const canSend = !!uid;
+  const galleryImages = getOperatorGalleryImages(operator);
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#0a0b1e'}}>
+    <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e'}}>
       <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
       <ScrollView className='p-2'>
         <View style={{ alignItems: 'center', marginBottom: 20 }}>
@@ -154,6 +176,12 @@ export default function TravelRequestOperatorDetailsScreen() {
             </SafeText>
           )}
         </View>
+
+        <OperatorGallerySection
+          images={galleryImages}
+          operatorName={displayName}
+          title="Showcase Your Place"
+        />
 
         <View style={{ marginBottom: 16 }}>
           <SafeText className='px-2' style={{ color: '#A78BFA', fontSize: 10, letterSpacing: 0.8, marginBottom: 8, fontFamily: 'ShareTech_400Regular' }}>
@@ -231,13 +259,11 @@ export default function TravelRequestOperatorDetailsScreen() {
           onPress={handleSendRequest}
           disabled={!canSend}
           style={{
-            backgroundColor: '#3B82F6',
-            paddingVertical: 16,
             alignItems: 'center',
             marginBottom: 24,
             opacity: canSend ? 1 : 0.5,
           }}
-          className='rounded-full'
+          className='rounded-full p-6 bg-tics-amber/30 border border-tics-amber/10'
         >
           <SafeText className='font-sharetech' style={{ color: '#FFF', fontSize: 15, }}>
             Send Travel Request

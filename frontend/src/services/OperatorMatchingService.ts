@@ -31,8 +31,8 @@ import {
   type MatchedOperator,
   type MatchTier,
   type TripDescription,
-} from '@/src/firebase/travelRequestTypes';
-import type { OperatorDoc } from '@/src/firebase/lastMileTypes';
+} from '../firebase/travelRequestTypes';
+import type { OperatorDoc } from '../firebase/lastMileTypes';
 
 /* ── Weights ───────────────────────────────────────────────────────────────── */
 
@@ -77,10 +77,229 @@ const TRIP_TYPE_KEYWORDS: Record<string, string[]> = {
   other: [],
 };
 
+const COUNTRY_CODE_TO_NAME: Record<string, string> = {
+  UG: 'uganda',
+  KE: 'kenya',
+  TZ: 'tanzania',
+  RW: 'rwanda',
+  BI: 'burundi',
+  SS: 'south sudan',
+  CD: 'democratic republic of the congo',
+  ET: 'ethiopia',
+  ZA: 'south africa',
+  NA: 'namibia',
+  BW: 'botswana',
+  ZM: 'zambia',
+  ZW: 'zimbabwe',
+  EG: 'egypt',
+  MA: 'morocco',
+  NG: 'nigeria',
+  GH: 'ghana',
+  AE: 'united arab emirates',
+  QA: 'qatar',
+  SA: 'saudi arabia',
+  TR: 'turkey',
+  GB: 'united kingdom',
+  UK: 'united kingdom',
+  US: 'united states',
+  USA: 'united states',
+  CA: 'canada',
+  FR: 'france',
+  DE: 'germany',
+  IT: 'italy',
+  ES: 'spain',
+  NL: 'netherlands',
+  GR: 'greece',
+  IN: 'india',
+  JP: 'japan',
+  CN: 'china',
+  SG: 'singapore',
+  TH: 'thailand',
+  ID: 'indonesia',
+  AU: 'australia',
+  BR: 'brazil',
+  MX: 'mexico',
+};
+
+const CITY_TO_COUNTRY: Record<string, string> = {
+  kampala: 'uganda',
+  entebbe: 'uganda',
+  jinja: 'uganda',
+  bwindi: 'uganda',
+  murchison: 'uganda',
+  kasese: 'uganda',
+  mbarara: 'uganda',
+  nairobi: 'kenya',
+  mombasa: 'kenya',
+  kisumu: 'kenya',
+  maasai: 'kenya',
+  nakuru: 'kenya',
+  diani: 'kenya',
+  'dar es salaam': 'tanzania',
+  zanzibar: 'tanzania',
+  arusha: 'tanzania',
+  serengeti: 'tanzania',
+  kilimanjaro: 'tanzania',
+  kigali: 'rwanda',
+  musanze: 'rwanda',
+  'addis ababa': 'ethiopia',
+  johannesburg: 'south africa',
+  'cape town': 'south africa',
+  cairo: 'egypt',
+  lagos: 'nigeria',
+  accra: 'ghana',
+  dubai: 'united arab emirates',
+  'abu dhabi': 'united arab emirates',
+  doha: 'qatar',
+  london: 'united kingdom',
+  paris: 'france',
+  'new york': 'united states',
+  tokyo: 'japan',
+  sydney: 'australia',
+};
+
+export interface OperatorFilterCriteria {
+  country?: string | null;
+  countryCode?: string | null;
+  services?: string[];
+  serviceMatchMode?: 'all' | 'any';
+}
+
 /* ── Helpers ───────────────────────────────────────────────────────────────── */
 
 function norm(value?: string | null): string {
   return (value || '').trim().toLowerCase();
+}
+
+export function normalizeCountryName(value?: string | null): string {
+  const cleaned = norm(value);
+  if (!cleaned) return '';
+  const upper = cleaned.toUpperCase();
+  if (COUNTRY_CODE_TO_NAME[upper]) return COUNTRY_CODE_TO_NAME[upper];
+  if (cleaned === 'uae') return 'united arab emirates';
+  return cleaned;
+}
+
+export function inferCountryFromText(text?: string | null): string {
+  const lower = norm(text);
+  if (!lower) return '';
+  const knownCountries = Array.from(new Set(Object.values(COUNTRY_CODE_TO_NAME)));
+  for (const country of knownCountries) {
+    if (lower === country || lower.includes(country)) return country;
+  }
+  for (const [city, country] of Object.entries(CITY_TO_COUNTRY)) {
+    if (lower.includes(city)) return country;
+  }
+  const tokens = lower.toUpperCase().match(/\b[A-Z]{2,3}\b/g) ?? [];
+  for (const tok of tokens) {
+    if (COUNTRY_CODE_TO_NAME[tok]) return COUNTRY_CODE_TO_NAME[tok];
+  }
+  return '';
+}
+
+export function getOperatorOperatingCountries(op: OperatorDoc): string[] {
+  const raw: string[] = [];
+  if (Array.isArray(op.operatingCountries)) raw.push(...op.operatingCountries);
+  if (op.country) raw.push(op.country);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    const cleaned = String(item || '').trim();
+    if (!cleaned) continue;
+    const key = normalizeCountryName(cleaned);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+export function operatorOperatesInCountry(
+  op: OperatorDoc,
+  targetCountry?: string | null,
+  targetCountryCode?: string | null,
+): boolean {
+  const target =
+    normalizeCountryName(targetCountry) ||
+    normalizeCountryName(targetCountryCode) ||
+    inferCountryFromText(targetCountry);
+  if (!target) return true;
+
+  const opCountries = getOperatorOperatingCountries(op).map(normalizeCountryName).filter(Boolean);
+  if (opCountries.length === 0) {
+    // Fall back to inferring from operator's listed location if country fields were never populated
+    const inferred = inferCountryFromText(op.location);
+    return !!inferred && inferred === target;
+  }
+
+  return opCountries.some((c) => c === target || c.includes(target) || target.includes(c));
+}
+
+export function operatorOffersService(op: OperatorDoc, serviceKey: string): boolean {
+  const key = norm(serviceKey);
+  if (!key || key === 'other' || key === 'all') return true;
+
+  const label = norm(TRIP_SERVICES.find((s) => s.key === key)?.label || key);
+  const explicit = Array.isArray(op.services)
+    ? op.services.map(norm).filter(Boolean)
+    : [];
+
+  // Strict matching whenever an operator has declared their services:
+  // only operators who offer the requested service match.
+  if (explicit.length > 0) {
+    return explicit.some(
+      (sv) =>
+        sv === key ||
+        sv === label ||
+        sv.replace(/\s+/g, '_') === key ||
+        sv === key.replace(/_/g, ' '),
+    );
+  }
+
+  // Backward compatibility ONLY for legacy operator records that predate explicit `services`:
+  if ((key === 'transport' || key === 'airport_transfer') && typeof op.availableDrivers === 'number' && op.availableDrivers > 0) {
+    return true;
+  }
+  const text = profileText(op);
+  if (!text) return false;
+  const keywords = SERVICE_KEYWORDS[key] || [];
+  return keywords.some((k) => text.includes(k));
+}
+
+export function operatorOffersServices(
+  op: OperatorDoc,
+  requestedServices: string[],
+  mode: 'all' | 'any' = 'all',
+): boolean {
+  const concrete = requestedServices
+    .map(norm)
+    .filter((s) => !!s && s !== 'other' && s !== 'all');
+  if (concrete.length === 0) return true;
+  if (mode === 'any') {
+    return concrete.some((s) => operatorOffersService(op, s));
+  }
+  return concrete.every((s) => operatorOffersService(op, s));
+}
+
+/**
+ * Centralized strict operator filter used across every retrieval surface
+ * (Trip Matching, Operator Directory, Last-Mile Operator Selection).
+ */
+export function filterOperatorsByCriteria<T extends OperatorDoc>(
+  operators: T[],
+  criteria: OperatorFilterCriteria = {},
+): T[] {
+  const { country, countryCode, services = [], serviceMatchMode = 'all' } = criteria;
+  return operators.filter((op) => {
+    if (op.active === false) return false;
+    if ((country || countryCode) && !operatorOperatesInCountry(op, country, countryCode)) {
+      return false;
+    }
+    if (services.length > 0 && !operatorOffersServices(op, services, serviceMatchMode)) {
+      return false;
+    }
+    return true;
+  });
 }
 
 function clamp01(n: number): number {
@@ -90,7 +309,14 @@ function clamp01(n: number): number {
 
 /** Optional profile text blocks (only real fields are scanned). */
 function profileText(op: OperatorDoc): string {
-  return [op.name, op.lodgeName, op.description, op.location, op.country]
+  return [
+    op.name,
+    op.lodgeName,
+    op.description,
+    op.location,
+    op.country,
+    ...(op.operatingCountries ?? []),
+  ]
     .map(norm)
     .filter(Boolean)
     .join(' · ');
@@ -106,95 +332,64 @@ interface Factor {
 /* ── Factor 1 — destination / service-area compatibility (0.30) ───────────── */
 
 function scoreDestination(op: OperatorDoc, trip: TripDescription): Factor {
-  const destCountry = norm(trip.destination.country);
-  const destCode = norm(trip.destination.countryCode).toUpperCase();
-  const opCountry = norm(op.country);
-  const opLocation = norm(op.location);
+  const destCountry =
+    normalizeCountryName(trip.destination.country) ||
+    normalizeCountryName(trip.destination.countryCode) ||
+    inferCountryFromText(trip.destination.name);
+  const opCountries = getOperatorOperatingCountries(op);
 
-  // Nothing to compare against on either side → neutral.
-  if (!destCountry && !destCode) {
+  if (!destCountry) {
     return { value: NEUTRAL, known: false, caveat: 'Destination country unknown — service area not compared.' };
   }
-  if (!opCountry && !opLocation) {
+  if (opCountries.length === 0 && !op.location) {
     return { value: NEUTRAL, known: false, caveat: 'Service area not listed by this operator.' };
   }
 
-  const countryMatch =
-    (!!opCountry && !!destCountry && opCountry === destCountry) ||
-    (!!opCountry && !!destCode && opCountry === destCode) ||
-    (!!opCountry && !!destCountry && (opCountry.includes(destCountry) || destCountry.includes(opCountry))) ||
-    (!!opLocation && !!destCountry && opLocation.includes(destCountry));
-
-  if (countryMatch) {
+  if (operatorOperatesInCountry(op, trip.destination.country || destCountry, trip.destination.countryCode)) {
+    const labelCountry = trip.destination.country || destCountry.replace(/\b\w/g, (c) => c.toUpperCase());
     return {
       value: 1,
       known: true,
-      reason: `Operates in ${trip.destination.country || trip.destination.name}`,
+      reason: `Operates in ${labelCountry}`,
     };
   }
 
-  // Explicit, contradicting data → low score (but never excluded).
   return {
     value: 0,
     known: true,
-    caveat: `Listed service area (${op.country || op.location}) differs from your destination.`,
+    caveat: `Operates in ${opCountries.join(', ') || op.location} (differs from destination).`,
   };
 }
 
 /* ── Factor 2 — required services (0.25) ──────────────────────────────────── */
 
 function scoreServices(op: OperatorDoc, trip: TripDescription): Factor {
-  const requested = trip.services.filter((s) => s !== 'other' || trip.otherServiceDetails.trim());
+  const requested = trip.services.filter((s) => s !== 'other');
   if (!requested.length) {
     return { value: NEUTRAL, known: false };
   }
 
-  const text = profileText(op);
-  // No profile text at all → nothing to evaluate → neutral (not a penalty).
-  if (!text) {
-    return { value: NEUTRAL, known: false, caveat: 'Profile has no service details yet.' };
-  }
-
-  const explicit = Array.isArray(op.services)
-    ? op.services.map(norm)
-    : [];
-
   let hits = 0;
-  const mentioned: string[] = [];
+  const matchedLabels: string[] = [];
+  const missingLabels: string[] = [];
 
   for (const service of requested) {
     const label = TRIP_SERVICES.find((s) => s.key === service)?.label || service;
-    let hit = explicit.some((sv) => sv === service || sv === norm(label));
-
-    if (!hit && service === 'transport' && typeof op.availableDrivers === 'number' && op.availableDrivers > 0) {
-      hit = true;
-    }
-    if (!hit) {
-      const keywords = SERVICE_KEYWORDS[service] || [];
-      hit = keywords.some((k) => text.includes(k));
-    }
-    if (hit) {
+    if (operatorOffersService(op, service)) {
       hits += 1;
-      mentioned.push(label);
+      matchedLabels.push(label);
+    } else {
+      missingLabels.push(label);
     }
   }
 
-  const driversNote =
-    typeof op.availableDrivers === 'number' && op.availableDrivers > 0 && requested.includes('transport')
-      ? `Lists ${op.availableDrivers} driver${op.availableDrivers === 1 ? '' : 's'} for transport`
-      : null;
-
-  const serviceLabel = (key: string) => TRIP_SERVICES.find((rs) => rs.key === key)?.label || key;
-
-  const reason = mentioned.length
-    ? driversNote && requested.includes('transport')
-      ? `${driversNote}; profile mentions ${mentioned.filter((m) => m !== 'Transport').slice(0, 2).join(', ') || mentioned[0]}`
-      : `Profile mentions ${mentioned.slice(0, 3).join(', ')}`
+  const hasExplicitServices = Array.isArray(op.services) && op.services.length > 0;
+  const reason = matchedLabels.length
+    ? `${hasExplicitServices ? 'Offers' : 'Supports'}: ${matchedLabels.slice(0, 3).join(', ')}${matchedLabels.length > 3 ? ` +${matchedLabels.length - 3}` : ''}`
     : undefined;
 
-  const missing = requested.filter((s) => !mentioned.includes(serviceLabel(s)));
-  const caveat = missing.length
-    ? `No profile mention of: ${missing.map(serviceLabel).join(', ')}`
+  const caveat = missingLabels.length
+    ? `Does not list: ${missingLabels.join(', ')}`
     : undefined;
 
   return {
@@ -249,31 +444,82 @@ function scoreRating(op: OperatorDoc): Factor {
  * record ever carries `priceFrom`, the comparison activates automatically.
  * ───────────────────────────────────────────────────────────────────────────── */
 
+function resolveOperatorStartingPrice(op: OperatorDoc, trip: TripDescription): number | null {
+  const pricing = op.servicePricing;
+  if (pricing && typeof pricing === 'object') {
+    const requested = trip.services.filter((s) => s !== 'other');
+    let sum = 0;
+    let hits = 0;
+    for (const s of requested) {
+      const val = Number(pricing[s]);
+      if (Number.isFinite(val) && val > 0) {
+        sum += val;
+        hits++;
+      }
+    }
+    if (hits > 0) return sum;
+  }
+  return typeof op.priceFrom === 'number' && op.priceFrom > 0 ? op.priceFrom : null;
+}
+
 function scoreBudget(op: OperatorDoc, trip: TripDescription): Factor {
-  const priceFrom = (op as any).priceFrom;
+  const priceFrom = resolveOperatorStartingPrice(op, trip);
+  const currency = op.priceCurrency || trip.currency || 'USD';
   const hasBudget = trip.budgetMin !== null || trip.budgetMax !== null;
 
-  if (typeof priceFrom !== 'number' || !hasBudget) {
+  if (priceFrom == null || !hasBudget) {
     return {
       value: NEUTRAL,
       known: false,
+      reason: priceFrom != null ? `Rates from ${currency} ${priceFrom}/day` : undefined,
       caveat: hasBudget ? 'Operator has not published pricing.' : undefined,
     };
   }
   if (trip.budgetMax !== null && priceFrom > trip.budgetMax) {
-    return { value: 0, known: true, caveat: 'Starts above your maximum budget.' };
+    return { value: 0.15, known: true, caveat: `Rates from ${currency} ${priceFrom} exceed your max budget.` };
   }
   if (trip.budgetMin !== null && priceFrom < trip.budgetMin) {
-    return { value: 0.5, known: true, caveat: 'Starts below your minimum budget.' };
+    return { value: 0.75, known: true, reason: `Budget-friendly (from ${currency} ${priceFrom}/day)` };
   }
-  return { value: 1, known: true, reason: 'Pricing fits your budget' };
+  return { value: 1, known: true, reason: `Pricing fits your budget (from ${currency} ${priceFrom}/day)` };
 }
 
-/* ── Factor 6 — availability (0.05): no availability data exists ──────────── */
+/* ── Factor 6 — responsiveness & reliability (0.05) ────────────────────────── */
 
-function scoreAvailability(): Factor {
-  // No operator carries availability data, so nobody is ever labelled
-  // "available" — the caveat is surfaced instead.
+function scoreAvailability(op: OperatorDoc): Factor {
+  const responseMins =
+    typeof op.avgResponseMinutes === 'number' && op.avgResponseMinutes > 0
+      ? Math.round(op.avgResponseMinutes)
+      : null;
+  const completed =
+    typeof op.completedBookings === 'number' && op.completedBookings > 0
+      ? op.completedBookings
+      : 0;
+
+  if (responseMins != null || completed > 0) {
+    let score = 0.65;
+    if (responseMins != null) {
+      if (responseMins <= 30) score += 0.25;
+      else if (responseMins <= 120) score += 0.15;
+      else if (responseMins > 720) score -= 0.15;
+    }
+    if (completed >= 5) score += 0.1;
+
+    const parts: string[] = [];
+    if (responseMins != null) {
+      parts.push(responseMins < 60 ? `Replies in ~${responseMins}m` : `Replies in ~${Math.round(responseMins / 60)}h`);
+    }
+    if (completed > 0) {
+      parts.push(`${completed} completed booking${completed === 1 ? '' : 's'}`);
+    }
+    return {
+      value: clamp01(score),
+      known: true,
+      reason: parts.join(' · '),
+    };
+  }
+
+  // No platform execution history yet — stay neutral and honest.
   return { value: NEUTRAL, known: false, caveat: 'Availability for your dates not confirmed yet.' };
 }
 
@@ -297,16 +543,29 @@ function tierFor(score: number): MatchTier {
 }
 
 /**
- * Rank operators against a trip description.
- * Pure, deterministic, and tolerant of incomplete/legacy operator records.
+ * Strictly filter and rank operators against a trip description.
+ * - Filters strictly by operating country when destination country is known.
+ * - Filters strictly by requested services so only operators offering the
+ *   required services are returned.
  */
 export function rankOperators(
   operators: (OperatorDoc & { id: string })[],
   trip: TripDescription,
 ): MatchedOperator[] {
-  const ranked = operators
-    // Inactive operators are hidden (same rule as OperatorService.fetchOperators).
-    .filter((op) => op.active !== false)
+  const targetCountry =
+    trip.destination.country ||
+    inferCountryFromText(trip.destination.name) ||
+    undefined;
+  const requestedServices = trip.services.filter((s) => s !== 'other');
+
+  const eligible = filterOperatorsByCriteria(operators, {
+    country: targetCountry,
+    countryCode: trip.destination.countryCode,
+    services: requestedServices,
+    serviceMatchMode: 'all',
+  });
+
+  const ranked = eligible
     .map((op) => {
       const factors: Record<string, Factor> = {
         destination: scoreDestination(op, trip),
@@ -314,7 +573,7 @@ export function rankOperators(
         tripType: scoreTripType(op, trip),
         rating: scoreRating(op),
         budget: scoreBudget(op, trip),
-        availability: scoreAvailability(),
+        availability: scoreAvailability(op),
         verification: scoreVerification(op),
       };
 
@@ -326,7 +585,7 @@ export function rankOperators(
       const reasons = Object.values(factors)
         .map((f) => f.reason)
         .filter((r): r is string => !!r)
-        .slice(0, 4);
+        .slice(0, 6);
 
       const caveats = Object.values(factors)
         .map((f) => f.caveat)

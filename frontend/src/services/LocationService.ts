@@ -20,7 +20,7 @@ export interface TravelerLocation {
 
 type LocationCallback = (loc: TravelerLocation) => void;
 
-let _sub: Location.LocationSubscription | null = null;
+let _sub: Promise<Location.LocationSubscription> | null = null;
 let _watchId: number | null = null; // fallback for web
 
 /**
@@ -33,7 +33,7 @@ export async function requestLocationPermission(): Promise<boolean> {
   if (status !== 'granted') {
     Alert.alert(
       'Location Permission Needed',
-      'Ride tracking requires access to your location to show your live position on the map. Please enable it in Settings.',
+      'TICS uses your location to show your live position to your operator while the app is open. Please enable it in Settings.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Open Settings', onPress: () => Linking.openSettings() },
@@ -70,7 +70,7 @@ export function startWatchingLocation(
   const timeInterval = options?.timeInterval ?? 3000;
   const distanceInterval = options?.distanceInterval ?? 5;
 
-  _sub = Location.watchPositionAsync(
+  const pending = Location.watchPositionAsync(
     {
       accuracy,
       timeInterval,
@@ -88,7 +88,10 @@ export function startWatchingLocation(
         timestamp: loc.timestamp ?? Date.now(),
       });
     },
-  ).catch((err) => {
+  );
+
+  _sub = pending;
+  pending.catch((err) => {
     console.warn('[LocationService] watchPositionAsync error:', err);
   });
 }

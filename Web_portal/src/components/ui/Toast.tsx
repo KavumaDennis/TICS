@@ -69,9 +69,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 key={item.id}
                 role={tone === 'danger' ? 'alert' : 'status'}
                 aria-live={tone === 'danger' ? 'assertive' : 'polite'}
-                className={`pointer-events-auto flex items-start gap-3 rounded-xl border ${ring} bg-navy-800/95 p-3.5 shadow-raised backdrop-blur-xl animate-slide-in-right`}
+                className={`pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-2xl border ${ring} bg-navy-800/95 p-3.5 shadow-float backdrop-blur-2xl animate-pill-pop`}
               >
-                <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconColor}`} />
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.05]">
+                  <Icon className={`h-3.5 w-3.5 ${iconColor}`} />
+                </span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-ink">{item.title}</p>
                   {item.description && (
@@ -82,10 +84,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   type="button"
                   onClick={() => dismiss(item.id)}
                   aria-label="Dismiss notification"
-                  className="rounded-md p-1 text-ink-subtle transition-colors hover:text-ink"
+                  className="rounded-full p-1 text-ink-subtle transition-colors hover:bg-white/[0.07] hover:text-ink active:scale-90"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
+                <span
+                  aria-hidden="true"
+                  className={`absolute inset-x-0 bottom-0 h-[2px] origin-left animate-toast-progress ${
+                    tone === 'danger'
+                      ? 'bg-danger-400/70'
+                      : tone === 'success'
+                        ? 'bg-success-400/70'
+                        : 'bg-brand-400/70'
+                  }`}
+                />
               </div>
             );
           })}

@@ -82,9 +82,9 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       {
         path: '/travel-requests',
-        label: 'Travel Requests',
+        label: 'Requests & Bookings',
         icon: Mail,
-        description: 'Traveler trip briefs to accept or decline',
+        description: 'Standalone and trip-linked requests to quote and complete',
       },
       {
         path: '/recovery',

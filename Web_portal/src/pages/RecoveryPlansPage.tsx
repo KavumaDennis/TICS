@@ -29,6 +29,7 @@ import FilterTabs from '../components/ui/FilterTabs';
 import Modal from '../components/ui/Modal';
 import { CardGridSkeleton } from '../components/ui/Skeleton';
 import { useToast } from '../components/ui/Toast';
+import { AnimatedNumber, SegmentedMeter } from '../components/ui/MotionPrimitives';
 
 const SEVERITY_BADGE: Record<string, string> = {
   critical: 'badge-red',
@@ -246,6 +247,27 @@ export default function RecoveryPlansPage() {
         />
       ) : (
         <>
+          <SegmentedMeter
+            eyebrow="Recovery queue"
+            headline={
+              assistanceCount > 0 ? (
+                <>
+                  <AnimatedNumber value={assistanceCount} className="font-data text-accent-400" /> requesting operator help
+                </>
+              ) : (
+                <>No urgent assistance escalations</>
+              )
+            }
+            activeSegmentId={filter === 'all' ? null : filter}
+            segments={[
+              { id: 'assistance', label: 'Needs help', count: counts.assistance, color: 'bg-accent-400', onClick: () => setFilter('assistance') },
+              { id: 'active', label: 'Active', count: counts.active, color: 'bg-warning-400', onClick: () => setFilter('active') },
+              { id: 'closed', label: 'Closed', count: counts.closed, color: 'bg-success-400', onClick: () => setFilter('closed') },
+            ]}
+            actionLabel={filter === 'assistance' ? 'Show all' : 'Review assistance first'}
+            onAction={() => setFilter(filter === 'assistance' ? 'all' : 'assistance')}
+          />
+
           <FilterTabs
             options={FILTERS.map(({ key, label }) => ({ value: key, label, count: counts[key] }))}
             value={filter}
@@ -266,7 +288,7 @@ export default function RecoveryPlansPage() {
             />
           ) : (
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-              {visiblePlans.map((plan) => {
+              {visiblePlans.map((plan, cardIndex) => {
                 const doneCount = plan.actions.filter((a) => a.completed).length;
                 const progress = plan.actions.length ? Math.round((doneCount / plan.actions.length) * 100) : 0;
                 const needsAssist = plan.status === 'assistance_requested';
@@ -275,7 +297,8 @@ export default function RecoveryPlansPage() {
                 return (
                   <article
                     key={plan.tripId}
-                    className={`card overflow-hidden border-l-2 p-4 ${
+                    style={{ animationDelay: `${Math.min(cardIndex, 10) * 45}ms` }}
+                    className={`card-hover overflow-hidden border-l-2 p-4 animate-cascade-in ${
                       SEVERITY_ACCENT[plan.disruption.severity] ?? 'border-l-white/20'
                     } ${needsAssist ? 'ring-1 ring-inset ring-accent-500/30' : ''}`}
                   >

@@ -21,14 +21,9 @@ import {
 
 let passed = 0;
 const results: string[] = [];
-function check(name: string, fn: () => void) {
-  try {
-    fn();
-    passed++;
-    results.push(`PASS  ${name}`);
-  } catch (err: any) {
-    results.push(`FAIL  ${name}\n      ${err.message}`);
-  }
+const queue: Array<{ name: string; fn: () => void | Promise<void> }> = [];
+function check(name: string, fn: () => void | Promise<void>) {
+  queue.push({ name, fn });
 }
 
 const futureISO = (minutes: number) => new Date(Date.now() + minutes * 60000).toISOString();
@@ -361,6 +356,17 @@ check('weather riskScore 7 → warning weather_severe', () => {
   assert.equal(ev.severity, 'warning');
 });
 
-console.log(results.join('\n'));
-console.log(`\n${passed} passed, ${results.length - passed} failed`);
-process.exit(results.length === passed ? 0 : 1);
+(async () => {
+  for (const { name, fn } of queue) {
+    try {
+      await fn();
+      passed++;
+      results.push(`PASS  ${name}`);
+    } catch (err: any) {
+      results.push(`FAIL  ${name}\n      ${err?.message ?? String(err)}`);
+    }
+  }
+  console.log(results.join('\n'));
+  console.log(`\n${passed} passed, ${results.length - passed} failed`);
+  process.exit(results.length === passed ? 0 : 1);
+})();

@@ -14,9 +14,16 @@ import { Platform } from 'react-native';
 import {
   getAuth,
   initializeAuth,
-  getReactNativePersistence,
   Auth,
 } from 'firebase/auth';
+import * as firebaseAuth from 'firebase/auth';
+
+// Firebase ships `getReactNativePersistence` for React Native builds, but the
+// web type declarations do not surface it. Resolve it at runtime instead of
+// forcing a non-RN persistence path.
+const getReactNativePersistence = (firebaseAuth as any).getReactNativePersistence as
+  | ((storage: typeof AsyncStorage) => any)
+  | undefined;
 import {
   getFirestore,
 } from 'firebase/firestore';
@@ -26,8 +33,19 @@ import {
 import {
   getStorage,
 } from 'firebase/storage';
+import {
+  getDatabase,
+} from 'firebase/database';
 
 // ─── Firebase project config (injected at build time via Expo env vars) ───────
+
+// Realtime Database URL. Set EXPO_PUBLIC_FIREBASE_DATABASE_URL for projects
+// outside the default US region; otherwise the conventional US URL is used.
+const databaseURL =
+  process.env.EXPO_PUBLIC_FIREBASE_DATABASE_URL ||
+  (process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID
+    ? `https://${process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID}-default-rtdb.firebaseio.com`
+    : undefined);
 
 const firebaseConfig = {
   apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
@@ -36,13 +54,8 @@ const firebaseConfig = {
   storageBucket: process.env.EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
+  databaseURL,
 } as const;
-
-console.log("Firebase config:", {
-  apiKey: process.env.EXPO_PUBLIC_FIREBASE_API_KEY,
-  projectId: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
-  appId: process.env.EXPO_PUBLIC_FIREBASE_APP_ID,
-});
 
 // ─── Guard: ensure all required config values are present ─────────────────────
 
@@ -75,7 +88,6 @@ export function getFirebaseApp(): FirebaseApp {
   }
 
   assertFirebaseConfig();
-  console.log("Firebase Config", firebaseConfig);
   _app = initializeApp(firebaseConfig as any);
   return _app;
 }
@@ -95,9 +107,9 @@ function buildAuth(): Auth {
   }
 
   try {
-    _auth = initializeAuth(app, {
-      persistence: getReactNativePersistence(AsyncStorage),
-    });
+    const persistence = getReactNativePersistence?.(AsyncStorage);
+    if (!persistence) throw new Error('React Native persistence unavailable');
+    _auth = initializeAuth(app, { persistence });
   } catch {
     // initializeAuth throws if persistence setup fails (e.g. in production
     // builds where async-storage is tree-shaken). Fall back to getAuth()
@@ -136,4 +148,12 @@ export function getFirebaseFunctions() {
  */
 export function getFirebaseStorage() {
   return getStorage(getFirebaseApp());
+}
+
+/**
+ * Returns a Realtime Database instance used for live presence.
+ * Location data stays in Firestore; RTDB holds only online/background state.
+ */
+export function getFirebaseDatabase() {
+  return getDatabase(getFirebaseApp());
 }

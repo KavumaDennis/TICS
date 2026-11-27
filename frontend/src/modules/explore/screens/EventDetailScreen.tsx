@@ -1,60 +1,30 @@
 /**
  * EventDetailScreen.tsx
  * ─────────────────────────────────────────────────────────────────────────────
- * Complete event detail screen with hero image, venue, map, coordinates,
- * weather, hotels nearby, transportation, airport, travel tips, event schedule,
- * ticket information, nearby attractions, AI recommendations, and Coordinate
- * Journey CTA.
+ * Event detail screen in consistent TICS dark theme:
+ *  - Wired header Bookmark (useSaveStore) & Share buttons
+ *  - Dark-theme loading & error states (no white flashes)
+ *  - No fabricated transport/trending claims or decorative emojis
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useCallback, useState } from 'react';
-import {
-  View,
-  Text,
-  ScrollView,
-  TouchableOpacity,
-  Dimensions,
-  Linking,
-} from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { View, ScrollView, TouchableOpacity, Linking, Share } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useExploreAnalytics } from '@/src/modules/explore/hooks/useExploreAnalytics';
 import { ExploreService } from '@/src/modules/explore/services';
 import { EventCache } from '@/src/modules/explore/services/discovery/EventCache';
 import { ExploreScreenSkeleton } from '@/src/modules/explore/components/LoadingSkeleton';
 import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
+import { resolveCountryCode } from '@/src/utils/countryCodes';
 import type { Event, Destination } from '@/src/modules/explore/types';
-// import { Text } from '@/src/components/responsive/Text';
-
-/* ── Simple country name → ISO code mapping for events ───────────────────── */
-const COUNTRY_CODE_MAP: Record<string, string> = {
-  uganda: 'UG', kenya: 'KE', tanzania: 'TZ', rwanda: 'RW', burundi: 'BI',
-  'south sudan': 'SS', ethiopia: 'ET', somalia: 'SO', djibouti: 'DJ', eritrea: 'ER',
-  nigeria: 'NG', ghana: 'GH', 'ivory coast': 'CI', senegal: 'SN', mali: 'ML',
-  'south africa': 'ZA', namibia: 'NA', botswana: 'BW', zimbabwe: 'ZW', mozambique: 'MZ',
-  zambia: 'ZM', malawi: 'MW', angola: 'AO',
-  morocco: 'MA', algeria: 'DZ', tunisia: 'TN', egypt: 'EG', libya: 'LY',
-  france: 'FR', 'united kingdom': 'GB', germany: 'DE', italy: 'IT', spain: 'ES',
-  'united states': 'US', canada: 'CA', mexico: 'MX', brazil: 'BR', argentina: 'AR',
-  china: 'CN', japan: 'JP', india: 'IN', australia: 'AU', 'new zealand': 'NZ',
-  'united arab emirates': 'AE', 'saudi arabia': 'SA', turkey: 'TR', russia: 'RU',
-  singapore: 'SG', indonesia: 'ID', thailand: 'TH', vietnam: 'VN', malaysia: 'MY',
-  philippines: 'PH', 'south korea': 'KR',
-  'dr congo': 'CD', congo: 'CG', cameroon: 'CM', gabon: 'GA',
-};
-
-function resolveCountryCode(country: string): string {
-  if (!country) return '';
-  const key = country.toLowerCase().trim();
-  if (COUNTRY_CODE_MAP[key]) return COUNTRY_CODE_MAP[key];
-  // Try partial match
-  for (const [name, code] of Object.entries(COUNTRY_CODE_MAP)) {
-    if (key.includes(name) || name.includes(key)) return code;
-  }
-  return country.toUpperCase().slice(0, 2); // fallback: use first 2 chars
-}
-
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
+import { SafeText } from '@/src/components/responsive/SafeText';
+import { useSaveStore } from '@/src/store/saveStore';
+import { useTripStore } from '@/src/store/tripStore';
+import { useAuthStore } from '@/src/store/useAuthStore';
+import { useAlertModal } from '@/src/components/AlertModal';
+import { ScreenHeader, StateView, StatusBadge } from '@/src/components/ui/TicsPrimitives';
 
 interface EventDetailScreenProps {
   eventId: string;
@@ -67,16 +37,16 @@ export function EventDetailScreen({
   onCoordinateJourney,
   onBack,
 }: EventDetailScreenProps) {
+  const insets = useSafeAreaInsets();
   const [event, setEvent] = useState<Event | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const analytics = useExploreAnalytics();
+  const uid = useAuthStore((s) => s.token);
+  const { isSaved, toggleSave } = useSaveStore();
+  const { modal: alertModal, showAlert } = useAlertModal();
 
-  React.useEffect(() => {
-    loadEvent();
-  }, [eventId]);
-
-  const loadEvent = async () => {
+  const loadEvent = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -87,7 +57,7 @@ export function EventDetailScreen({
         setLoading(false);
         return;
       }
-      
+
       const result = await ExploreService.getEventById(eventId);
       if (result.data) {
         setEvent(result.data);
@@ -101,20 +71,62 @@ export function EventDetailScreen({
     } finally {
       setLoading(false);
     }
-  };
+  }, [eventId, analytics]);
+
+  useEffect(() => {
+    void loadEvent();
+  }, [loadEvent]);
+
+  const saved = event ? isSaved(event.id) : false;
+
+  const handleToggleSave = useCallback(async () => {
+    if (!event) return;
+    if (!uid) {
+      showAlert('Sign in required', 'Sign in to save events for later.', [{ text: 'OK', style: 'primary' }]);
+      return;
+    }
+    try {
+      await toggleSave({
+        itemId: event.id,
+        itemType: 'recommendation',
+        tripId: useTripStore.getState().activeTripId ?? 'explore',
+        data: {
+          title: event.title,
+          message: event.shortDescription || event.description || '',
+          city: event.city || '',
+          country: event.country || '',
+          eventId: event.id,
+        },
+      });
+    } catch {
+      showAlert('Could not save', 'Failed to update saved status.', [{ text: 'OK', style: 'primary' }]);
+    }
+  }, [event, uid, toggleSave, showAlert]);
+
+  const handleShare = useCallback(async () => {
+    if (!event) return;
+    const message = [
+      event.title,
+      [event.venue?.name, event.city, event.country].filter(Boolean).join(', '),
+      event.startDate ? new Date(event.startDate).toLocaleDateString() : '',
+      'Shared via TICS',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    await Share.share({ title: event.title, message }).catch(() => undefined);
+  }, [event]);
 
   const handleCoordinateJourney = useCallback(() => {
     if (!event) return;
     analytics.trackCoordinateJourney(event.id, event.title);
-    // Use the venue/city as the destination name (not the event title, which can be very long)
     const destinationName = event.venue?.name || event.city || event.country || 'Event Location';
     const dest: Destination = {
       id: event.destinationId || event.id,
       name: destinationName,
       slug: event.slug || '',
-      description: `🎪 ${event.title}\n\n${event.description || event.shortDescription || ''}`,
+      description: `${event.title}\n\n${event.description || event.shortDescription || ''}`.trim(),
       country: event.country || '',
-      countryCode: event.country ? resolveCountryCode(event.country) : '',
+      countryCode: resolveCountryCode(undefined, event.country || '') || '',
       city: event.city || '',
       coordinates: event.coordinates || event.venue?.coordinates || { lat: 0, lng: 0 },
       images: event.images || [],
@@ -150,13 +162,8 @@ export function EventDetailScreen({
 
   if (loading && !event) {
     return (
-      <View className="flex-1 bg-white">
-        <View className="absolute top-0 left-0 right-0 z-10 flex-row justify-between px-4 py-2">
-          <TouchableOpacity onPress={onBack} className="w-10 h-10 justify-center items-center rounded-full bg-black/30">
-            <Ionicons name="arrow-back" size={24} color="#FFF" />
-          </TouchableOpacity>
-          <View className="w-10" />
-        </View>
+      <View className="flex-1 bg-[#0a0b1e]">
+        <ScreenHeader title="Event Details" onBack={onBack} />
         <ExploreScreenSkeleton />
       </View>
     );
@@ -164,209 +171,188 @@ export function EventDetailScreen({
 
   if (error || !event) {
     return (
-      <View className="flex-1 bg-white">
-        <View className="absolute top-0 left-0 right-0 z-10 flex-row justify-between px-4 py-2">
-          <TouchableOpacity onPress={onBack} className="w-10 h-10 justify-center items-center rounded-full bg-black/30">
-            <Ionicons name="arrow-back" size={24} color="#FFF" />
-          </TouchableOpacity>
-          <Text className="text-lg font-bold text-white">Event</Text>
-          <View className="w-10" />
-        </View>
-        <View className="flex-1 justify-center items-center p-8">
-          <Text className="text-lg font-semibold text-gray-400 mb-4">{error}</Text>
-          <TouchableOpacity className="bg-[#0984E3] rounded-xl px-8 py-3" onPress={loadEvent}>
-            <Text className="text-white font-semibold">Try Again</Text>
-          </TouchableOpacity>
-        </View>
+      <View className="flex-1 bg-[#0a0b1e]">
+        <ScreenHeader title="Event Details" onBack={onBack} />
+        <StateView
+          variant="error"
+          icon="calendar-outline"
+          title="Event unavailable"
+          message={error || 'This event could not be loaded.'}
+          actionLabel="Try Again"
+          onAction={loadEvent}
+          secondaryLabel="Go Back"
+          onSecondaryAction={onBack}
+        />
       </View>
     );
   }
 
   return (
-    <View className="flex-1 bg-[#0a0b1e] p-1">
-      <View className="absolute top-1 left-1 right-1 z-10 flex-row justify-between p-2 bg-tics-amber/50 border border-white/30 rounded-full">
-        <TouchableOpacity onPress={onBack} className="w-12 h-12 justify-center items-center rounded-full bg-tics-amber/50 border border-white/30">
-          <Ionicons name="chevron-back" size={24} color="#FFF" />
+    <View className="flex-1 bg-[#0a0b1e]">
+      <View
+        style={{ top: Math.max(insets.top, 8) }}
+        className="absolute left-2 right-2 z-10 flex-row justify-between items-center p-2 bg-[#0a0b1e]/75 border border-white/15 rounded-full"
+      >
+        <TouchableOpacity
+          onPress={onBack}
+          accessibilityLabel="Go back"
+          className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/40 border border-white/20"
+        >
+          <Ionicons name="chevron-back" size={22} color="#F8FAFC" />
         </TouchableOpacity>
         <View className="flex-row gap-2">
-          <TouchableOpacity className="w-12 h-12 justify-center items-center rounded-full bg-tics-amber/50 border border-white/30">
-            <Ionicons name="bookmark-outline" size={22} color="#FFF" />
+          <TouchableOpacity
+            onPress={handleToggleSave}
+            accessibilityLabel={saved ? 'Remove saved event' : 'Save event'}
+            className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/40 border border-white/20"
+          >
+            <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={20} color={saved ? '#22C55E' : '#F8FAFC'} />
           </TouchableOpacity>
-          <TouchableOpacity className="w-12 h-12 justify-center items-center rounded-full bg-tics-amber/50 border border-white/30">
-            <Ionicons name="share-outline" size={22} color="#FFF" />
+          <TouchableOpacity
+            onPress={handleShare}
+            accessibilityLabel="Share event"
+            className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/40 border border-white/20"
+          >
+            <Ionicons name="share-social-outline" size={20} color="#F8FAFC" />
           </TouchableOpacity>
         </View>
       </View>
 
-      <ScrollView showsVerticalScrollIndicator={false}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingTop: Math.max(insets.top, 8), paddingHorizontal: 10, paddingBottom: 32 }}
+      >
         <FallbackImage
           uri={event.images?.[0]?.url || null}
           className="w-full h-64 rounded-3xl"
           resizeMode="cover"
         />
 
-        <View className="px-1 mt-5">
-          <Text className="text-2xl text-tics-text font-sharetech mb-2">{event.title}</Text>
-          <View className="self-start bg-[#6C5CE7] rounded-full px-3 py-1 mb-3">
-            <Text className="text-white text-xs font-semibold">{event.category}</Text>
+        <View className="mt-4">
+          <View className="flex-row items-center gap-2 mb-2">
+            {event.category ? <StatusBadge label={event.category.toUpperCase()} tone="accent" /> : null}
+            {event.trending && <StatusBadge label="TRENDING" tone="warning" icon="flame-outline" />}
           </View>
-          <Text className="text-base text-tics-muted font-sharetech leading-6">{event.description}</Text>
+          <SafeText className="text-2xl text-tics-text font-sharetech mb-2">{event.title}</SafeText>
+          {event.description ? (
+            <SafeText allowUnlimited className="text-sm text-tics-muted font-sharetech leading-6">
+              {event.description}
+            </SafeText>
+          ) : null}
         </View>
 
-        <View className="px-1">
-          <Text className="text-lg text-tics-text font-sharetech mb-3">Date & Time</Text>
-          <View className="flex-row items-center gap-3">
-            <View className="w-10 h-10 rounded-full bg-[#0984E3]/20 border border-tics-amber/25 justify-center items-center">
-              <Ionicons name="calendar-outline" size={20} color="#0984E3" />
-            </View>
-            <Text className="text-base text-tics-muted font-sharetech flex-1">
-              {new Date(event.startDate).toLocaleDateString('en-US', {
-                weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'
-              })}
-              {event.endDate && ` - ${new Date(event.endDate).toLocaleDateString('en-US', {
-                weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'
-              })}`}
-            </Text>
-          </View>
-        </View>
-
-        {event.venue && (
-          <View className="px-1 mt-6">
-            <Text className="text-lg text-tics-text font-sharetech mb-3">Venue</Text>
-            <View className="flex-row bg-tics-amber/25 border border-tics-amber/10 rounded-3xl p-4 gap-3 items-center">
-              <View className="w-10 h-10 rounded-full bg-[#6C5CE7]/20 border border-tics-amber/30 justify-center items-center">
-                <Ionicons name="location-outline" size={20} color="#fff" />
+        {/* Date & Time */}
+        <View className="mt-5">
+          <SafeText className="text-base text-tics-text font-sharetech mb-2">Date & Schedule</SafeText>
+          <View className="bg-white/[0.05] border border-white/10 rounded-2xl p-4 gap-3">
+            <View className="flex-row items-center gap-3">
+              <View className="w-9 h-9 rounded-full bg-tics-blue/15 justify-center items-center">
+                <Ionicons name="calendar-outline" size={18} color="#60A5FA" />
               </View>
-              <View className="flex-1">
-                <Text className="text-base font-semibold text-tics-text font-sharetech">{event.venue.name}</Text>
-                <Text className="text-sm text-tics-muted font-sharetech mt-1">{event.venue.address}</Text>
-              </View>
-            </View>
-            {event.venue.coordinates && (
-              <TouchableOpacity
-                className="flex-row bg-white rounded-full py-6 justify-center items-center gap-2 mt-3"
-                onPress={() => {
-                  const { lat, lng } = event.venue!.coordinates;
-                  Linking.openURL(`https://maps.google.com/?q=${lat},${lng}`);
-                }}
-              >
-                <Ionicons name="map-outline" size={18} color="#1e56cd" />
-                <Text className="text-tics-amber font-sharetech">View on Map</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
-
-        {event.ticketUrl && (
-          <View className="px-1 mt-6">
-            <Text className="text-lg text-tics-text font-sharetech mb-3">Tickets</Text>
-            <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-3xl p-4 flex-row justify-between items-center">
-              <View className="flex-1">
-                <Text className="text-xl font-sharetech text-tics-text">{event.ticketPrice || 'Check website'}</Text>
-                <Text className="text-sm text-tics-muted font-sharetech mt-1">Organized by {event.organizer}</Text>
-              </View>
-              <TouchableOpacity
-                className="bg-[#00B894] rounded-full px-5 py-3"
-                onPress={() => Linking.openURL(event.ticketUrl!)}
-              >
-                <Text className="text-white font-sharetech">Get Tickets</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-        <View className="px-1 mt-6">
-          <Text className="text-lg text-tics-text font-sharetech mb-3">Event Schedule</Text>
-          <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-3xl p-4">
-            <View className="flex-row justify-between py-3 border-b border-gray-100">
-              <Text className="text-base text-tics-text font-sharetech">Start</Text>
-              <Text className="text-base font-sharetech text-tics-amber">
-                {new Date(event.startDate).toLocaleTimeString('en-US', {
-                  hour: '2-digit', minute: '2-digit'
+              <SafeText className="text-sm text-tics-text font-sharetech flex-1">
+                {new Date(event.startDate).toLocaleDateString('en-US', {
+                  weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
                 })}
-              </Text>
+                {event.endDate
+                  ? ` – ${new Date(event.endDate).toLocaleDateString('en-US', {
+                      month: 'short', day: 'numeric', year: 'numeric',
+                    })}`
+                  : ''}
+              </SafeText>
             </View>
-            {event.endDate && (
-              <View className="flex-row justify-between py-3">
-                <Text className="text-base text-tics-text font-sharetech">End</Text>
-                <Text className="text-base font-sharetech text-tics-amber">
-                  {new Date(event.endDate).toLocaleTimeString('en-US', {
-                    hour: '2-digit', minute: '2-digit'
-                  })}
-                </Text>
-              </View>
-            )}
-          </View>
-        </View>
-
-        <View className="px-1 mt-6">
-          <Text className="text-lg text-tics-text font-sharetech mb-3">Transportation</Text>
-          <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-3xl p-4 gap-3">
-            <View className="flex-row items-center gap-3">
-              <View className="w-8 h-8 rounded-full bg-[#0984E3]/10 border border-tics-amber/25 justify-center items-center">
-                <Ionicons name="car-outline" size={18} color="#fff" />
-              </View>
-              <Text className="text-base font-sharetech text-tics-text">Ride-sharing & taxis available</Text>
-            </View>
-            <View className="flex-row items-center gap-3">
-              <View className="w-8 h-8 rounded-full bg-[#0984E3]/10 border border-tics-amber/25 justify-center items-center">
-                <Ionicons name="bus-outline" size={18} color="#fff" />
-              </View>
-              <Text className="text-base font-sharetech text-tics-text">Public transit nearby</Text>
-            </View>
-            <View className="flex-row items-center gap-3">
-              <View className="w-8 h-8 rounded-full bg-[#0984E3]/10 border border-tics-amber/25 justify-center items-center">
-                <Ionicons name="walk-outline" size={18} color="#fff" />
-              </View>
-              <Text className="text-base font-sharetech text-tics-text">Walking distance from city center</Text>
+            <View className="flex-row justify-between pt-2.5 border-t border-white/10">
+              <SafeText className="text-xs text-slate-400 font-sharetech">Start time</SafeText>
+              <SafeText className="text-xs text-blue-300 font-sharetech">
+                {new Date(event.startDate).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
+              </SafeText>
             </View>
           </View>
         </View>
 
-        <View className="px-1 mt-6">
-          <Text className="text-lg font-sharetech text-tics-text mb-3">Travel Tips</Text>
-          <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-3xl p-4 gap-2">
-            <Text className="text-base font-sharetech text-tics-text leading-6">• Book accommodation early as hotels fill up quickly during events.</Text>
-            <Text className="text-base font-sharetech text-tics-text leading-6">• Arrive at least 30 minutes before the scheduled start time.</Text>
-            <Text className="text-base font-sharetech text-tics-text leading-6">• Check the weather forecast and dress accordingly.</Text>
-          </View>
-        </View>
-
-        <View className="px-1 mt-6">
-          <Text className="text-lg font-sharetech text-tics-text mb-3">AI Recommendations</Text>
-          <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-3xl p-4 gap-3 flex-row items-start">
-            <View className="w-8 h-8 rounded-full bg-[#6C5CE7]/20 border border-tics-amber/25  justify-center items-center">
-              <Ionicons name="sparkles-outline" size={18} color="#fff" />
+        {/* Venue */}
+        {event.venue && (
+          <View className="mt-5">
+            <SafeText className="text-base text-tics-text font-sharetech mb-2">Venue</SafeText>
+            <View className="bg-white/[0.05] border border-white/10 rounded-2xl p-4">
+              <View className="flex-row items-center gap-3">
+                <View className="w-9 h-9 rounded-full bg-tics-purple/20 justify-center items-center">
+                  <Ionicons name="location-outline" size={18} color="#C4B5FD" />
+                </View>
+                <View className="flex-1">
+                  <SafeText className="text-sm text-tics-text font-sharetech">{event.venue.name}</SafeText>
+                  {event.venue.address ? (
+                    <SafeText className="text-xs text-tics-muted font-sharetech mt-0.5">{event.venue.address}</SafeText>
+                  ) : null}
+                </View>
+              </View>
+              {event.venue.coordinates && (
+                <TouchableOpacity
+                  className="mt-3 flex-row bg-tics-amber/30 border border-tics-amber/35 rounded-full py-3 justify-center items-center gap-2"
+                  onPress={() => {
+                    const { lat, lng } = event.venue!.coordinates;
+                    Linking.openURL(`https://maps.google.com/?q=${lat},${lng}`).catch(() => undefined);
+                  }}
+                >
+                  <Ionicons name="map-outline" size={16} color="#F8FAFC" />
+                  <SafeText className="text-tics-text text-xs font-sharetech">Open Venue in Maps</SafeText>
+                </TouchableOpacity>
+              )}
             </View>
-            <Text className="flex-1 text-base font-sharetech text-tics-text leading-6">
-              This event is trending in {event.city}, {event.country}. Consider booking nearby
-              accommodation and planning extra days to explore the area.
-            </Text>
           </View>
-        </View>
+        )}
 
+        {/* Tickets */}
+        {event.ticketUrl && (
+          <View className="mt-5">
+            <SafeText className="text-base text-tics-text font-sharetech mb-2">Tickets</SafeText>
+            <View className="bg-white/[0.05] border border-white/10 rounded-2xl p-4 flex-row justify-between items-center gap-3">
+              <View className="flex-1">
+                <SafeText className="text-base font-sharetech text-tics-text">
+                  {event.ticketPrice || 'Check official listing'}
+                </SafeText>
+                {event.organizer ? (
+                  <SafeText className="text-xs text-tics-muted font-sharetech mt-0.5">
+                    Organized by {event.organizer}
+                  </SafeText>
+                ) : null}
+              </View>
+              <TouchableOpacity
+                className="bg-tics-green/25 border border-tics-green/40 rounded-full px-4 py-2.5 flex-row items-center gap-1.5"
+                onPress={() => Linking.openURL(event.ticketUrl!).catch(() => undefined)}
+              >
+                <Ionicons name="ticket-outline" size={15} color="#22C55E" />
+                <SafeText className="text-tics-green text-xs font-sharetech">Get Tickets</SafeText>
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* Tags */}
         {event.tags && event.tags.length > 0 && (
-          <View className="px-1 mt-6">
-            <Text className="text-lg font-sharetech text-tics-text mb-3">Tags</Text>
+          <View className="mt-5">
+            <SafeText className="text-base font-sharetech text-tics-text mb-2">Tags</SafeText>
             <View className="flex-row flex-wrap gap-2">
               {event.tags.map((tag, index) => (
-                <View key={index} className="bg-tics-amber/25 border border-tics-amber/10 rounded-full px-3 py-2">
-                  <Text className="text-sm font-sharetech text-tics-text">{tag}</Text>
-                </View>
+                <StatusBadge key={index} label={tag} tone="neutral" />
               ))}
             </View>
           </View>
         )}
-
-        <View className="h-5" />
       </ScrollView>
 
-      <View className="mx- pt-2">
-        <TouchableOpacity className="bg-tics-amber/35 border border-tics-amber/20 rounded-full py-6 flex-row justify-center items-center gap-2" onPress={handleCoordinateJourney}>
-          <Ionicons name="navigate-outline" size={20} color="#FFF" />
-          <Text className="text-lg font-sharetech text-tics-text">Coordinate My Journey</Text>
+      <View
+        style={{ paddingBottom: Math.max(insets.bottom, 12) }}
+        className="px-3 pt-2 bg-[#0a0b1e] border-t border-white/10"
+      >
+        <TouchableOpacity
+          className="bg-tics-amber/40 border border-tics-amber/45 rounded-full py-4 flex-row justify-center items-center gap-2 active:opacity-85"
+          onPress={handleCoordinateJourney}
+        >
+          <Ionicons name="navigate-outline" size={19} color="#F8FAFC" />
+          <SafeText className="text-sm font-sharetech text-tics-text">Coordinate My Journey</SafeText>
         </TouchableOpacity>
       </View>
+      {alertModal}
     </View>
   );
 }

@@ -6,8 +6,8 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useState } from 'react';
-import { View, Text, Image, TouchableOpacity } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, Image, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { NearbyItem } from '@/src/modules/explore/types';
 import {
@@ -24,29 +24,28 @@ interface AroundYouCardProps {
   onCoordinatePress?: (item: NearbyItem) => void;
 }
 
-export function AroundYouCard({ place, onPress, onCoordinatePress }: AroundYouCardProps) {
+export function AroundYouCard({ place, onPress }: AroundYouCardProps) {
   const [failed, setFailed] = useState(false);
-  // resolveDestinationImage also honours Destination-shaped image fields;
-  // toImageSource guarantees a deterministic LOCAL bundled asset when the
-  // URL is missing/invalid, and onError swaps to the local asset ONCE.
-  const candidate = failed ? null : (place.imageUrl || resolveDestinationImage(place as any) || null);
-  const source = toImageSource(candidate);
+  const rawUrl = place.imageUrl || resolveDestinationImage(place as any) || null;
+  useEffect(() => {
+    setFailed(false);
+  }, [rawUrl]);
+  const source = toImageSource(failed ? null : rawUrl);
 
   return (
     <TouchableOpacity
-      className="w-[150] h-[190] rounded-[17px] overflow-hidden mr-2.5"
+      className="w-[150] h-[190] rounded-[17px] overflow-hidden mr-2.5 bg-[#121332]"
       onPress={() => onPress(place)}
-      activeOpacity={0.8}
+      activeOpacity={0.85}
     >
       <Image
         source={source}
         className="w-full h-full"
         onError={() => {
-          console.log(`[IMAGE RENDER]\ndestination: ${place.name}\nsourceType: remote-{uri}\nonError: fired\nfallbackAttempt: local-asset`);
-          setFailed(true);
+          if (!failed) setFailed(true);
         }}
       />
-      <View className="absolute bottom-1 left-1 right-1 p-2.5 bg-tics-amber/40 border border-tics-amber/60 rounded-2xl">
+      <View className="absolute bottom-1 left-1 right-1 p-2.5 bg-[#0a0b1e]/85 border border-tics-amber/40 rounded-2xl">
         <SafeText className="text-tics-text text-sm font-sharetech" numberOfLines={1}>
           {place.name}
         </SafeText>

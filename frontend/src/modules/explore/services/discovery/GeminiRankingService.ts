@@ -75,7 +75,7 @@ function generateRecommendationReason(item: Destination | Event | NearbyItem): s
   const reasons: string[] = [];
 
   if (item.rating && item.rating >= 4.5) {
-    reasons.push(`Top-rated (${item.rating} ⭐)`);
+    reasons.push(`Top-rated (${item.rating.toFixed(1)}/5)`);
   }
   if ('reviewCount' in item && item.reviewCount && item.reviewCount > 100) {
     reasons.push(`${item.reviewCount} reviews`);
@@ -87,29 +87,18 @@ function generateRecommendationReason(item: Destination | Event | NearbyItem): s
     reasons.push('Highly popular');
   }
 
-  return reasons.length > 0 ? reasons.slice(0, 2).join(' • ') : 'Recommended for you';
+  return reasons.length > 0 ? reasons.slice(0, 2).join(' · ') : 'Recommended for you';
 }
 
 /**
- * Enhance feed item titles with Gemini-style engagement.
+ * Normalize feed item titles without injecting decorative UI emojis.
  */
 function enhanceFeedTitle(item: JourneyFeedItem): JourneyFeedItem {
-  // In production, Gemini would rewrite this
-  // For now, we just ensure the title is engaging
-  if (item.title && !item.title.includes('✨') && !item.title.includes('🔥')) {
-    // Add emoji if missing
-    const emojis = ['✨', '🔥', '🌟', '💫', '⭐'];
-    const randomEmoji = emojis[Math.floor(Math.random() * emojis.length)];
-    
-    // Don't modify if it already has emojis
-    if (!/[^\w\s]/.test(item.title[0])) {
-      return {
-        ...item,
-        title: `${randomEmoji} ${item.title}`,
-      };
-    }
-  }
-  return item;
+  if (!item.title) return item;
+  return {
+    ...item,
+    title: item.title.trim(),
+  };
 }
 
 /* ── Public API ──────────────────────────────────────────────────────────────── */

@@ -6,13 +6,16 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, type ComponentProps } from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 
 import { SafeText } from '@/src/components/responsive/SafeText';
-import { useAIHub } from '@/src/hooks/useAIHub';
+import { useAIHub, type AIHubInsight } from '@/src/hooks/useAIHub';
 import { useAIHubStore } from '@/src/store/aiHubStore';
 import BottomSheet from '@/src/components/ui/BottomSheet';
+
+type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
 /* ── Sub-Components ────────────────────────────────────────────────────────── */
 
@@ -24,7 +27,7 @@ function ActionCard({
   onPress,
   accent = 'blue',
 }: {
-  icon: string;
+  icon: IoniconName;
   title: string;
   description: string;
   buttonText: string;
@@ -42,7 +45,7 @@ function ActionCard({
           className="w-12 h-12 rounded-2xl items-center justify-center"
           style={{ backgroundColor: `${accentColor}30` }}
         >
-          <Text style={{ fontSize: 26 }}>{icon}</Text>
+          <Ionicons name={icon} size={24} color={accentColor} />
         </View>
       </View>
       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 16, marginBottom: 6 }}>
@@ -65,10 +68,13 @@ function ActionCard({
   );
 }
 
-function InsightChip({ text }: { text: string }) {
+function InsightChip({ insight }: { insight: AIHubInsight }) {
   return (
-    <View className="flex-row items-start gap-2 bg-white/[0.04] rounded-full p-3 border border-tics-amber/50">
-      <Text className='text-tics-muted' style={{ fontSize: 14, lineHeight: 20, fontFamily: 'ShareTech_400Regular', }}>{text}</Text>
+    <View className="flex-row items-center gap-2.5 bg-white/[0.04] rounded-2xl p-3 border border-tics-amber/30">
+      <Ionicons name={insight.icon} size={16} color={insight.color} />
+      <Text className="text-tics-muted flex-1" style={{ fontSize: 13, lineHeight: 19, fontFamily: 'ShareTech_400Regular' }}>
+        {insight.text}
+      </Text>
     </View>
   );
 }
@@ -105,8 +111,8 @@ function ConversationPreview({ text, onContinue }: { text: string; onContinue: (
 
 function DiscoveryPreview({ item, onExplore }: { item: any; onExplore: () => void }) {
   if (!item) return null;
-  const name = item.name || item.title || 'Unknown destination';
-  const description = item.description || 'Perfect for your next adventure.';
+  const name = item.destination?.name || item.name || item.title || 'Unknown destination';
+  const description = item.aiInsight || item.description || item.destination?.description || 'Perfect for your next adventure.';
   return (
     <Pressable onPress={onExplore} className="bg-white/[0.04] rounded-2xl p-4 border border-white/[0.06] active:opacity-80">
       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, marginBottom: 6 }}>
@@ -170,7 +176,7 @@ export default function AIHubBottomSheet() {
           {/* Action Cards */}
           <View className="flex-row gap-3">
             <ActionCard
-              icon="🤖"
+              icon="sparkles-outline"
               title="AI Travel Assistant"
               description="Ask questions, plan trips, modify itineraries, packing lists, travel advice, visa info, budget planning, and live assistance."
               buttonText="Open Assistant"
@@ -178,7 +184,7 @@ export default function AIHubBottomSheet() {
               accent="blue"
             />
             <ActionCard
-              icon="🧭"
+              icon="compass-outline"
               title="AI Discovery"
               description="Discover destinations, hidden gems, events, weekend escapes, restaurants, activities, and personalized recommendations."
               buttonText="Start Discovering"
@@ -195,7 +201,7 @@ export default function AIHubBottomSheet() {
               </SafeText>
               <View className="gap-2">
                 {data.insights.map((insight, i) => (
-                  <InsightChip key={i} text={insight} />
+                  <InsightChip key={i} insight={insight} />
                 ))}
               </View>
             </View>

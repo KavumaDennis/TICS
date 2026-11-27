@@ -22,8 +22,16 @@ import { findMatchingOperators } from '@/src/services/TravelRequestService';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useTripRequestStore } from '@/src/store/tripRequestStore';
 import { FLOW_STEP_STATES, buildFlowSteps } from './flowSteps';
-import type { MatchedOperator } from '@/src/firebase/travelRequestTypes';
+import { TRIP_SERVICES, type MatchedOperator } from '@/src/firebase/travelRequestTypes';
 import type { OperatorDoc } from '@/src/firebase/lastMileTypes';
+import {
+  getOperatorOperatingCountries,
+  inferCountryFromText,
+} from '@/src/services/OperatorMatchingService';
+import {
+  getOperatorCoverUrl,
+  getOperatorGalleryImages,
+} from '@/src/utils/operatorGallery';
 
 export default function OperatorMatchingScreen() {
   const router = useRouter();
@@ -136,21 +144,37 @@ export default function OperatorMatchingScreen() {
     );
   }
 
+  const activeCountryLabel =
+    draft.destination.country ||
+    (inferCountryFromText(draft.destination.name)
+      ? inferCountryFromText(draft.destination.name).replace(/\b\w/g, (c) => c.toUpperCase())
+      : '');
+  const activeServiceLabels = draft.services
+    .filter((s) => s !== 'other')
+    .map((s) => TRIP_SERVICES.find((item) => item.key === s)?.label || s);
+
   if (results.length === 0) {
     return (
       <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e', }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <Ionicons name="people" size={48} color="#64748b" style={{ marginBottom: 16 }} />
-          <SafeText style={{ color: '#F8FAFC', fontSize: 16, textAlign: 'center', marginBottom: 8 }}>
+          <SafeText className="font-sharetech" style={{ color: '#F8FAFC', fontSize: 16, textAlign: 'center', marginBottom: 8 }}>
             No matching operators found
           </SafeText>
-          <SafeText style={{ color: 'rgba(226,232,240,0.72)', fontSize: 13, textAlign: 'center', marginBottom: 24 }}>
-            Try adjusting your trip details or services.
+          <SafeText className="font-sharetech" style={{ color: 'rgba(226,232,240,0.72)', fontSize: 13, textAlign: 'center', marginBottom: 24, lineHeight: 20 }}>
+            {activeCountryLabel
+              ? `No registered operators currently operate in ${activeCountryLabel}${activeServiceLabels.length ? ` with ${activeServiceLabels.join(', ')}` : ''}.`
+              : 'No operators match your selected services and destination.'}
+            {' '}Try adjusting your country or required services.
           </SafeText>
-          <Pressable onPress={() => router.back()} className="rounded-full p-4" style={{ backgroundColor: 'rgba(245,158,11,0.15)', borderWidth: 1, borderColor: 'rgba(245,158,11,0.2)' }}>
-            <Ionicons name="search" size={20} color="#F59E0B" style={{ marginRight: 8 }} />
-            <SafeText style={{ color: '#F59E0B', fontSize: 14 }}>Refine Search</SafeText>
+          <Pressable
+            onPress={() => router.back()}
+            className="rounded-full px-6 py-4 flex-row items-center"
+            style={{ backgroundColor: 'rgba(59,130,246,0.2)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.35)' }}
+          >
+            <Ionicons name="options-outline" size={18} color="#60A5FA" style={{ marginRight: 8 }} />
+            <SafeText className="font-sharetech" style={{ color: '#F8FAFC', fontSize: 14 }}>Edit Trip & Services</SafeText>
           </Pressable>
         </View>
         <PersistentTabBar />
@@ -161,6 +185,18 @@ export default function OperatorMatchingScreen() {
   return (
     <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e', }}>
       <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
+      {(activeCountryLabel || activeServiceLabels.length > 0) && (
+        <View
+          className="mx-2 mb-3 rounded-2xl border border-tics-amber/20 bg-tics-amber/15 px-3.5 py-2.5 flex-row items-center gap-2"
+        >
+          <Ionicons name="funnel-outline" size={14} color="#60A5FA" />
+          <SafeText className="font-sharetech flex-1" style={{ color: '#cbd5e1', fontSize: 11 }} numberOfLines={2}>
+            {orderedResults.length} operator{orderedResults.length === 1 ? '' : 's'}
+            {activeCountryLabel ? ` operating in ${activeCountryLabel}` : ''}
+            {activeServiceLabels.length ? ` · ${activeServiceLabels.join(', ')}` : ''}
+          </SafeText>
+        </View>
+      )}
       <FlatList
         data={orderedResults}
         keyExtractor={(item) => item.operator.id}
@@ -200,7 +236,10 @@ function OperatorCard({
 }) {
   const op = item.operator;
   const displayName = op.lodgeName || op.name || 'Operator';
-  const avatar = op.profileImage || op.logoUrl;
+  const avatar = getOperatorCoverUrl(op);
+  const galleryCount = getOperatorGalleryImages(op).length;
+  const countries = getOperatorOperatingCountries(op);
+  const declaredServices = Array.isArray(op.services) ? op.services : [];
 
   return (
     <View style={{
@@ -243,6 +282,30 @@ function OperatorCard({
                 </SafeText>
               </>
             )}
+            {galleryCount > 0 && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                <Ionicons name="images-outline" size={11} color="#A78BFA" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 10 }}>
+                  {galleryCount}
+                </SafeText>
+              </View>
+            )}
+            {typeof op.priceFrom === 'number' && op.priceFrom > 0 && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                <Ionicons name="pricetag-outline" size={11} color="#60A5FA" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#93C5FD', fontSize: 10 }}>
+                  From {op.priceCurrency || 'USD'} {op.priceFrom}/d
+                </SafeText>
+              </View>
+            )}
+            {typeof op.avgResponseMinutes === 'number' && op.avgResponseMinutes > 0 && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                <Ionicons name="time-outline" size={11} color="#34D399" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#34D399', fontSize: 10 }}>
+                  ~{op.avgResponseMinutes < 60 ? `${op.avgResponseMinutes}m` : `${Math.round(op.avgResponseMinutes / 60)}h`} reply
+                </SafeText>
+              </View>
+            )}
             {selected ? (
               <View style={{
                 backgroundColor: 'rgba(34,197,94,0.2)',
@@ -281,6 +344,28 @@ function OperatorCard({
       </View>
 
       <View style={{ paddingHorizontal: 14, paddingBottom: 10 }}>
+        {countries.length > 0 && (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+            <Ionicons name="globe-outline" size={12} color="#60A5FA" />
+            <SafeText className="font-sharetech" style={{ color: '#94a3b8', fontSize: 11 }}>
+              Operates in: {countries.join(', ')}
+            </SafeText>
+          </View>
+        )}
+        {declaredServices.length > 0 && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+            {declaredServices.slice(0, 4).map((svc) => {
+              const label = TRIP_SERVICES.find((s) => s.key === svc)?.label || svc.replace(/_/g, ' ');
+              return (
+                <View key={svc} className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: 'rgba(59,130,246,0.16)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.28)' }}>
+                  <SafeText className="font-sharetech" style={{ color: '#93C5FD', fontSize: 10 }}>
+                    {label}
+                  </SafeText>
+                </View>
+              );
+            })}
+          </View>
+        )}
         {item.reasons.map((reason, i) => (
           <View
             key={i}
@@ -297,9 +382,9 @@ function OperatorCard({
                 key={i}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 2 }}
               >
-                <Ionicons name="information-circle" size={14} color="#64748b" />
+                <Ionicons name="information-circle-outline" size={14} color="#64748b" />
                 <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.6)', fontSize: 11 }}>
-                  ⚠ {caveat}
+                  {caveat}
                 </SafeText>
               </View>
             ))}

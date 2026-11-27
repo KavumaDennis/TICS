@@ -30,13 +30,22 @@ export function useAIDiscoveryFeed(options: Omit<DiscoveryOptions, 'userId'> = {
   const [state, setState] = useState<AIDiscoveryFeedState>(INITIAL_STATE);
   const user = useAuthStore((s: any) => s.user);
   const userId = user?.uid;
-  const hasMountedRef = useRef(false);
+  const hasLoadedRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const buildOptions = useCallback((): DiscoveryOptions => ({ ...options, userId }), [options, userId]);
 
   const loadFeed = useCallback(async (forceRefresh = false) => {
     const discoveryOptions = buildOptions();
     const cached = await DiscoveryCacheService.getImmediate(discoveryOptions);
+    if (!isMountedRef.current) return;
     if (cached && !forceRefresh) {
       setState((prev) => ({ ...prev, feed: cached, loading: false, refreshing: false, error: null, hasLoadedOnce: true }));
     }
@@ -49,17 +58,17 @@ export function useAIDiscoveryFeed(options: Omit<DiscoveryOptions, 'userId'> = {
         PROVIDER_TIMEOUTS.GEMINI * 3,
         'ai_discovery_budget'
       );
-      if (!hasMountedRef.current) return; // cancelled — screen unmounted
+      if (!isMountedRef.current) return; // cancelled — screen unmounted
       setState({ feed: freshFeed, loading: false, refreshing: false, error: null, hasLoadedOnce: true });
     } catch (err: any) {
-      if (!hasMountedRef.current) return;
+      if (!isMountedRef.current) return;
       setState((prev) => ({ ...prev, loading: false, refreshing: false, error: err?.message || 'Failed to load AI Discovery', hasLoadedOnce: prev.hasLoadedOnce }));
     }
   }, [buildOptions]);
 
   useEffect(() => {
-    if (hasMountedRef.current) return;
-    hasMountedRef.current = true;
+    if (hasLoadedRef.current) return;
+    hasLoadedRef.current = true;
     loadFeed();
   }, [loadFeed]);
 
@@ -75,7 +84,7 @@ export function useAIDiscoveryFeed(options: Omit<DiscoveryOptions, 'userId'> = {
   const clearCache = useCallback(async () => {
     await DiscoveryCacheService.clear(userId);
     setState(INITIAL_STATE);
-    hasMountedRef.current = false;
+    hasLoadedRef.current = false;
     await loadFeed();
   }, [userId, loadFeed]);
 

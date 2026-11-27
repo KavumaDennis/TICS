@@ -24,10 +24,16 @@ import {
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 import type { OperatorDoc, TravelerOperatorDoc } from '@/src/firebase/lastMileTypes';
 import { notifyOperatorNewTraveler } from './NotificationService';
+import {
+  filterOperatorsByCriteria,
+  type OperatorFilterCriteria,
+} from './OperatorMatchingService';
 
-/* ── Fetch all available operators ────────────────────────────────────────── */
+/* ── Fetch available operators (with optional country & service filtering) ── */
 
-export async function fetchOperators(): Promise<(OperatorDoc & { id: string })[]> {
+export async function fetchOperators(
+  criteria?: OperatorFilterCriteria,
+): Promise<(OperatorDoc & { id: string })[]> {
   const db = getFirebaseFirestore();
   // Operators are stored in the 'users' collection with role == 'operator'
   const q = query(
@@ -44,38 +50,69 @@ export async function fetchOperators(): Promise<(OperatorDoc & { id: string })[]
   // Filter to only active operators (or those without active field for backward compatibility)
   const activeOperators = operators.filter((op) => op.active !== false);
 
-  // Ratings are aggregated into `operators/{uid}` by the rating flow, while the
-  // operator profile lives in `users`. Merge the aggregates so every caller of
-  // this function sees the real average/count instead of an empty rating.
-  const ratingDocs = await Promise.all(
+  // Merge catalog metadata & aggregated ratings from `operators/{uid}`
+  const catalogDocs = await Promise.all(
     activeOperators.map(async (op) => {
       try {
-        const ratingSnap = await getDoc(doc(db, 'operators', op.id));
-        if (!ratingSnap.exists()) return null;
-        const data = ratingSnap.data() as {
+        const opSnap = await getDoc(doc(db, 'operators', op.id));
+        if (!opSnap.exists()) return null;
+        const data = opSnap.data() as {
           averageRating?: number;
           totalRatings?: number;
+          services?: string[];
+          operatingCountries?: string[];
+          country?: string;
+          priceFrom?: number;
+          priceCurrency?: string;
+          servicePricing?: Record<string, number>;
+          fleetSize?: number;
+          avgResponseMinutes?: number | null;
+          acceptanceRate?: number | null;
+          completedBookings?: number;
+          completionRate?: number | null;
         };
-        return {
-          averageRating: data.averageRating,
-          totalRatings: data.totalRatings,
-        };
+        return data;
       } catch {
-        // A missing/unreadable rating doc must not hide the operator
         return null;
       }
     }),
   );
 
-  return activeOperators.map((op, i) => {
-    const ratings = ratingDocs[i];
-    if (!ratings) return op;
+  const merged = activeOperators.map((op, i) => {
+    const catalog = catalogDocs[i];
+    if (!catalog) return op;
     return {
       ...op,
-      averageRating: ratings.averageRating ?? op.averageRating,
-      totalRatings: ratings.totalRatings ?? op.totalRatings,
+      averageRating: catalog.averageRating ?? op.averageRating,
+      totalRatings: catalog.totalRatings ?? op.totalRatings,
+      services:
+        Array.isArray(op.services) && op.services.length > 0
+          ? op.services
+          : Array.isArray(catalog.services)
+            ? catalog.services
+            : op.services,
+      operatingCountries:
+        Array.isArray(op.operatingCountries) && op.operatingCountries.length > 0
+          ? op.operatingCountries
+          : Array.isArray(catalog.operatingCountries)
+            ? catalog.operatingCountries
+            : op.operatingCountries,
+      country: op.country || catalog.country,
+      priceFrom: catalog.priceFrom ?? op.priceFrom,
+      priceCurrency: catalog.priceCurrency || op.priceCurrency,
+      servicePricing: catalog.servicePricing ?? op.servicePricing,
+      fleetSize: catalog.fleetSize ?? op.fleetSize,
+      avgResponseMinutes: catalog.avgResponseMinutes ?? op.avgResponseMinutes ?? null,
+      acceptanceRate: catalog.acceptanceRate ?? op.acceptanceRate ?? null,
+      completedBookings: catalog.completedBookings ?? op.completedBookings,
+      completionRate: catalog.completionRate ?? op.completionRate ?? null,
     };
   });
+
+  if (criteria && (criteria.country || criteria.countryCode || criteria.services?.length)) {
+    return filterOperatorsByCriteria(merged, criteria);
+  }
+  return merged;
 }
 
 /* ── Select an operator for a trip ────────────────────────────────────────── */
@@ -91,7 +128,9 @@ export async function selectOperator(
 ): Promise<string> {
   const db = getFirebaseFirestore();
 
-  // Deactivate any previous active operator for this traveler+trip
+  const linkId = `${travelerId}_${operatorId}`;
+
+  // Deactivate any previous active operator for this traveler+trip (excluding same pair)
   const prevQ = query(
     collection(db, 'travelerOperators'),
     where('travelerId', '==', travelerId),
@@ -100,25 +139,32 @@ export async function selectOperator(
   );
   const prevSnap = await getDocs(prevQ);
   await Promise.all(
-    prevSnap.docs.map((d) =>
-      updateDoc(doc(db, 'travelerOperators', d.id), { active: false, updatedAt: serverTimestamp() }),
-    ),
+    prevSnap.docs
+      .filter((d) => d.id !== linkId)
+      .map((d) =>
+        updateDoc(doc(db, 'travelerOperators', d.id), { active: false, updatedAt: serverTimestamp() }),
+      ),
   );
 
-  // Create new relationship
-  const ref = doc(collection(db, 'travelerOperators'));
-  await setDoc(ref, {
-    travelerId,
-    operatorId,
-    operatorName,
-    operatorPhone: operatorPhone || '',
-    operatorLogo: operatorLogo || '',
-    travelerName: travelerName || null,
-    tripId,
-    assignedAt: serverTimestamp(),
-    active: true,
-    updatedAt: serverTimestamp(),
-  });
+  // Create or reactivate canonical relationship doc ({travelerId}_{operatorId})
+  // so Firestore security rules can enforce strict O(1) operator tenant scoping.
+  const ref = doc(db, 'travelerOperators', linkId);
+  await setDoc(
+    ref,
+    {
+      travelerId,
+      operatorId,
+      operatorName,
+      operatorPhone: operatorPhone || '',
+      operatorLogo: operatorLogo || '',
+      travelerName: travelerName || null,
+      tripId,
+      assignedAt: serverTimestamp(),
+      active: true,
+      updatedAt: serverTimestamp(),
+    },
+    { merge: true },
+  );
 
   // Notify the operator
   const displayName = travelerName || travelerId;

@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "node ./node_modules/typescript/bin/tsc -b && node ./node_modules/vite/bin/vite.js build",
+    "test:presence": "node --test scripts/live-presence.test.mjs",
     "preview": "vite preview",
-    "lint": "eslint ."
+    "lint": "node ./node_modules/typescript/bin/tsc --noEmit"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.1",

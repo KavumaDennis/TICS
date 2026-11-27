@@ -28,9 +28,14 @@ import type { NotificationDoc } from '@/src/firebase/lastMileTypes';
 
 export async function createNotification(
   notification: Omit<NotificationDoc, 'id' | 'createdAt'>,
+  notificationId?: string,
 ): Promise<string> {
   const db = getFirebaseFirestore();
-  const ref = doc(collection(db, 'notifications'));
+  // A caller-supplied id makes retries idempotent: the same notification is
+  // overwritten instead of duplicated.
+  const ref = notificationId
+    ? doc(db, 'notifications', notificationId)
+    : doc(collection(db, 'notifications'));
   await setDoc(ref, {
     ...notification,
     read: false,
@@ -171,6 +176,27 @@ export async function notifyTravelerRequestResponse(
     data: { requestId, operatorName, decision },
     read: false,
   });
+}
+
+/** Traveler accepted the operator's proposal — a booking now exists. */
+export async function notifyOperatorBookingConfirmed(
+  operatorId: string,
+  travelerName: string,
+  destination: string,
+  requestId: string,
+): Promise<string> {
+  return createNotification(
+    {
+      userId: operatorId,
+      userType: 'operator',
+      type: 'travel_request_confirmed',
+      title: 'Booking Confirmed',
+      message: `${travelerName} confirmed your proposal for ${destination}. Prepare for the service.`,
+      data: { requestId, destination, travelerName },
+      read: false,
+    },
+    `travel_request_${requestId}_confirmed`,
+  );
 }
 
 export async function notifyRideStarted(

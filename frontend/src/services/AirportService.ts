@@ -167,12 +167,12 @@ function rankMatch(query: string, r: AirportRecord): number {
 function matchesQuery(query: string, r: AirportRecord): boolean {
   const q = query.toLowerCase().trim();
   if (!q) return false;
-  return (
+  return Boolean(
     r.i.toLowerCase().includes(q) ||
     (r.g && r.g.toLowerCase().includes(q)) ||
     r.n.toLowerCase().includes(q) ||
     (r.m && r.m.toLowerCase().includes(q)) ||
-    (r.c && r.c.toLowerCase().includes(q))
+    (r.c && r.c.toLowerCase().includes(q)),
   );
 }
 

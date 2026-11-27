@@ -71,7 +71,7 @@ export function SearchField({
     >
       <TextInput
         testID={testID}
-        className="flex-1 text-[#F8FAFC] text-[15px] font-sharetech"
+        className="flex-1 text-[#F8FAFC] text-[15px] placeholder:font-sharetech pl-2"
         placeholder={placeholder}
         placeholderTextColor="#6B7280"
         value={value}

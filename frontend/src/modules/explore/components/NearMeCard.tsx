@@ -7,33 +7,28 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { memo, useCallback, useState } from 'react';
+import React, { memo, useCallback, useEffect, useState } from 'react';
 import {
   View,
-  Text,
   Image,
   TouchableOpacity,
-  StyleSheet,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { NearbyPlace } from '@/src/modules/explore/types/nearme';
 import { toImageSource } from '@/src/modules/explore/utils';
 import { SafeText } from '@/src/components/responsive/SafeText';
 
-/**
- * Hero image with the shared RN source contract:
- *   remote URL → {uri}; missing/failed → deterministic LOCAL bundled asset.
- * onError swaps to the local asset once (no retry loops).
- */
-function NearMeCardImage({ imageUrl, name }: { imageUrl?: string; name: string }) {
+function NearMeCardImage({ imageUrl }: { imageUrl?: string; name: string }) {
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [imageUrl]);
   return (
     <Image
       source={toImageSource(failed ? null : imageUrl)}
-      className="w-full h-full rounded-[28px]"
+      className="w-full h-full rounded-[24px]"
       onError={() => {
-        console.log(`[IMAGE RENDER]\ndestination: ${name}\nsourceType: remote-{uri}\nonError: fired\nfallbackAttempt: local-asset`);
-        setFailed(true);
+        if (!failed) setFailed(true);
       }}
     />
   );

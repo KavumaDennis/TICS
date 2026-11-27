@@ -1,298 +1,668 @@
 /**
  * TravelRequestTrackingScreen.tsx
- * Step 5 of the traveler workflow: "Track Response".
- * Listens to the traveler's travel requests in real time and displays them
- * with status badges (pending, accepted, confirmed, declined, cancelled).
- * Accepted requests can be confirmed or cancelled from the expanded card.
+ * ─────────────────────────────────────────────────────────────────────────────
+ * "My Requests & Bookings" — the traveler's single place to track every
+ * operator request: standalone or trip-linked, pending proposals, confirmed
+ * bookings and completed services.
+ *
+ * A confirmed request IS the booking record. Nothing here creates a trip
+ * implicitly; the traveler can keep a booking standalone, attach it to an
+ * existing trip, or start a trip around it.
  */
 
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
+  ScrollView,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import BottomSheet from '@/src/components/ui/BottomSheet';
 import PersistentTabBar from '@/src/components/PersistentTabBar';
-import ProgressTracker from '@/src/components/ProgressTracker';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import {
+  TRAVEL_REQUEST_STATUS_META,
+  type TravelRequestDoc,
+} from '@/src/firebase/travelRequestTypes';
+import {
+  attachTravelRequestToTrip,
   cancelTravelRequest,
+  completeTravelRequest,
   confirmTravelRequest,
   listenToTravelerTravelRequests,
 } from '@/src/services/TravelRequestService';
+import { notifyOperatorBookingConfirmed } from '@/src/services/NotificationService';
 import { useAuthStore } from '@/src/store/useAuthStore';
-import { FLOW_STEP_STATES, buildFlowSteps } from './flowSteps';
+import { useTripStore } from '@/src/store/tripStore';
 import { formatDateOnly } from '@/src/utils/tripDescriptionValidation';
-import type { TravelRequestDoc } from '@/src/firebase/travelRequestTypes';
 
 type RequestItem = TravelRequestDoc & { id: string };
+type FilterKey = 'all' | 'pending' | 'accepted' | 'confirmed' | 'completed' | 'closed';
+type BusyAction = 'confirm' | 'cancel' | 'complete' | 'attach';
 
-const STATUS_LABELS: Record<string, { label: string; color: string }> = {
-  pending: { label: 'Awaiting Response', color: '#F59E0B' },
-  accepted: { label: 'Proposal Received', color: '#3B82F6' },
-  confirmed: { label: 'Confirmed', color: '#22C55E' },
-  declined: { label: 'Declined', color: '#EF4444' },
-  cancelled: { label: 'Cancelled', color: '#64748b' },
-};
+const FILTERS: { key: FilterKey; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'pending', label: 'Pending' },
+  { key: 'accepted', label: 'Proposals' },
+  { key: 'confirmed', label: 'Bookings' },
+  { key: 'completed', label: 'Completed' },
+  { key: 'closed', label: 'Closed' },
+];
+
+function matchesFilter(item: RequestItem, filter: FilterKey): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'closed') return item.status === 'declined' || item.status === 'cancelled';
+  return item.status === filter;
+}
+
+function statusMeta(status: string) {
+  return (
+    TRAVEL_REQUEST_STATUS_META[status as keyof typeof TRAVEL_REQUEST_STATUS_META] ?? {
+      label: status,
+      color: '#64748b',
+      step: 0,
+    }
+  );
+}
+
+function formatProposalPrice(item: RequestItem): string | null {
+  const price = item.operatorResponse?.proposedPrice;
+  if (price == null) return null;
+  const currency = item.operatorResponse?.currency || item.currency || '';
+  return `${currency ? `${currency} ` : ''}${price}`;
+}
 
 export default function TravelRequestTrackingScreen() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const uid = useAuthStore((s) => s.token);
+  const user = useAuthStore((s) => s.user);
+  const trips = useTripStore((s) => s.trips);
 
   const [requests, setRequests] = useState<RequestItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [busyAction, setBusyAction] = useState<Record<string, 'confirm' | 'cancel'>>({});
+  const [filter, setFilter] = useState<FilterKey>('all');
+  const [busyAction, setBusyAction] = useState<Record<string, BusyAction>>({});
   const [actionError, setActionError] = useState<string | null>(null);
+  const [manageTarget, setManageTarget] = useState<RequestItem | null>(null);
 
   useEffect(() => {
-    if (!uid) return;
+    if (!uid) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
-    const unsub = listenToTravelerTravelRequests(uid, (items) => {
-      setRequests(items);
-      setLoading(false);
-    }, (err) => {
-      setError(err.message || 'Failed to load requests.');
-      setLoading(false);
-    });
+    const unsub = listenToTravelerTravelRequests(
+      uid,
+      (items) => {
+        setRequests(items);
+        setLoading(false);
+      },
+      (err) => {
+        setError(err.message || 'Failed to load requests.');
+        setLoading(false);
+      },
+    );
     return () => unsub();
   }, [uid, retryTick]);
 
-  const handleRetry = useCallback(() => {
-    setRetryTick((t) => t + 1);
-  }, []);
-
-  const runAction = useCallback(async (item: RequestItem, action: 'confirm' | 'cancel') => {
-    setActionError(null);
-    setBusyAction((prev) => ({ ...prev, [item.id]: action }));
-    try {
-      if (action === 'confirm') {
-        await confirmTravelRequest(item.id);
-      } else {
-        await cancelTravelRequest(item.id);
-      }
-      setExpandedId(null);
-    } catch (e: any) {
-      setActionError(e?.code === 'permission-denied'
-        ? 'This request is no longer available for that action. Pull to refresh.'
-        : e?.message || 'Action failed. Please try again.');
-    } finally {
-      setBusyAction((prev) => {
-        const next = { ...prev };
-        delete next[item.id];
-        return next;
-      });
+  const counts = useMemo(() => {
+    const base: Record<FilterKey, number> = {
+      all: requests.length,
+      pending: 0,
+      accepted: 0,
+      confirmed: 0,
+      completed: 0,
+      closed: 0,
+    };
+    for (const item of requests) {
+      if (item.status === 'pending') base.pending++;
+      else if (item.status === 'accepted') base.accepted++;
+      else if (item.status === 'confirmed') base.confirmed++;
+      else if (item.status === 'completed') base.completed++;
+      else if (item.status === 'declined' || item.status === 'cancelled') base.closed++;
     }
-  }, []);
+    return base;
+  }, [requests]);
+
+  const visibleRequests = useMemo(
+    () => requests.filter((item) => matchesFilter(item, filter)),
+    [requests, filter],
+  );
+
+  const tripFor = useCallback(
+    (tripId?: string | null) => (tripId ? trips.find((t) => t.id === tripId) ?? null : null),
+    [trips],
+  );
+
+  const runAction = useCallback(
+    async (item: RequestItem, action: BusyAction, extra?: { tripId?: string }) => {
+      setActionError(null);
+      setBusyAction((prev) => ({ ...prev, [item.id]: action }));
+      try {
+        if (action === 'confirm') {
+          await confirmTravelRequest(item.id);
+          await notifyOperatorBookingConfirmed(
+            item.operatorId,
+            user?.name || user?.email || 'A traveler',
+            item.destination,
+            item.id,
+          ).catch(() => { });
+        } else if (action === 'cancel') {
+          await cancelTravelRequest(item.id);
+        } else if (action === 'complete') {
+          await completeTravelRequest(item.id);
+        } else if (action === 'attach' && extra?.tripId) {
+          await attachTravelRequestToTrip(item.id, extra.tripId);
+        }
+        setManageTarget(null);
+      } catch (e: any) {
+        setActionError(
+          e?.code === 'permission-denied'
+            ? 'This request changed while you were viewing it. Pull to refresh and try again.'
+            : e?.message || 'Action failed. Please try again.',
+        );
+      } finally {
+        setBusyAction((prev) => {
+          const next = { ...prev };
+          delete next[item.id];
+          return next;
+        });
+      }
+    },
+    [user?.email, user?.name],
+  );
+
+  const confirmBooking = useCallback(
+    (item: RequestItem) => {
+      Alert.alert(
+        'Confirm this booking?',
+        `You are accepting the proposal from ${item.operatorName || 'the operator'} for ${item.destination}. A confirmed booking is created — you can keep it standalone or link it to a trip afterwards.`,
+        [
+          { text: 'Not yet', style: 'cancel' },
+          { text: 'Confirm booking', onPress: () => runAction(item, 'confirm') },
+        ],
+      );
+    },
+    [runAction],
+  );
+
+  const cancelRequest = useCallback(
+    (item: RequestItem) => {
+      Alert.alert(
+        item.status === 'confirmed' ? 'Cancel this booking?' : 'Cancel this request?',
+        item.status === 'confirmed'
+          ? 'The operator will be notified that the booking is cancelled.'
+          : 'You can send a new request to this or another operator at any time.',
+        [
+          { text: 'Keep it', style: 'cancel' },
+          { text: 'Cancel', style: 'destructive', onPress: () => runAction(item, 'cancel') },
+        ],
+      );
+    },
+    [runAction],
+  );
+
+  const createTripAroundBooking = useCallback(
+    (item: RequestItem) => {
+      setManageTarget(null);
+      router.push({
+        pathname: '/trip-input',
+        params: {
+          bookingRequestId: item.id,
+          destinationName: item.destination,
+          destinationCountry: item.destinationCountry || '',
+          destinationCity: item.destination,
+        },
+      } as any);
+    },
+    [router],
+  );
 
   const renderItem = ({ item }: { item: RequestItem }) => {
-    const statusInfo = STATUS_LABELS[item.status] ?? { label: item.status, color: '#64748b' };
-    const expanded = expandedId === item.id;
+    const meta = statusMeta(item.status);
     const busy = busyAction[item.id];
-    const canConfirm = item.status === 'accepted';
-    const canCancel = item.status === 'pending' || item.status === 'accepted';
-    const isInteractive = canConfirm || canCancel || !!item.operatorResponse;
+    const trip = tripFor(item.tripId);
+    const proposalPrice = formatProposalPrice(item);
+    const isOpen = item.status === 'pending' || item.status === 'accepted';
+    const isBusy = !!busy;
 
     return (
-      <Pressable
-        onPress={() => (isInteractive ? setExpandedId(expanded ? null : item.id) : undefined)}
-        style={{
-          borderRadius: 16,
-          marginBottom: 14,
-          overflow: 'hidden',
-        }}
+      <View
         className='bg-tics-amber/20 border border-tics-amber/10 mt-3'
+        style={{ borderRadius: 18, padding: 16 }}
       >
-        <View style={{ padding: 16 }}>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
-            <SafeText className='font-sharetech' style={{ color: '#F8FAFC', fontSize: 15, fontWeight: '600', fontFamily: 'ShareTech_400Regular' }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+          <View style={{ flex: 1 }}>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F8FAFC', fontSize: 15 }}>
               {item.operatorName || 'Operator'}
             </SafeText>
-            <View style={{
-              backgroundColor: `${statusInfo.color}15`,
-              borderWidth: 1,
-              borderColor: `${statusInfo.color}40`,
-              borderRadius: 8,
-              paddingHorizontal: 8,
-              paddingVertical: 2,
-            }}>
-              <SafeText className='font-sharetech' style={{ color: statusInfo.color, fontSize: 10, }}>
-                {statusInfo.label}
-              </SafeText>
-            </View>
-          </View>
-          <View style={{ marginBottom: 8 }}>
-            <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.72)', fontSize: 11, marginBottom: 2 }}>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, marginTop: 3 }}>
               {item.destination}
-            </SafeText>
-            <SafeText className='font-sharetech' style={{ color: '#F8FAFC', fontSize: 13 }}>
-              {formatDateOnly(item.departureDate)}{item.returnDate ? ` → ${formatDateOnly(item.returnDate)}` : ''}
+              {item.destinationCountry ? `, ${item.destinationCountry}` : ''}
             </SafeText>
           </View>
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-            <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.6)', fontSize: 11, textTransform: 'capitalize' }}>
-              {item.travelers} traveler{item.travelers === 1 ? '' : 's'} • {item.tripType}
+          <View
+            style={{
+              backgroundColor: `${meta.color}18`,
+              borderWidth: 1,
+              borderColor: `${meta.color}45`,
+              borderRadius: 999,
+              paddingHorizontal: 10,
+              paddingVertical: 4,
+            }}
+          >
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: meta.color, fontSize: 10 }}>
+              {meta.label}
             </SafeText>
-            {isInteractive ? (
-              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color="#64748b" />
-            ) : (
-              <Ionicons name="chevron-forward" size={16} color="#64748b" />
+          </View>
+        </View>
+
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+          <InfoChip icon="calendar" label={`${formatDateOnly(item.departureDate)}${item.returnDate ? ` → ${formatDateOnly(item.returnDate)}` : ''}`} />
+          <InfoChip icon="people" label={`${item.travelers} traveler${item.travelers === 1 ? '' : 's'}`} />
+          <InfoChip
+            icon={item.tripId ? 'briefcase' : 'layers'}
+            label={item.tripId ? `Trip: ${trip?.title || 'linked trip'}` : 'Standalone service'}
+            tone={item.tripId ? 'blue' : 'purple'}
+          />
+        </View>
+
+        {item.status === 'accepted' && item.operatorResponse && (
+          <View style={{ marginTop: 12, backgroundColor: 'rgba(59,130,246,0.08)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.25)', borderRadius: 12, padding: 12 }}>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#60A5FA', fontSize: 10, letterSpacing: 0.6, marginBottom: 6 }}>
+              OPERATOR PROPOSAL
+            </SafeText>
+            {proposalPrice && (
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F8FAFC', fontSize: 16, marginBottom: 4 }}>
+                {proposalPrice}
+              </SafeText>
+            )}
+            {item.operatorResponse.timeline ? (
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, marginBottom: 4 }}>
+                Timeline: {item.operatorResponse.timeline}
+              </SafeText>
+            ) : null}
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: 'rgba(226,232,240,0.82)', fontSize: 12, lineHeight: 18 }}>
+              {item.operatorResponse.message || 'No additional details provided.'}
+            </SafeText>
+          </View>
+        )}
+
+        {item.status === 'confirmed' && (
+          <View style={{ marginTop: 12, backgroundColor: 'rgba(34,197,94,0.20)', borderWidth: 1, borderColor: 'rgba(34,197,94,0.05)', borderRadius: 12, padding: 12 }}>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', fontSize: 12 }}>
+              Booking confirmed{proposalPrice ? ` • ${proposalPrice}` : ''}
+            </SafeText>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, marginTop: 4 }}>
+              {item.tripId
+                ? 'This service is part of your trip. Manage it from the trip workspace.'
+                : 'This booking is standalone. Link it to a trip whenever you are ready.'}
+            </SafeText>
+          </View>
+        )}
+
+        {item.status === 'completed' && (
+          <View style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Ionicons name="checkmark-circle" size={18} color="#8B5CF6" />
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 12 }}>
+              Service completed — thanks for travelling with TICS.
+            </SafeText>
+          </View>
+        )}
+
+        {(isOpen || item.status === 'confirmed' || item.status === 'declined' || item.status === 'cancelled') && (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
+            {item.status === 'accepted' && (
+              <ActionButton
+                label="Confirm booking"
+                icon="checkmark"
+                tone="success"
+                loading={busy === 'confirm'}
+                disabled={isBusy}
+                onPress={() => confirmBooking(item)}
+              />
+            )}
+            {item.status === 'confirmed' && (
+              <ActionButton
+                label="Manage booking"
+                icon="settings-outline"
+                tone="primary"
+                disabled={isBusy}
+                onPress={() => setManageTarget(item)}
+              />
+            )}
+            {(item.status === 'pending' || item.status === 'accepted') && (
+              <ActionButton
+                label={item.status === 'accepted' ? 'Decline proposal' : 'Cancel request'}
+                icon="close"
+                tone="danger"
+                loading={busy === 'cancel'}
+                disabled={isBusy}
+                onPress={() => cancelRequest(item)}
+              />
+            )}
+            {(item.status === 'declined' || item.status === 'cancelled') && (
+              <ActionButton
+                label="Try another operator"
+                icon="search"
+                tone="secondary"
+                onPress={() => router.push('/operator/describe-trip' as any)}
+              />
+            )}
+            {item.status === 'confirmed' && (
+              <ActionButton
+                label="Cancel booking"
+                icon="close"
+                tone="danger"
+                disabled={isBusy}
+                onPress={() => cancelRequest(item)}
+              />
             )}
           </View>
-
-          {expanded && (
-            <View style={{ marginTop: 12, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.08)', paddingTop: 12 }}>
-              {item.operatorResponse && (
-                <View style={{ marginBottom: 12, backgroundColor: 'rgba(59,130,246,0.08)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.25)', borderRadius: 10, padding: 10 }}>
-                  <SafeText className='font-sharetech' style={{ color: '#60A5FA', fontSize: 10, letterSpacing: 0.6, marginBottom: 4 }}>
-                    {item.operatorResponse.decision === 'accepted' ? 'OPERATOR PROPOSAL' : 'OPERATOR RESPONSE'}
-                  </SafeText>
-                  {item.operatorResponse.message ? (
-                    <SafeText allowUnlimited style={{ color: '#F8FAFC', fontSize: 12 }}>
-                      {item.operatorResponse.message}
-                    </SafeText>
-                  ) : (
-                    <SafeText style={{ color: 'rgba(226,232,240,0.6)', fontSize: 12, fontStyle: 'italic' }}>
-                      {item.operatorResponse.decision === 'accepted' ? 'No additional details provided.' : 'No reason provided.'}
-                    </SafeText>
-                  )}
-                </View>
-              )}
-
-              {(canConfirm || canCancel) && (
-                <View style={{ flexDirection: 'row', gap: 10 }}>
-                  {canConfirm && (
-                    <Pressable
-                      onPress={() => runAction(item, 'confirm')}
-                      disabled={!!busy}
-                      style={{
-                        flex: 1,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 6,
-                        backgroundColor: busy === 'confirm' ? 'rgba(34,197,94,0.2)' : 'rgba(34,197,94,0.35)',
-                        borderWidth: 1,
-                        borderColor: 'rgba(34,197,94,0.5)',
-                        borderRadius: 999,
-                        paddingVertical: 12,
-                        opacity: busy && busy !== 'confirm' ? 0.5 : 1,
-                      }}
-                    >
-                      {busy === 'confirm' ? (
-                        <ActivityIndicator size={14} color="#22C55E" />
-                      ) : (
-                        <Ionicons name="checkmark" size={14} color="#22C55E" />
-                      )}
-                      <SafeText className='font-sharetech' style={{ color: '#22C55E', fontSize: 12 }}>Confirm Booking</SafeText>
-                    </Pressable>
-                  )}
-                  {canCancel && (
-                    <Pressable
-                      onPress={() => runAction(item, 'cancel')}
-                      disabled={!!busy}
-                      style={{
-                        flex: 1,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: 6,
-                        backgroundColor: busy === 'cancel' ? 'rgba(239,68,68,0.2)' : 'rgba(239,68,68,0.3)',
-                        borderWidth: 1,
-                        borderColor: 'rgba(239,68,68,0.5)',
-                        borderRadius: 999,
-                        paddingVertical: 12,
-                        opacity: busy && busy !== 'cancel' ? 0.5 : 1,
-                      }}
-                    >
-                      {busy === 'cancel' ? (
-                        <ActivityIndicator size={14} color="#EF4444" />
-                      ) : (
-                        <Ionicons name="close" size={14} color="#EF4444" />
-                      )}
-                      <SafeText className='font-sharetech' style={{ color: '#EF4444', fontSize: 12 }}>Cancel Request</SafeText>
-                    </Pressable>
-                  )}
-                </View>
-              )}
-            </View>
-          )}
-        </View>
-      </Pressable>
+        )}
+      </View>
     );
   };
 
-  if (loading) {
-    return (
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e', paddingTop: insets.top }}>
-        <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.track)} />
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-          <ActivityIndicator size={32} color="#3B82F6" />
-        </View>
-        <PersistentTabBar />
-      </View>
-    );
-  }
-
-  if (error) {
-    return (
-      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e'}}>
-        <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.track)} />
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <Ionicons name="alert-circle" size={48} color="#EF4444" style={{ marginBottom: 16 }} />
-          <SafeText style={{ color: '#F8FAFC', fontSize: 16, textAlign: 'center', marginBottom: 16 }}>
-            {error}
-          </SafeText>
-          <Pressable onPress={handleRetry} className="rounded-full p-4" style={{ backgroundColor: 'rgba(59,130,246,0.15)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.2)' }}>
-            <Ionicons name="refresh" size={20} color="#3B82F6" style={{ marginRight: 8 }} />
-            <SafeText style={{ color: '#3B82F6', fontSize: 14 }}>Try Again</SafeText>
-          </Pressable>
-        </View>
-        <PersistentTabBar />
-      </View>
-    );
-  }
-
-  if (requests.length === 0) {
-    return (
-      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
-        <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.track)} />
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-          <Ionicons name="time" size={48} color="#64748b" style={{ marginBottom: 16 }} />
-          <SafeText style={{ color: '#F8FAFC', fontSize: 16, textAlign: 'center', marginBottom: 8 }}>
-            No travel requests yet
-          </SafeText>
-          <SafeText style={{ color: 'rgba(226,232,240,0.72)', fontSize: 13, textAlign: 'center', marginBottom: 24 }}>
-            Submit a trip request to start tracking its status here.
-          </SafeText>
-        </View>
-        <PersistentTabBar />
-      </View>
-    );
-  }
+  const manageBusy = manageTarget ? busyAction[manageTarget.id] : undefined;
+  const manageTrip = manageTarget ? tripFor(manageTarget.tripId) : null;
 
   return (
-    <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e', }}>
-      <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.track)} />
+    <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <View className='p-2 mb-3 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full'>
+        <Pressable
+          onPress={() => router.back()}
+          className="bg-tics-amber/35 border border-tics-amber/20 rounded-full"
+          style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
+        >
+          <Ionicons name="chevron-back" size={20} color="rgba(248,250,252,0.9)" />
+        </Pressable>
+        <View style={{ flex: 1 }}>
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 17 }}>
+            My Requests & Bookings
+          </SafeText>
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11 }}>
+            {counts.pending + counts.accepted > 0
+              ? `${counts.pending + counts.accepted} awaiting action`
+              : 'Your operator conversations in one place'}
+          </SafeText>
+        </View>
+        <Pressable
+          onPress={() => router.push('/operator/describe-trip' as any)}
+          className="rounded-full px-6 py-2 flex-row items-center gap-1 bg-tics-green/20 border border-tics-green/10"
+          style={{ height: 42 }}
+        >
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', fontSize: 11 }}>New</SafeText>
+        </Pressable>
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 8, gap: 8, paddingBottom: 10 }}
+     
+      >
+        {FILTERS.map((f) => {
+          const active = filter === f.key;
+          const count = counts[f.key];
+          return (
+            <Pressable
+              key={f.key}
+              onPress={() => setFilter(f.key)}
+              className="rounded-full px-3.5 h-10 items-center justify-center"
+              style={{
+                backgroundColor: active ? 'rgba(59,130,246,0.28)' : 'rgba(255,255,255,0.05)',
+                borderWidth: 1,
+                borderColor: active ? 'rgba(59,130,246,0.55)' : 'rgba(255,255,255,0.12)',
+                maxHeight: 44
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+            >
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: active ? '#fff' : '#cbd5e1', fontSize: 11 }}>
+                {f.label}{count > 0 ? ` ${count}` : ''}
+              </SafeText>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
       {actionError && (
         <View style={{ marginHorizontal: 8, marginBottom: 8, padding: 10, backgroundColor: 'rgba(239,68,68,0.12)', borderWidth: 1, borderColor: 'rgba(239,68,68,0.3)', borderRadius: 10 }}>
           <SafeText style={{ color: '#EF4444', fontSize: 12 }}>{actionError}</SafeText>
         </View>
       )}
-      <FlatList
-        data={requests}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingHorizontal: 4, paddingBottom: 110 }}
-        renderItem={renderItem}
-      />
+
+      {loading ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <ActivityIndicator size={32} color="#3B82F6" />
+        </View>
+      ) : error ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <Ionicons name="alert-circle" size={48} color="#EF4444" style={{ marginBottom: 16 }} />
+          <SafeText style={{ color: '#F8FAFC', fontSize: 16, textAlign: 'center', marginBottom: 16 }}>{error}</SafeText>
+          <Pressable onPress={() => setRetryTick((t) => t + 1)} className="rounded-full p-4 flex-row items-center gap-2" style={{ backgroundColor: 'rgba(59,130,246,0.15)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.2)' }}>
+            <Ionicons name="refresh" size={18} color="#3B82F6" />
+            <SafeText style={{ color: '#3B82F6', fontSize: 14 }}>Try again</SafeText>
+          </Pressable>
+        </View>
+      ) : visibleRequests.length === 0 ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <Ionicons name="document-text-outline" size={48} color="#64748b" style={{ marginBottom: 16 }} />
+          <SafeText style={{ color: '#F8FAFC', fontSize: 16, textAlign: 'center', marginBottom: 8 }}>
+            {requests.length === 0 ? 'No requests or bookings yet' : 'Nothing in this filter'}
+          </SafeText>
+          <SafeText style={{ color: 'rgba(226,232,240,0.72)', fontSize: 13, textAlign: 'center', marginBottom: 24 }}>
+            {requests.length === 0
+              ? 'Find an operator for a single service, or plan a journey and request a full package.'
+              : 'Choose another filter to see your other requests.'}
+          </SafeText>
+          {requests.length === 0 && (
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Pressable onPress={() => router.push('/operator/describe-trip' as any)} className="rounded-full px-4 py-3 flex-row items-center gap-2" style={{ backgroundColor: '#22C55E' }}>
+                <Ionicons name="search" size={15} color="#05210f" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#05210f', fontSize: 12 }}>Find an operator</SafeText>
+              </Pressable>
+              <Pressable onPress={() => router.push('/trip/add' as any)} className="rounded-full px-4 py-3 flex-row items-center gap-2" style={{ backgroundColor: 'rgba(59,130,246,0.18)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.35)' }}>
+                <Ionicons name="map" size={15} color="#60A5FA" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#60A5FA', fontSize: 12 }}>Plan a journey</SafeText>
+              </Pressable>
+            </View>
+          )}
+        </View>
+      ) : (
+        <FlatList
+          data={visibleRequests}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: 120 }}
+          renderItem={renderItem}
+        />
+      )}
+
+      <BottomSheet
+        visible={!!manageTarget}
+        onClose={() => setManageTarget(null)}
+        title="Manage booking"
+        description={
+          manageTarget
+            ? `${manageTarget.operatorName || 'Operator'} • ${manageTarget.destination}`
+            : undefined
+        }
+      >
+        {manageTarget && (
+          <View style={{ gap: 14 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons
+                name={manageTrip ? 'briefcase' : 'layers'}
+                size={16}
+                color={manageTrip ? '#60A5FA' : '#A78BFA'}
+              />
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#E2E8F0', fontSize: 12, flex: 1 }}>
+                {manageTrip ? `Linked to ${manageTrip.title || 'your trip'}` : 'This booking is standalone'}
+              </SafeText>
+            </View>
+
+            {!manageTarget.tripId && trips.length > 0 && (
+              <View>
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, marginBottom: 8 }}>
+                  Add to an existing trip
+                </SafeText>
+                <View style={{ gap: 8 }}>
+                  {trips.slice(0, 4).map((trip) => (
+                    <Pressable
+                      key={trip.id}
+                      onPress={() => runAction(manageTarget, 'attach', { tripId: trip.id })}
+                      disabled={manageBusy === 'attach'}
+                      className="rounded-2xl px-3 py-3 flex-row items-center gap-2"
+                      style={{ backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}
+                    >
+                      <Ionicons name="briefcase-outline" size={15} color="#60A5FA" />
+                      <View style={{ flex: 1 }}>
+                        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F8FAFC', fontSize: 12 }}>
+                          {trip.title || `${trip.from} → ${trip.to}`}
+                        </SafeText>
+                        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 10 }}>
+                          {trip.from} → {trip.to}
+                        </SafeText>
+                      </View>
+                      {manageBusy === 'attach' ? (
+                        <ActivityIndicator size="small" color="#60A5FA" />
+                      ) : (
+                        <Ionicons name="add-circle-outline" size={17} color="#60A5FA" />
+                      )}
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            )}
+
+            <Pressable
+              onPress={() => createTripAroundBooking(manageTarget)}
+              className="rounded-full py-5 flex-row items-center justify-center gap-2"
+              style={{ backgroundColor: '#3B82F6' }}
+            >
+              <Ionicons name="map-outline" size={15} color="#fff" />
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 12 }}>
+                Create a trip around this booking
+              </SafeText>
+            </Pressable>
+
+            {manageTarget.status === 'confirmed' && (
+              <Pressable
+                onPress={() => runAction(manageTarget, 'complete')}
+                disabled={manageBusy === 'complete'}
+                className="rounded-full py-5 flex-row items-center justify-center gap-2"
+                style={{ backgroundColor: 'rgba(139,92,246,0.18)', borderWidth: 1, borderColor: 'rgba(139,92,246,0.35)' }}
+              >
+                {manageBusy === 'complete' ? (
+                  <ActivityIndicator size="small" color="#A78BFA" />
+                ) : (
+                  <Ionicons name="checkmark-done" size={15} color="#A78BFA" />
+                )}
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 12 }}>
+                  Mark service as completed
+                </SafeText>
+              </Pressable>
+            )}
+
+            <Pressable
+              onPress={() => setManageTarget(null)}
+              className="rounded-full py-5 items-center"
+              style={{ backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' }}
+            >
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 12 }}>
+                Keep booking as it is
+              </SafeText>
+            </Pressable>
+          </View>
+        )}
+      </BottomSheet>
+
       <PersistentTabBar />
     </View>
+  );
+}
+
+function InfoChip({
+  icon,
+  label,
+  tone = 'default',
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  tone?: 'default' | 'blue' | 'purple';
+}) {
+  const color = tone === 'blue' ? '#60A5FA' : tone === 'purple' ? '#A78BFA' : '#94a3b8';
+  return (
+    <View
+      className="rounded-full px-2.5 py-2 flex-row items-center gap-1"
+      style={{ borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' }}
+    >
+      <Ionicons name={icon} size={11} color={color} />
+      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color, fontSize: 10 }} numberOfLines={1}>
+        {label}
+      </SafeText>
+    </View>
+  );
+}
+
+function ActionButton({
+  label,
+  icon,
+  tone,
+  onPress,
+  loading,
+  disabled,
+}: {
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  tone: 'success' | 'danger' | 'primary' | 'secondary';
+  onPress: () => void;
+  loading?: boolean;
+  disabled?: boolean;
+}) {
+  const palette = {
+    success: { bg: 'rgba(34,197,94,0.3)', border: 'rgba(34,197,94,0.5)', fg: '#22C55E' },
+    danger: { bg: 'rgba(239,68,68,0.24)', border: 'rgba(239,68,68,0.45)', fg: '#EF4444' },
+    primary: { bg: 'rgba(59,130,246,0.22)', border: 'rgba(59,130,246,0.45)', fg: '#60A5FA' },
+    secondary: { bg: 'rgba(255,255,255,0.05)', border: 'rgba(255,255,255,0.12)', fg: '#cbd5e1' },
+  }[tone];
+
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      className="rounded-full p-1.5 pr-3 flex-row items-center justify-center gap-1.5"
+      style={{
+        backgroundColor: palette.bg,
+        borderWidth: 1,
+        borderColor: palette.border,
+        opacity: disabled ? 0.55 : 1,
+      }}
+    >
+      <View
+        className='w-8 h-8 items-center justify-center rounded-full'
+        style={{ backgroundColor: palette.bg }}
+      >
+        {loading ? (
+          <ActivityIndicator size="small" color={palette.fg} />
+        ) : (
+          <Ionicons name={icon} size={13} color={palette.fg} />
+        )}
+      </View>
+      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: palette.fg, fontSize: 11 }}>
+        {label}
+      </SafeText>
+    </Pressable>
   );
 }

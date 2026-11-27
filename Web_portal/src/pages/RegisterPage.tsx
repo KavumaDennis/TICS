@@ -1,8 +1,27 @@
 import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import { Eye, EyeOff, AlertCircle, User, Mail, Lock, Building2, LogIn, Globe } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  Eye,
+  EyeOff,
+  AlertCircle,
+  CheckCircle2,
+  User,
+  Mail,
+  Lock,
+  Building2,
+  LogIn,
+  Globe,
+  Check,
+  Plus,
+  X,
+} from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import AuthShell from '../components/ui/AuthShell';
+import {
+  COMMON_OPERATING_COUNTRIES,
+  OPERATOR_SERVICES,
+  normalizeCountryList,
+} from '../lib/operatorCatalog';
 
 export default function RegisterPage() {
   const [name, setName] = useState('');
@@ -10,19 +29,58 @@ export default function RegisterPage() {
   const [password, setPassword] = useState('');
   const [lodgeName, setLodgeName] = useState('');
   const [country, setCountry] = useState('');
+  const [extraCountryInput, setExtraCountryInput] = useState('');
+  const [operatingCountries, setOperatingCountries] = useState<string[]>([]);
+  const [services, setServices] = useState<string[]>(['transport', 'airport_transfer']);
+  const [formError, setFormError] = useState<string | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const { register, error, clearError } = useAuthStore();
-  const navigate = useNavigate();
+
+  const toggleService = (key: string) => {
+    setFormError(null);
+    setServices((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
+    );
+  };
+
+  const toggleCountry = (value: string) => {
+    const clean = value.trim();
+    if (!clean) return;
+    setOperatingCountries((prev) => {
+      const exists = prev.some((c) => c.toLowerCase() === clean.toLowerCase());
+      return exists ? prev.filter((c) => c.toLowerCase() !== clean.toLowerCase()) : [...prev, clean];
+    });
+  };
+
+  const addExtraCountry = () => {
+    const clean = extraCountryInput.trim();
+    if (!clean) return;
+    if (!operatingCountries.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      setOperatingCountries((prev) => [...prev, clean]);
+    }
+    setExtraCountryInput('');
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
+    if (services.length === 0) {
+      setFormError('Select at least one service your operation offers so travelers can match with you.');
+      return;
+    }
+    const mergedCountries = normalizeCountryList(country, operatingCountries);
+    if (mergedCountries.length === 0) {
+      setFormError('Enter at least one country where you operate.');
+      return;
+    }
     setSubmitting(true);
+    setFormError(null);
     clearError();
     try {
-      await register(email, password, name, lodgeName, country);
-      navigate('/dashboard');
+      await register(email, password, name, lodgeName, country, services, mergedCountries);
+      setSubmitted(true);
     } catch {
       // error is set in store
     } finally {
@@ -30,15 +88,39 @@ export default function RegisterPage() {
     }
   };
 
+  if (submitted) {
+    return (
+      <AuthShell
+        title="Application submitted"
+        subtitle="Operator access requires administrator verification before activation."
+      >
+        <div className="mb-6 flex items-start gap-3 rounded-2xl border border-success-500/25 bg-success-500/10 p-4">
+          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success-400" />
+          <div className="space-y-1 text-sm text-ink-muted">
+            <p className="font-medium text-ink">Pending administrator approval</p>
+            <p>
+              Your operator onboarding request for <span className="text-ink">{lodgeName || name}</span> has been recorded.
+              Once approved by a TICS administrator, you can sign in to the Operator Portal.
+            </p>
+          </div>
+        </div>
+        <Link to="/login" className="btn-primary w-full">
+          <LogIn className="h-4 w-4" />
+          Return to sign in
+        </Link>
+      </AuthShell>
+    );
+  }
+
   return (
     <AuthShell
       title="Create your account"
       subtitle="Register your lodge or organisation to coordinate travelers with TICS."
     >
-      {error && (
+      {(formError || error) && (
         <div className="mb-5 flex items-start gap-3 rounded-2xl border border-danger-500/25 bg-danger-500/10 p-3" role="alert">
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger-400" />
-          <p className="text-sm text-danger-400">{error}</p>
+          <p className="text-sm text-danger-400">{formError || error}</p>
         </div>
       )}
 
@@ -111,7 +193,7 @@ export default function RegisterPage() {
 
           <div>
             <label htmlFor="register-country" className="field-label">
-              Country
+              Primary country
             </label>
             <div className="relative">
               <Globe className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
@@ -141,6 +223,118 @@ export default function RegisterPage() {
                 placeholder="Gorilla Forest Lodge"
                 className="input-field pl-11"
               />
+            </div>
+          </div>
+
+          {/* Services offered (required for strict traveler matching) */}
+          <div className="sm:col-span-2">
+            <label className="field-label">
+              Services you offer <span className="text-danger-400">*</span>
+            </label>
+            <p className="mb-2 text-2xs text-ink-subtle">
+              Travelers only see operators whose listed services match what they request.
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {OPERATOR_SERVICES.map((svc) => {
+                const selected = services.includes(svc.key);
+                return (
+                  <button
+                    key={svc.key}
+                    type="button"
+                    onClick={() => toggleService(svc.key)}
+                    aria-pressed={selected}
+                    className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
+                      selected
+                        ? 'border-brand-500/60 bg-brand-500/15 text-ink'
+                        : 'border-white/10 bg-navy-800/70 text-ink-muted hover:border-white/20'
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                        selected
+                          ? 'border-brand-400 bg-brand-500 text-white'
+                          : 'border-white/20 bg-navy-900'
+                      }`}
+                    >
+                      {selected && <Check className="h-3 w-3" strokeWidth={2.8} />}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs font-medium text-ink">{svc.label}</span>
+                      <span className="block text-[10px] text-ink-subtle">{svc.hint}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Additional countries of operation */}
+          <div className="sm:col-span-2">
+            <label htmlFor="register-extra-country" className="field-label">
+              Additional countries you operate in <span className="text-ink-subtle">(optional)</span>
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="register-extra-country"
+                type="text"
+                value={extraCountryInput}
+                onChange={(e) => setExtraCountryInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    addExtraCountry();
+                  }
+                }}
+                placeholder="e.g. Kenya, Rwanda"
+                className="input-field flex-1"
+              />
+              <button
+                type="button"
+                onClick={addExtraCountry}
+                className="btn-secondary shrink-0 px-3.5"
+              >
+                <Plus className="h-4 w-4" />
+                Add
+              </button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {COMMON_OPERATING_COUNTRIES.slice(0, 6).map((c) => {
+                const active =
+                  country.trim().toLowerCase() === c.toLowerCase() ||
+                  operatingCountries.some((item) => item.toLowerCase() === c.toLowerCase());
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => toggleCountry(c)}
+                    className={`rounded-full border px-2.5 py-1 text-2xs transition-colors ${
+                      active
+                        ? 'border-brand-500/50 bg-brand-500/15 text-brand-200'
+                        : 'border-white/10 bg-white/[0.03] text-ink-subtle hover:text-ink'
+                    }`}
+                  >
+                    {c}
+                  </button>
+                );
+              })}
+              {operatingCountries
+                .filter(
+                  (c) =>
+                    !COMMON_OPERATING_COUNTRIES.slice(0, 6).some(
+                      (known) => known.toLowerCase() === c.toLowerCase(),
+                    ),
+                )
+                .map((c) => (
+                  <span
+                    key={c}
+                    className="inline-flex items-center gap-1 rounded-full border border-brand-500/40 bg-brand-500/15 px-2.5 py-1 text-2xs text-brand-200"
+                  >
+                    {c}
+                    <button type="button" onClick={() => toggleCountry(c)} aria-label={`Remove ${c}`}>
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
             </div>
           </div>
         </div>

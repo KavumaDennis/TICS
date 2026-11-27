@@ -1,21 +1,20 @@
 /**
  * RecoveryTripScreen.tsx
  * ─────────────────────────────────────────────────────────────────────────────
- * Traveler-facing recovery screen.
+ * Traveler-facing Trip Recovery screen.
  *
- * Lifecycle:
- *   1. Start the EXISTING monitoring listeners (flight / weather / alerts).
- *   2. Listen to the persisted `recoveryPlans/{tripId}` doc (shared with the
- *      operator portal) so operator responses appear in real time.
- *   3. Run analyzeTripRecovery() over the monitoring data; when a disruption
- *      is found, persist a plan and notify the assigned operator.
- *   4. Let the traveler review, accept, dismiss, request assistance, check off
- *      individual actions, and complete the plan.
- *
- * Every disruption/action is labelled verified | estimate | suggestion.
- * ────────────────────────────────────────────────────────────────────────────
+ * Features:
+ *  - Preserves deterministic RecoveryService & real-time recoveryPlans/{tripId}
+ *  - Displays live flight/weather freshness & flags any contradiction with live state
+ *  - Clearly distinguishes Suggested Options, User-Selected/Accepted Plan,
+ *    Operator Assistance Requested, Confirmed Operator Response, and Completed Steps
+ *  - Step filters (All / Pending / Completed) & expandable Recovery History
+ *  - Confirmation dialogs before dismissing or marking recovery complete
+ *  - Consistent TICS dark theme & Ionicons (zero emojis)
+ * ─────────────────────────────────────────────────────────────────────────────
  */
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -29,6 +28,16 @@ import {
 import { SafeText } from '@/src/components/responsive/SafeText';
 import PersistentTabBar from '@/src/components/PersistentTabBar';
 import BottomSheet from '@/src/components/ui/BottomSheet';
+import { useAlertModal } from '@/src/components/AlertModal';
+import {
+  FilterChip,
+  HeaderIconButton,
+  ScreenHeader,
+  StateView,
+  StatusBadge,
+  type IoniconName,
+  type SemanticTone,
+} from '@/src/components/ui/TicsPrimitives';
 import { useTripStore } from '@/src/store/tripStore';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useFlightMonitoringStore } from '@/src/store/flightMonitoringStore';
@@ -52,26 +61,58 @@ import {
   notifyOperatorRecoveryAssistance,
   notifyOperatorRecoveryPlan,
 } from '@/src/services/NotificationService';
+import {
+  classifyWeatherRisk,
+  detectRecoveryLiveConflict,
+  formatRelativeFreshness,
+} from '@/src/utils/moduleFilters';
 
-const SEVERITY_CONFIG: Record<string, { color: string; bg: string; label: string }> = {
-  info: { color: '#3B82F6', bg: 'rgba(59,130,246,0.15)', label: 'INFO' },
-  warning: { color: '#F59E0B', bg: 'rgba(245,158,11,0.15)', label: 'WARNING' },
-  critical: { color: '#DC2626', bg: 'rgba(220,38,38,0.20)', label: 'CRITICAL' },
+const SEVERITY_CONFIG: Record<string, { tone: SemanticTone; color: string; bg: string; label: string }> = {
+  info: { tone: 'info', color: '#60A5FA', bg: 'rgba(59,130,246,0.14)', label: 'INFO' },
+  warning: { tone: 'warning', color: '#F59E0B', bg: 'rgba(245,158,11,0.14)', label: 'WARNING' },
+  critical: { tone: 'critical', color: '#EF4444', bg: 'rgba(239,68,68,0.16)', label: 'CRITICAL' },
 };
 
-const BASIS_CONFIG: Record<string, { color: string; bg: string; label: string }> = {
-  verified: { color: '#22C55E', bg: 'rgba(34,197,94,0.15)', label: 'VERIFIED' },
-  estimate: { color: '#F59E0B', bg: 'rgba(245,158,11,0.15)', label: 'ESTIMATE' },
-  suggestion: { color: '#38BDF8', bg: 'rgba(56,189,248,0.15)', label: 'AI SUGGESTION' },
+const BASIS_CONFIG: Record<string, { tone: SemanticTone; label: string }> = {
+  verified: { tone: 'success', label: 'VERIFIED DATA' },
+  estimate: { tone: 'warning', label: 'ESTIMATE' },
+  suggestion: { tone: 'info', label: 'SUGGESTED OPTION' },
 };
 
-const STATUS_LABEL: Record<string, string> = {
-  active: 'Recovery in progress',
-  accepted: 'Plan accepted',
-  assistance_requested: 'Assistance requested',
-  completed: 'Recovery complete',
-  dismissed: 'Plan dismissed',
+const STATUS_META: Record<string, { label: string; tone: SemanticTone; icon: IoniconName; hint: string }> = {
+  active: {
+    label: 'Suggested Recovery Plan',
+    tone: 'warning',
+    icon: 'shield-outline',
+    hint: 'Review the suggested steps below, then accept the plan or request operator assistance.',
+  },
+  accepted: {
+    label: 'User-Selected Plan (Accepted)',
+    tone: 'info',
+    icon: 'checkmark-circle-outline',
+    hint: 'Check off each completed step below, then mark recovery complete.',
+  },
+  assistance_requested: {
+    label: 'Operator Assistance Requested',
+    tone: 'accent',
+    icon: 'chatbubble-ellipses-outline',
+    hint: 'Your operator has been notified and can respond directly below.',
+  },
+  completed: {
+    label: 'Recovery Completed',
+    tone: 'success',
+    icon: 'shield-checkmark-outline',
+    hint: 'All recovery actions for this disruption have been completed.',
+  },
+  dismissed: {
+    label: 'Plan Dismissed',
+    tone: 'neutral',
+    icon: 'eye-off-outline',
+    hint: 'This plan was dismissed. A new disruption will generate a fresh recovery plan.',
+  },
 };
+
+type StepFilter = 'all' | 'pending' | 'completed';
 
 export default function RecoveryTripScreen() {
   const router = useRouter();
@@ -94,6 +135,10 @@ export default function RecoveryTripScreen() {
   const [assistMessage, setAssistMessage] = useState('');
   const [retryTick, setRetryTick] = useState(0);
   const [roadETA, setRoadETA] = useState<number | null>(null);
+  const [stepFilter, setStepFilter] = useState<StepFilter>('all');
+  const [showHistory, setShowHistory] = useState(false);
+
+  const { modal: confirmModal, showAlert } = useAlertModal();
 
   // Road ETA from routing (null when coordinates/API unavailable — never invented).
   useEffect(() => {
@@ -109,23 +154,20 @@ export default function RecoveryTripScreen() {
     };
   }, [trip]);
 
-  // Guard so concurrent data snapshots never double-save a plan.
   const savingRef = useRef(false);
-  // Latest plan ref for use inside callbacks without stale closures.
   const planRef = useRef<RecoveryPlan | null>(null);
   planRef.current = plan;
 
-  /* ── 1 & 2: monitoring listeners + realtime plan listener ─────────────── */
-
+  // 1 & 2: monitoring listeners (never stop global listeners on unmount) + realtime plan listener
   useEffect(() => {
     if (!trip || !uid) return;
     const fm = useFlightMonitoringStore.getState();
     const ws = useWeatherStore.getState();
     const as = useAlertStore.getState();
 
-    fm.startFlightMonitoringListener(trip.id);
-    ws.startWeatherListener(trip.id);
-    as.startAlertsListener(uid, trip.id);
+    if (!fm.byTripId[trip.id]) fm.startFlightMonitoringListener(trip.id);
+    if (!ws.byTripId[trip.id]) ws.startWeatherListener(trip.id);
+    if (!as.alertsByTripId[trip.id]) as.startAlertsListener(uid, trip.id);
 
     const unsubPlan = listenToRecoveryPlan(
       trip.id,
@@ -139,19 +181,11 @@ export default function RecoveryTripScreen() {
     );
 
     return () => {
-      fm.stopFlightMonitoringListener(trip.id);
-      ws.stopWeatherListener(trip.id);
-      as.stopAlertsListener(trip.id);
       unsubPlan();
     };
   }, [trip, uid]);
 
-  /* ── 3: detect → analyze → persist or refresh ───────────────────────────
-     Re-runs whenever monitoring data changes. A new plan is saved only when
-     none exists or a genuinely different disruption supersedes the current
-     plan (shouldRefreshPlan) — same-type re-detections are deduplicated and
-     prior plan generations are archived into `history`, never overwritten. */
-
+  // 3: detect → analyze → persist or refresh
   useEffect(() => {
     if (!trip || !uid) return;
 
@@ -187,8 +221,6 @@ export default function RecoveryTripScreen() {
 
     (async () => {
       try {
-        // Re-read from Firestore: another session may have saved a plan while
-        // this screen was open — never supersede fresher state blindly.
         const persisted = await loadRecoveryPlan(trip.id);
         if (persisted && !shouldRefreshPlan(persisted, generated)) {
           if (!cancelled) {
@@ -239,8 +271,7 @@ export default function RecoveryTripScreen() {
     };
   }, [trip, uid, flight, weather, alerts, roadETA, retryTick]);
 
-  /* ── 4: traveler actions ──────────────────────────────────────────────── */
-
+  // 4: traveler actions
   const toggleAction = async (action: RecoveryAction) => {
     const current = planRef.current;
     if (!current || action.completed) return;
@@ -290,325 +321,557 @@ export default function RecoveryTripScreen() {
     }
   };
 
-  /* ── Render states ────────────────────────────────────────────────────── */
+  const confirmDismiss = () => {
+    showAlert(
+      'Dismiss Recovery Plan?',
+      'Dismissing hides this plan until a new disruption is detected. You can still view alerts and trip details anytime.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Dismiss Plan', style: 'destructive', onPress: () => void changeStatus('dismissed') },
+      ],
+    );
+  };
+
+  const confirmComplete = () => {
+    showAlert(
+      'Mark Recovery Complete?',
+      'This marks the current disruption as resolved and locks this recovery plan in your history.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Complete Recovery', style: 'primary', onPress: () => void changeStatus('completed') },
+      ],
+    );
+  };
+
+  const filteredActions = useMemo(() => {
+    if (!plan) return [];
+    if (stepFilter === 'pending') return plan.actions.filter((a) => !a.completed);
+    if (stepFilter === 'completed') return plan.actions.filter((a) => a.completed);
+    return plan.actions;
+  }, [plan, stepFilter]);
+
+  const liveConflictNotice = useMemo(() => {
+    if (!plan) return null;
+    return detectRecoveryLiveConflict({
+      planDisruptionType: plan.disruption.type,
+      planStatus: plan.status,
+      flightStatus: flight?.status ?? null,
+      delayMinutes: flight?.delayMinutes ?? null,
+      weatherRiskScore: weather?.riskScore ?? null,
+    });
+  }, [plan, flight?.status, flight?.delayMinutes, weather?.riskScore]);
+
+  /* ── Guard states ─────────────────────────────────────────────────────── */
 
   if (!trip) {
     return (
-      <View className="flex-1 items-center justify-center px-6">
-        <MaterialCommunityIcons name="alert-circle-outline" size={64} color="#94a3b8" />
-        <SafeText className="text-tics-muted text-[16px] mt-4 text-center">Trip not found</SafeText>
-        <Pressable
-          onPress={() => router.back()}
-          className="mt-6 rounded-full bg-tics-amber/35 border border-tics-amber/20 px-6 py-3"
-        >
-          <SafeText className="text-tics-text text-[14px]">Go Back</SafeText>
-        </Pressable>
+      <View className="flex-1 bg-[#0a0b1e]">
+        <ScreenHeader title="Trip Recovery" onBack={() => router.back()} />
+        <StateView
+          variant="empty"
+          icon="alert-circle-outline"
+          title="Trip not found"
+          message="We could not locate this trip. Return to your trips list and select an active trip."
+          actionLabel="Go Back"
+          onAction={() => router.back()}
+        />
       </View>
     );
   }
 
   if (phase === 'loading') {
     return (
-      <View className="flex-1 items-center justify-center">
-        <ActivityIndicator size="large" color="#F59E0B" />
-        <SafeText className="text-tics-muted text-[14px] mt-4">Analyzing your trip...</SafeText>
+      <View className="flex-1 bg-[#0a0b1e]">
+        <ScreenHeader title="Trip Recovery" subtitle={trip.title} onBack={() => router.back()} />
+        <StateView
+          variant="loading"
+          title="Analyzing live trip data..."
+          message="Checking flight status, weather risk, and active disruption alerts."
+        />
       </View>
     );
   }
 
   if (phase === 'error') {
     return (
-      <View className="flex-1 items-center justify-center px-6">
-        <MaterialCommunityIcons name="cloud-alert-outline" size={64} color="#F59E0B" />
-        <SafeText className="text-tics-text text-[16px] mt-4 text-center">Could not analyze this trip</SafeText>
-        <SafeText className="text-tics-muted text-[13px] mt-2 text-center">{error}</SafeText>
-        <Pressable
-          onPress={() => {
+      <View className="flex-1 bg-[#0a0b1e]">
+        <ScreenHeader title="Trip Recovery" subtitle={trip.title} onBack={() => router.back()} />
+        <StateView
+          variant="error"
+          icon="cloud-offline-outline"
+          title="Could not analyze this trip"
+          message={error ?? 'An error occurred while syncing recovery data.'}
+          actionLabel="Retry"
+          onAction={() => {
             setError(null);
             setPhase('loading');
             setRetryTick((t) => t + 1);
           }}
-          className="mt-6 rounded-full bg-tics-amber/35 border border-tics-amber/20 px-6 py-3"
-        >
-          <SafeText className="text-tics-text text-[14px]">Retry</SafeText>
-        </Pressable>
+        />
       </View>
     );
   }
 
-  // Genuine empty state — only reached after a full analysis pass found nothing.
   if (!plan) {
     return (
-      <View className="flex-1 items-center justify-center px-6">
-        <MaterialCommunityIcons name="check-circle-outline" size={64} color="#22C55E" />
-        <SafeText className="text-tics-text text-[16px] mt-4 text-center">No active disruptions</SafeText>
-        <SafeText className="text-tics-muted text-[14px] mt-2 text-center">Your trip is proceeding normally</SafeText>
-        <Pressable
-          onPress={() => router.back()}
-          className="mt-6 rounded-full bg-tics-amber/35 border border-tics-amber/20 px-10 py-3"
-        >
-          <SafeText className="text-tics-text text-[14px]">Return to Trip</SafeText>
-        </Pressable>
+      <View className="flex-1 bg-[#0a0b1e]">
+        <ScreenHeader title="Trip Recovery" subtitle={trip.title} onBack={() => router.back()} />
+        <StateView
+          variant="empty"
+          icon="shield-checkmark-outline"
+          title="No active disruptions"
+          message="Live flight and weather monitoring show your trip is proceeding normally."
+          actionLabel="View Trip Details"
+          onAction={() => router.push({ pathname: '/trips/[id]', params: { id: trip.id } } as any)}
+          secondaryLabel="Alerts Center"
+          onSecondaryAction={() => router.push('/alerts-center' as any)}
+        />
+        <PersistentTabBar />
       </View>
     );
   }
 
   const sev = SEVERITY_CONFIG[plan.disruption.severity] ?? SEVERITY_CONFIG.warning;
   const disruptionBasis = BASIS_CONFIG[plan.disruption.basis] ?? BASIS_CONFIG.estimate;
+  const statusMeta = STATUS_META[plan.status] ?? STATUS_META.active;
   const complete = isPlanComplete(plan);
   const dismissed = plan.status === 'dismissed';
+  const completedCount = plan.actions.filter((a) => a.completed).length;
+  const pendingCount = plan.actions.length - completedCount;
+  const weatherRisk = weather ? classifyWeatherRisk(weather.riskScore) : null;
+  const flightFreshness = formatRelativeFreshness(flight?.updatedAt);
+  const planHistory = Array.isArray(plan.history) ? plan.history : [];
 
   return (
     <View className="flex-1 bg-[#0a0b1e]">
-      <View className="p-2 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full mb-3">
-        <Pressable
-          onPress={() => router.back()}
-          style={{ height: 46, width: 46 }}
-          className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20"
-        >
-          <Ionicons name="chevron-back" size={20} color="rgba(248,250,252,0.9)" />
-        </Pressable>
-        <View className="flex-1">
-          <SafeText className="text-[16px] text-tics-text font-bold" numberOfLines={1}>Recovery Plan</SafeText>
-          <SafeText className="text-[11px] text-tics-muted" numberOfLines={1}>{trip.title}</SafeText>
-        </View>
-        <View style={{ paddingHorizontal: 12, paddingVertical: 4, borderRadius: 99, backgroundColor: sev.bg }}>
-          <SafeText style={{ color: sev.color, fontSize: 11 }}>{sev.label}</SafeText>
-        </View>
-      </View>
-
-      <ScrollView className="px-1" contentContainerStyle={{ gap: 16, paddingBottom: 100 }}>
-        {/* ── Status / operator response banner ── */}
-        <View
-          className="rounded-2xl border p-4 flex-row items-center gap-3"
-          style={{
-            borderColor: dismissed ? 'rgba(148,163,184,0.3)' : sev.color + '55',
-            backgroundColor: dismissed ? 'rgba(148,163,184,0.08)' : sev.bg,
-          }}
-        >
-          <Ionicons
-            name={dismissed ? 'eye-off-outline' : complete ? 'checkmark-circle' : 'pulse-outline'}
-            size={20}
-            color={dismissed ? '#94a3b8' : sev.color}
+      <ScreenHeader
+        title="Recovery Plan"
+        subtitle={`${trip.title}${trip.flightNumber ? ` · ${trip.flightNumber}` : ''}`}
+        onBack={() => router.back()}
+        rightActions={
+          <HeaderIconButton
+            icon="notifications-outline"
+            onPress={() => router.push('/alerts-center' as any)}
+            accessibilityLabel="Open Alerts Center"
           />
-          <SafeText
-            className="text-[13px] font-medium flex-1"
-            style={{ color: dismissed ? '#94a3b8' : sev.color }}
-          >
-            {STATUS_LABEL[plan.status] ?? plan.status}
+        }
+      />
+
+      <ScrollView
+        className="flex-1 px-3"
+        contentContainerStyle={{ gap: 14, paddingBottom: 110, paddingTop: 4 }}
+        showsVerticalScrollIndicator={false}
+      >
+        {/* Status Banner */}
+        <View
+          style={{
+            borderColor: dismissed ? 'rgba(148,163,184,0.28)' : `${sev.color}45`,
+            backgroundColor: dismissed ? 'rgba(255,255,255,0.04)' : sev.bg,
+            borderWidth: 1,
+          }}
+          className="rounded-3xl p-4"
+        >
+          <View className="flex-row items-center justify-between gap-2 mb-2">
+            <StatusBadge label={statusMeta.label.toUpperCase()} tone={statusMeta.tone} icon={statusMeta.icon} />
+            <StatusBadge label={sev.label} tone={sev.tone} />
+          </View>
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[12px] leading-5">
+            {statusMeta.hint}
           </SafeText>
         </View>
 
+        {/* Contradiction / Freshness Check Banner */}
+        {liveConflictNotice && (
+          <View className="rounded-3xl border border-amber-400/35 bg-amber-500/12 p-4 flex-row items-start gap-3">
+            <Ionicons name="information-circle-outline" size={18} color="#FBBF24" style={{ marginTop: 1 }} />
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-amber-200 text-[12px] leading-5 flex-1">
+              {liveConflictNotice}
+            </SafeText>
+          </View>
+        )}
+
+        {/* Confirmed Operator Response */}
         {plan.operatorResponse?.note ? (
-          <View className="rounded-2xl border border-tics-green/30 bg-tics-green/10 p-4">
-            <SafeText className="text-tics-green text-[11px] uppercase mb-1">Operator response</SafeText>
-            <SafeText className="text-tics-text text-[13px]">{plan.operatorResponse.note}</SafeText>
+          <View className="rounded-3xl border border-tics-green/35 bg-tics-green/12 p-4">
+            <View className="flex-row items-center gap-2 mb-1.5">
+              <Ionicons name="checkmark-done-circle-outline" size={16} color="#22C55E" />
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-green text-[11px] uppercase tracking-wider">
+                Confirmed Operator Response
+              </SafeText>
+            </View>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[13px] leading-5">
+              {plan.operatorResponse.note}
+            </SafeText>
           </View>
         ) : null}
 
-        {/* ── Disruption card ── */}
-        <View className="rounded-4xl border border-tics-amber/40 bg-white/[0.06] p-5">
-          <View className="flex-row items-center gap-3 mb-3">
-            <MaterialCommunityIcons name="alert-outline" size={24} color={sev.color} />
-            <SafeText className="text-tics-text text-[16px] font-bold flex-1" numberOfLines={3}>
-              {plan.disruption.title}
-            </SafeText>
-            <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99, backgroundColor: disruptionBasis.bg }}>
-              <SafeText style={{ color: disruptionBasis.color, fontSize: 9 }}>{disruptionBasis.label}</SafeText>
-            </View>
-          </View>
-          <SafeText className="text-tics-muted text-[13px]">{plan.disruption.message}</SafeText>
-          <SafeText className="text-tics-muted text-[12px] mt-2 italic">{plan.summary}</SafeText>
-          {(plan.disruption.details?.delayMinutes ?? 0) > 0 && (
-            <View className="mt-3 flex-row items-center gap-2">
-              <Ionicons name="time-outline" size={16} color="#F59E0B" />
-              <SafeText className="text-tics-amber text-[14px]">
-                Delay: {plan.disruption.details.delayMinutes} minutes
+        {/* Disruption Details Card */}
+        <View className="rounded-3xl border border-white/12 bg-white/[0.05] p-4">
+          <View className="flex-row items-start justify-between gap-2 mb-2.5">
+            <View className="flex-row items-center gap-2.5 flex-1">
+              <View
+                style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: `${sev.color}22` }}
+                className="items-center justify-center"
+              >
+                <Ionicons name="warning-outline" size={18} color={sev.color} />
+              </View>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[16px] flex-1" numberOfLines={3}>
+                {plan.disruption.title}
               </SafeText>
             </View>
-          )}
-          {plan.newETA && (
-            <View className="mt-2 flex-row items-center gap-2">
-              <Ionicons name="calendar-outline" size={16} color="#3B82F6" />
-              <SafeText className="text-tics-blue text-[14px]">New arrival: {plan.newETA}</SafeText>
-            </View>
-          )}
-        </View>
-
-        {/* ── Recovery actions ── */}
-        <View className="rounded-4xl border border-tics-amber/40 bg-white/[0.06] p-5">
-          <View className="flex-row items-center justify-between mb-4">
-            <SafeText className="text-tics-text text-[14px] font-bold">RECOVERY ACTIONS</SafeText>
-            <SafeText className="text-tics-muted text-[12px]">
-              {plan.actions.filter((a) => a.completed).length}/{plan.actions.length}
-            </SafeText>
+            <StatusBadge label={disruptionBasis.label} tone={disruptionBasis.tone} />
           </View>
 
-          <View className="gap-3">
-            {plan.actions.map((action) => {
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[13px] leading-5">
+            {plan.disruption.message}
+          </SafeText>
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[12px] mt-2 leading-5">
+            {plan.summary}
+          </SafeText>
+
+          <View className="flex-row flex-wrap gap-3 mt-3 pt-3 border-t border-white/10">
+            {(plan.disruption.details?.delayMinutes ?? 0) > 0 && (
+              <View className="flex-row items-center gap-1.5">
+                <Ionicons name="time-outline" size={14} color="#F59E0B" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-amber-300 text-[12px]">
+                  Delay: {plan.disruption.details.delayMinutes} min
+                </SafeText>
+              </View>
+            )}
+            {plan.newETA && (
+              <View className="flex-row items-center gap-1.5">
+                <Ionicons name="calendar-outline" size={14} color="#60A5FA" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-300 text-[12px]">
+                  Est. arrival: {plan.newETA}
+                </SafeText>
+              </View>
+            )}
+          </View>
+        </View>
+
+        {/* Live Monitoring Snapshot (prevents contradicting live flight/weather data) */}
+        {(flight || weather) && (
+          <View className="rounded-3xl border border-white/10 bg-white/[0.04] p-4">
+            <View className="flex-row items-center justify-between mb-2.5">
+              <View className="flex-row items-center gap-2">
+                <Ionicons name="pulse-outline" size={15} color="#60A5FA" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-300 text-[11px] uppercase tracking-wider">
+                  Live Trip Telemetry
+                </SafeText>
+              </View>
+              {flightFreshness && (
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[10px]">
+                  {flightFreshness}
+                </SafeText>
+              )}
+            </View>
+
+            <View className="gap-2">
+              {flight && (
+                <View className="flex-row justify-between">
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[12px]">
+                    Flight ({trip.flightNumber || 'Monitored'})
+                  </SafeText>
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px]">
+                    {flight.status.toUpperCase()}
+                    {flight.delayMinutes ? ` · +${flight.delayMinutes}m` : ''}
+                    {flight.gate ? ` · Gate ${flight.gate}` : ''}
+                  </SafeText>
+                </View>
+              )}
+              {weather && weatherRisk && (
+                <View className="flex-row justify-between">
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[12px]">
+                    Weather ({weather.label})
+                  </SafeText>
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: weatherRisk.color }} className="text-[12px]">
+                    {weather.tempC != null ? `${Math.round(weather.tempC)}°C · ` : ''}
+                    {weatherRisk.label} ({weather.riskScore}/10)
+                  </SafeText>
+                </View>
+              )}
+            </View>
+          </View>
+        )}
+
+        {/* Recovery Actions Checklist + Step Filter */}
+        <View className="rounded-3xl border border-white/12 bg-white/[0.05] p-4">
+          <View className="flex-row items-center justify-between mb-3">
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[13px] tracking-wider uppercase">
+              Recovery Actions
+            </SafeText>
+            <StatusBadge
+              label={`${completedCount}/${plan.actions.length} DONE`}
+              tone={complete ? 'success' : 'accent'}
+            />
+          </View>
+
+          <View className="flex-row gap-2 mb-3">
+            <FilterChip label="All" count={plan.actions.length} active={stepFilter === 'all'} onPress={() => setStepFilter('all')} />
+            <FilterChip label="Pending" count={pendingCount} active={stepFilter === 'pending'} tone="warning" onPress={() => setStepFilter('pending')} />
+            <FilterChip label="Done" count={completedCount} active={stepFilter === 'completed'} tone="success" onPress={() => setStepFilter('completed')} />
+          </View>
+
+          <View className="gap-2.5">
+            {filteredActions.map((action) => {
               const busy = completingIds.has(action.id);
               const basis = BASIS_CONFIG[action.basis] ?? BASIS_CONFIG.estimate;
               return (
                 <Pressable
                   key={action.id}
-                  onPress={() => toggleAction(action)}
-                  disabled={action.completed || busy || dismissed}
+                  onPress={() => void toggleAction(action)}
+                  disabled={action.completed || busy || dismissed || plan.status === 'completed'}
                   className={[
-                    'rounded-2xl border p-4',
-                    action.completed ? 'border-tics-green/30 bg-tics-green/10' : 'border-tics-amber/30 bg-white/[0.04]',
+                    'rounded-2xl border p-3.5 active:opacity-80',
+                    action.completed
+                      ? 'border-tics-green/35 bg-tics-green/10'
+                      : 'border-white/12 bg-white/[0.04]',
                   ].join(' ')}
                 >
-                  <View className="flex-row items-center gap-3">
+                  <View className="flex-row items-start gap-3">
                     <View
                       className={[
-                        'w-6 h-6 rounded-full border-2 items-center justify-center',
-                        action.completed ? 'border-tics-green bg-tics-green/20' : 'border-tics-amber/50',
+                        'w-6 h-6 rounded-full border-2 items-center justify-center mt-0.5',
+                        action.completed ? 'border-tics-green bg-tics-green/20' : 'border-tics-amber/60',
                       ].join(' ')}
                     >
-                      {action.completed && <Ionicons name="checkmark" size={14} color="#22C55E" />}
+                      {busy ? (
+                        <ActivityIndicator size={10} color="#F59E0B" />
+                      ) : action.completed ? (
+                        <Ionicons name="checkmark" size={14} color="#22C55E" />
+                      ) : null}
                     </View>
                     <View className="flex-1">
-                      <SafeText
-                        className={['text-[13px] font-medium', action.completed ? 'text-tics-green' : 'text-tics-text'].join(' ')}
-                        numberOfLines={2}
-                      >
-                        {action.label}
-                      </SafeText>
-                      <SafeText className="text-tics-muted text-[11px] mt-0.5" numberOfLines={3}>
+                      <View className="flex-row items-center justify-between gap-2">
+                        <SafeText
+                          style={{ fontFamily: 'ShareTech_400Regular' }}
+                          className={`text-[13px] flex-1 ${action.completed ? 'text-tics-green' : 'text-tics-text'}`}
+                          numberOfLines={2}
+                        >
+                          {action.label}
+                        </SafeText>
+                        <StatusBadge
+                          label={action.completed ? 'COMPLETED' : basis.label}
+                          tone={action.completed ? 'success' : basis.tone}
+                        />
+                      </View>
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[12px] mt-1 leading-4">
                         {action.description}
                       </SafeText>
+                      {(action.estimatedMinutes != null || action.estimatedCost) && (
+                        <View className="mt-2 flex-row flex-wrap gap-x-4 gap-y-1">
+                          {action.estimatedMinutes != null && (
+                            <View className="flex-row items-center gap-1">
+                              <Ionicons name="time-outline" size={11} color="#94A3B8" />
+                              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[11px]">
+                                ~{action.estimatedMinutes} min
+                              </SafeText>
+                            </View>
+                          )}
+                          {action.estimatedCost && (
+                            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[11px]">
+                              {action.estimatedCost}
+                            </SafeText>
+                          )}
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[11px]">
+                            Feasibility: {action.feasibility}
+                          </SafeText>
+                        </View>
+                      )}
                     </View>
-                    {busy ? (
-                      <ActivityIndicator size="small" color="#F59E0B" />
-                    ) : (
-                      <View style={{ paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99, backgroundColor: basis.bg }}>
-                        <SafeText style={{ color: basis.color, fontSize: 9 }}>{basis.label}</SafeText>
-                      </View>
-                    )}
                   </View>
-                  {(action.estimatedMinutes != null || action.estimatedCost) && (
-                    <View className="mt-2 flex-row flex-wrap gap-x-4 gap-y-1">
-                      {action.estimatedMinutes != null && (
-                        <SafeText className="text-tics-muted text-[11px]">
-                          ~{action.estimatedMinutes} min
-                        </SafeText>
-                      )}
-                      {action.estimatedCost && (
-                        <SafeText className="text-tics-muted text-[11px] flex-1">{action.estimatedCost}</SafeText>
-                      )}
-                      <SafeText className="text-tics-muted text-[11px]">
-                        Feasibility: {action.feasibility}
-                      </SafeText>
-                    </View>
-                  )}
                 </Pressable>
               );
             })}
+
+            {filteredActions.length === 0 && (
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[12px] text-center py-4">
+                No {stepFilter} steps in this recovery plan.
+              </SafeText>
+            )}
           </View>
         </View>
 
-        {/* ── Plan-level actions ── */}
+        {/* Plan-Level Lifecycle Controls */}
         {!dismissed && (
-          <View className="gap-3">
+          <View className="gap-2.5">
             {actionError && (
-              <View className="rounded-2xl border border-red-500/40 bg-red-500/10 p-3">
-                <SafeText className="text-red-400 text-[12px]">{actionError}</SafeText>
+              <View className="rounded-2xl border border-tics-red/35 bg-tics-red/12 p-3 flex-row items-center gap-2">
+                <Ionicons name="alert-circle-outline" size={16} color="#EF4444" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-red-300 text-[12px] flex-1">
+                  {actionError}
+                </SafeText>
               </View>
             )}
 
             {plan.status !== 'completed' && (
-              <View className="flex-row gap-3">
+              <View className="flex-row gap-2.5">
                 {plan.status !== 'accepted' && (
                   <Pressable
-                    onPress={() => changeStatus('accepted')}
+                    onPress={() => void changeStatus('accepted')}
                     disabled={busyStatus != null}
-                    className="flex-1 rounded-full bg-tics-green/25 border border-tics-green/40 p-4 items-center"
+                    className="flex-1 rounded-full bg-tics-green/20 border border-tics-green/40 py-3.5 px-4 items-center flex-row justify-center gap-1.5 active:opacity-80"
                   >
                     {busyStatus === 'accepted' ? (
                       <ActivityIndicator size="small" color="#22C55E" />
                     ) : (
-                      <SafeText className="text-tics-green text-[13px] font-medium">Accept Plan</SafeText>
+                      <>
+                        <Ionicons name="checkmark-circle-outline" size={16} color="#22C55E" />
+                        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-green text-[12px]">
+                          Accept Plan
+                        </SafeText>
+                      </>
                     )}
                   </Pressable>
                 )}
+
                 <Pressable
                   onPress={() => setAssistVisible(true)}
                   disabled={busyStatus != null}
-                  className="flex-1 rounded-full bg-sky-500/20 border border-sky-500/40 p-4 items-center"
+                  className="flex-1 rounded-full bg-tics-blue/20 border border-tics-blue/40 py-3.5 px-4 items-center flex-row justify-center gap-1.5 active:opacity-80"
                 >
-                  <SafeText className="text-sky-300 text-[13px] font-medium">Request Assistance</SafeText>
+                  <Ionicons name="chatbubble-ellipses-outline" size={16} color="#93C5FD" />
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-200 text-[12px]">
+                    Ask Operator
+                  </SafeText>
                 </Pressable>
+
                 <Pressable
-                  onPress={() => changeStatus('dismissed')}
+                  onPress={confirmDismiss}
                   disabled={busyStatus != null}
-                  className="rounded-full border border-white/15 bg-white/[0.05] px-5 items-center justify-center"
+                  className="rounded-full border border-white/15 bg-white/[0.05] px-4 py-3.5 items-center justify-center active:opacity-80"
                 >
                   {busyStatus === 'dismissed' ? (
-                    <ActivityIndicator size="small" color="#94a3b8" />
+                    <ActivityIndicator size="small" color="#94A3B8" />
                   ) : (
-                    <SafeText className="text-tics-muted text-[13px]">Dismiss</SafeText>
+                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[12px]">
+                      Dismiss
+                    </SafeText>
                   )}
                 </Pressable>
               </View>
             )}
 
-            {plan.status !== 'completed' && (
+            {plan.status === 'accepted' && (
               <Pressable
-                onPress={() => changeStatus('completed')}
+                onPress={confirmComplete}
                 disabled={!complete || busyStatus != null}
                 className={[
-                  'rounded-full p-4 items-center border',
+                  'rounded-full py-4 px-5 items-center justify-center flex-row gap-2 border',
                   complete
-                    ? 'bg-tics-amber/35 border-tics-amber/40'
+                    ? 'bg-tics-amber/40 border-tics-amber/50 active:opacity-80'
                     : 'bg-white/[0.03] border-white/10 opacity-50',
                 ].join(' ')}
               >
                 {busyStatus === 'completed' ? (
-                  <ActivityIndicator size="small" color="#F59E0B" />
+                  <ActivityIndicator size="small" color="#F8FAFC" />
                 ) : (
-                  <SafeText className="text-tics-text text-[13px] font-medium">
-                    {complete ? 'Mark Recovery Complete' : 'Complete all steps to finish recovery'}
-                  </SafeText>
+                  <>
+                    <Ionicons name="shield-checkmark-outline" size={17} color="#F8FAFC" />
+                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[13px]">
+                      {complete ? 'Mark Recovery Complete' : `Complete all ${pendingCount} remaining step${pendingCount !== 1 ? 's' : ''} to finish`}
+                    </SafeText>
+                  </>
                 )}
               </Pressable>
             )}
           </View>
         )}
 
-        {/* ── Trip summary ── */}
-        <View className="rounded-4xl border border-tics-amber/40 bg-white/[0.06] p-5">
-          <SafeText className="text-tics-text text-[14px] font-bold mb-3">TRIP SUMMARY</SafeText>
+        {/* Recovery History (previously hidden) */}
+        {planHistory.length > 0 && (
+          <View className="rounded-3xl border border-white/10 bg-white/[0.04] p-4">
+            <Pressable
+              onPress={() => setShowHistory((v) => !v)}
+              className="flex-row items-center justify-between"
+            >
+              <View className="flex-row items-center gap-2">
+                <Ionicons name="time-outline" size={16} color="#94A3B8" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[13px] uppercase tracking-wider">
+                  Recovery History ({planHistory.length})
+                </SafeText>
+              </View>
+              <Ionicons name={showHistory ? 'chevron-up' : 'chevron-down'} size={18} color="#94A3B8" />
+            </Pressable>
+
+            {showHistory && (
+              <View className="mt-3 gap-2.5 pt-3 border-t border-white/10">
+                {planHistory.map((entry: any, idx: number) => (
+                  <View key={idx} className="rounded-2xl bg-white/[0.04] border border-white/10 p-3">
+                    <View className="flex-row items-center justify-between gap-2">
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[13px] flex-1">
+                        {entry?.disruption?.title ?? 'Previous Disruption'}
+                      </SafeText>
+                      <StatusBadge label={String(entry?.status ?? 'archived').toUpperCase()} tone="neutral" />
+                    </View>
+                    {entry?.disruption?.message && (
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[11px] mt-1">
+                        {entry.disruption.message}
+                      </SafeText>
+                    )}
+                    {entry?.archivedAt && (
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-500 text-[10px] mt-1.5">
+                        Archived {new Date(entry.archivedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                      </SafeText>
+                    )}
+                  </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Trip Summary + Connected Links */}
+        <View className="rounded-3xl border border-white/10 bg-white/[0.04] p-4">
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px] uppercase tracking-wider mb-3">
+            Trip Summary
+          </SafeText>
           <View className="gap-2">
             <View className="flex-row justify-between">
-              <SafeText className="text-tics-muted text-[12px]">From</SafeText>
-              <SafeText className="text-tics-text text-[12px] flex-1 text-right" numberOfLines={1}>{trip.from}</SafeText>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[12px]">From</SafeText>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px] flex-1 text-right" numberOfLines={1}>{trip.from}</SafeText>
             </View>
             <View className="flex-row justify-between">
-              <SafeText className="text-tics-muted text-[12px]">To</SafeText>
-              <SafeText className="text-tics-text text-[12px] flex-1 text-right" numberOfLines={1}>{trip.to}</SafeText>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[12px]">To</SafeText>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px] flex-1 text-right" numberOfLines={1}>{trip.to}</SafeText>
             </View>
             <View className="flex-row justify-between">
-              <SafeText className="text-tics-muted text-[12px]">Status</SafeText>
-              <SafeText className="text-tics-amber text-[12px]" numberOfLines={1}>
-                {plan.status === 'completed' ? 'Recovered' : STATUS_LABEL[plan.status] ?? 'Recovering'}
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[12px]">Recovery Status</SafeText>
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-300 text-[12px]" numberOfLines={1}>
+                {statusMeta.label}
               </SafeText>
             </View>
           </View>
-        </View>
 
-        <Pressable onPress={() => router.push({ pathname: `/trip-details/${trip.id}` } as any)}>
-          <View className="rounded-full bg-tics-amber/35 border border-tics-amber/20 p-4 items-center">
-            <SafeText className="text-tics-text text-[13px]">View Full Trip Details</SafeText>
+          <View className="flex-row gap-2.5 mt-4">
+            <Pressable
+              onPress={() => router.push({ pathname: '/trips/[id]', params: { id: trip.id } } as any)}
+              className="flex-1 rounded-full bg-tics-amber/30 border border-tics-amber/35 py-3 px-4 items-center flex-row justify-center gap-1.5 active:opacity-80"
+            >
+              <Ionicons name="briefcase-outline" size={15} color="#F8FAFC" />
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px]">
+                Trip Details
+              </SafeText>
+            </Pressable>
+            <Pressable
+              onPress={() => router.push({ pathname: `/monitoring/${trip.id}` } as any)}
+              className="flex-1 rounded-full bg-white/[0.06] border border-white/15 py-3 px-4 items-center flex-row justify-center gap-1.5 active:opacity-80"
+            >
+              <Ionicons name="pulse-outline" size={15} color="#93C5FD" />
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-200 text-[12px]">
+                Monitoring
+              </SafeText>
+            </Pressable>
           </View>
-        </Pressable>
+        </View>
       </ScrollView>
 
-      {/* ── Assistance request sheet ── */}
+      {/* Assistance Request Sheet */}
       <BottomSheet
         visible={assistVisible}
         onClose={() => setAssistVisible(false)}
-        title="Request assistance"
-        description="Your operator will be notified and can respond directly here."
+        title="Request Operator Assistance"
+        description="Your assigned operator will be notified and can reply directly on this recovery plan."
         maxHeightRatio={0.65}
         actionsLayout="row"
         actions={[
@@ -622,14 +885,14 @@ export default function RecoveryTripScreen() {
             variant: 'primary',
             loading: busyStatus === 'assistance_requested',
             disabled: busyStatus != null,
-            onPress: () => changeStatus('assistance_requested', assistMessage.trim() || undefined),
+            onPress: () => void changeStatus('assistance_requested', assistMessage.trim() || undefined),
           },
         ]}
       >
         <TextInput
           value={assistMessage}
           onChangeText={setAssistMessage}
-          placeholder="Describe what you need (optional)"
+          placeholder="Describe what you need (e.g. reschedule airport pickup)..."
           placeholderTextColor="rgba(148,163,184,0.6)"
           multiline
           numberOfLines={3}
@@ -643,6 +906,7 @@ export default function RecoveryTripScreen() {
         )}
       </BottomSheet>
 
+      {confirmModal}
       <PersistentTabBar />
     </View>
   );

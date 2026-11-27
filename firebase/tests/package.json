@@ -5,7 +5,14 @@
   "description": "Reproducible validation for the TICS trip recovery system: Firestore authorization (emulator) + pure recovery-engine logic (seeded scenarios).",
   "scripts": {
     "test:logic": "node run-logic-tests.mjs",
+    "test:modules": "node run-module-filter-tests.mjs",
     "test:rules": "cd ../.. && firebase emulators:exec --project demo-tics --only firestore \"node --test firebase/tests/recovery.rules.test.mjs\"",
+    "test:security": "cd ../.. && firebase emulators:exec --project demo-tics --only firestore \"node --test firebase/tests/security-hardening.rules.test.mjs\"",
+    "test:requests": "cd ../.. && firebase emulators:exec --project demo-tics --only firestore \"node --test firebase/tests/travel-requests.rules.test.mjs\"",
+    "test:gallery": "cd ../.. && firebase emulators:exec --project demo-tics --only firestore \"node --test firebase/tests/operator-gallery.rules.test.mjs\"",
+    "test:gallery:storage": "cd ../.. && firebase emulators:exec --project demo-tics --only auth,storage \"node --test firebase/tests/operator-gallery.storage.test.mjs\"",
+    "test:location": "cd ../.. && firebase emulators:exec --project demo-tics --only firestore \"node --test firebase/tests/live-location.rules.test.mjs\"",
+    "test:presence": "cd ../.. && firebase emulators:exec --project demo-tics --only auth,database \"node --test --test-force-exit firebase/tests/presence.rules.test.mjs\"",
     "test:e2e": "cd ../.. && firebase emulators:exec --project demo-tics --only firestore \"node firebase/tests/run-e2e-tests.mjs\""
   },
   "dependencies": {

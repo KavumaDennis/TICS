@@ -363,7 +363,7 @@ export default function TravelMonitoringScreen() {
               {/* Timeline summary */}
               <Card accent="green" className="py-5">
                 <View className="flex-row items-center justify-between mb-4">
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber ml-2 text-[14px]">Timeline</SafeText>
+                  <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase text-sm ml-2 text-[14px]">Timeline</Text>
                   {trip && (
                     <Pressable
                       onPress={() => router.push(({ pathname: `/timeline/${trip.id}` } as any))}
@@ -404,10 +404,9 @@ export default function TravelMonitoringScreen() {
               <Card accent="blue" className="">
                 <View className="flex-row items-center justify-between mb-1">
                   <View className="flex-row items-center gap-2 ml-2">
-                    <Ionicons name="partly-sunny" size={20} color="#FBBF24" />
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[14px]">
+                    <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase text-sm text-[14px]">
                       Weather at Destination
-                    </SafeText>
+                    </Text>
                   </View>
                   {weather?.tempC != null && (
                     <View className="rounded-full border border-tics-amber/20 bg-tics-amber/35 px-3 py-2">
@@ -472,8 +471,7 @@ export default function TravelMonitoringScreen() {
           {tab === 'flight' && (
             <Card accent="blue" className="py-3">
               <View className="flex-row items-center gap-2 mb-4 px-1">
-                <Ionicons name="airplane" size={18} color="#96C7B3" />
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[14px]">Flight Monitoring</SafeText>
+                <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase text-[12px]">Flight Monitoring</Text>
               </View>
 
               {flight ? (
@@ -550,7 +548,7 @@ export default function TravelMonitoringScreen() {
                     disabled={refreshing}
                     className="flex-row items-center justify-center gap-2.5 rounded-full bg-tics-amber/35 border border-tics-amber/20 p-6"
                   >
-                    {refreshing ? <ActivityIndicator size={16} color="#fff" /> : <Ionicons name="refresh" size={18} color="#F8FAFC" />}
+                    {refreshing ? <ActivityIndicator size={16} color="#fff" /> : ""}
                     <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[13px]">
                       {refreshing ? 'Fetching live data…' : 'Fetch live flight data'}
                     </SafeText>
@@ -567,8 +565,7 @@ export default function TravelMonitoringScreen() {
             <View className="gap-4">
               <Card accent="purple" className="py-3">
                 <View className="flex-row items-center gap-2 mb-4">
-                  <Ionicons name="git-network-outline" size={18} color="#8B5CF6" />
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[14px]">Route & Connections</SafeText>
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase mx-1 text-[12px]">Route & Connections</SafeText>
                 </View>
 
                 {/* Main leg */}
@@ -639,8 +636,8 @@ export default function TravelMonitoringScreen() {
               {/* Connection risk */}
               <Card accent="none" className="">
                 <View className="flex-row items-center gap-2 mb-3">
-                  <Ionicons name="pulse-outline" size={18} color="#22C55E" />
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[14px]">Connection Risk</SafeText>
+
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase mx-1 text-[12px]">Connection Risk</SafeText>
                 </View>
                 <View className="gap-2">
                   <InfoRow

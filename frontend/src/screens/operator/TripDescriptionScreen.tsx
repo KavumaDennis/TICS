@@ -24,6 +24,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Text,
   TextInput,
   View,
 } from 'react-native';
@@ -37,6 +38,9 @@ import type { SearchResult } from '@/src/modules/explore/types';
 import { getDestinationByName } from '@/src/services/DestinationsService';
 import { useTripRequestStore } from '@/src/store/tripRequestStore';
 import { useTripStore } from '@/src/store/tripStore';
+import { useUserDocStore } from '@/src/store/userDocStore';
+import { inferCountryFromText, normalizeCountryName } from '@/src/services/OperatorMatchingService';
+import * as Location from 'expo-location';
 import {
   CURRENCIES,
   MAX_TRAVELERS,
@@ -44,6 +48,7 @@ import {
   TRIP_SERVICES,
   TRIP_TYPES,
   type TripDescriptionErrors,
+  type TripServiceKey,
 } from '@/src/firebase/travelRequestTypes';
 import {
   formatDateOnly,
@@ -59,15 +64,14 @@ import { FLOW_STEP_STATES, buildFlowSteps } from './flowSteps';
 function SectionLabel({ text, required }: { text: string; required?: boolean }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 8 }}>
-      <SafeText
+      <Text
+        className='uppercase text-sm text-tics-amber font-sharetech'
         style={{
-          fontFamily: 'ShareTech_400Regular',
-          color: '#A78BFA',
           letterSpacing: 0.8,
         }}
       >
         {text}
-      </SafeText>
+      </Text>
       {required ? (
         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#EF4444', fontSize: 11 }}>*</SafeText>
       ) : (
@@ -106,15 +110,16 @@ function Chip({
       style={{
         borderRadius: 999,
         borderWidth: 1,
-        paddingHorizontal: 14,
-        paddingVertical: 8,
         backgroundColor: active ? 'rgba(30,86,205,0.45)' : 'rgba(255,255,255,0.05)',
-        borderColor: active ? 'rgba(59,130,246,0.55)' : 'rgba(255,255,255,0.12)',
+        borderColor: active ? 'rgba(59,130,246,0.35)' : 'rgba(255,255,255,0.12)',
       }}
-      className='flex-row gap-2 items-center justify-center'
+      className='flex-row p-1 gap-2 items-center justify-center'
     >
-      <AntDesign name="info-circle" size={14} color="#cbd5e1" />
+      <View className='w-10 h-10 items-center justify-center rounded-full border border-tics-card/10'>
+        <AntDesign name="info-circle" size={14} color="#cbd5e1" />
+      </View>
       <SafeText
+        className='mr-2'
         style={{
           fontFamily: 'ShareTech_400Regular',
           color: active ? '#fff' : '#cbd5e1',
@@ -131,7 +136,7 @@ function Card({ children, style }: { children: React.ReactNode; style?: any }) {
   return (
     <View
       className="rounded-3xl bg-tics-amber/25 border border-tics-amber/10"
-      style={{ padding: 18, ...style }}
+      style={{ padding: 12, ...style }}
     >
       {children}
     </View>
@@ -155,7 +160,11 @@ const INPUT_STYLE = {
 export default function TripDescriptionScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { tripId: tripIdParam } = useLocalSearchParams<{ tripId?: string }>();
+  const { tripId: tripIdParam, operatorId: operatorIdParam, service: serviceParam } = useLocalSearchParams<{
+    tripId?: string;
+    operatorId?: string;
+    service?: string;
+  }>();
 
   const draft = useTripRequestStore((s) => s.draft);
   const currencyTouched = useTripRequestStore((s) => s.currencyTouched);
@@ -164,12 +173,15 @@ export default function TripDescriptionScreen() {
   const toggleService = useTripRequestStore((s) => s.toggleService);
   const setTripType = useTripRequestStore((s) => s.setTripType);
   const setStoreTripId = useTripRequestStore((s) => s.setTripId);
+  const setSelectedOperator = useTripRequestStore((s) => s.setSelectedOperator);
   const touchCurrency = useTripRequestStore((s) => s.touchCurrency);
 
   const trip = useTripStore((s) =>
     tripIdParam ? s.trips.find((t) => t.id === tripIdParam) ?? null : null,
   );
+  const userDoc = useUserDocStore((s) => s.doc);
 
+  const [countryInput, setCountryInput] = useState(draft.destination.country || '');
   const [errors, setErrors] = useState<TripDescriptionErrors>({});
   const [submitted, setSubmitted] = useState(false);
 
@@ -198,13 +210,87 @@ export default function TripDescriptionScreen() {
     setStoreTripId(tripIdParam ?? null);
   }, [tripIdParam, setStoreTripId]);
 
+  /* Marketplace entry: an operator chosen from the directory skips matching. */
+  useEffect(() => {
+    if (operatorIdParam) setSelectedOperator(operatorIdParam);
+  }, [operatorIdParam, setSelectedOperator]);
+
+  /* Entry from "Last Mile" or a service category preselects that service. */
+  useEffect(() => {
+    if (!serviceParam) return;
+    if (!TRIP_SERVICES.some((s) => s.key === serviceParam)) return;
+    if (draft.services.includes(serviceParam as TripServiceKey)) return;
+    toggleService(serviceParam as TripServiceKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serviceParam]);
+
+  /* Keep country input synced with destination draft */
+  useEffect(() => {
+    if (draft.destination.country && draft.destination.country !== countryInput) {
+      setCountryInput(draft.destination.country);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft.destination.country]);
+
+  /* Auto-detect traveler country (GPS if already granted, else profile) when empty */
+  useEffect(() => {
+    if (draft.destination.country || trip) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const perm = await Location.getForegroundPermissionsAsync();
+        if (perm.status === 'granted') {
+          const pos = await Location.getLastKnownPositionAsync();
+          if (pos && !cancelled) {
+            const geo = await Location.reverseGeocodeAsync({
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+            });
+            const detected = geo[0]?.country?.trim();
+            if (detected && !cancelled) {
+              setCountryInput((prev) => prev || detected);
+              if (draft.destination.name && !draft.destination.country) {
+                setDestination({ ...draft.destination, country: detected });
+              }
+              return;
+            }
+          }
+        }
+      } catch {
+        /* non-fatal */
+      }
+      const profileCountry = String((userDoc as any)?.country ?? '').trim();
+      if (profileCountry && !cancelled) {
+        setCountryInput((prev) => prev || profileCountry);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trip?.id, (userDoc as any)?.country]);
+
   /* Prefill from an existing trip — only while the draft is still untouched */
   useEffect(() => {
     if (!trip) return;
     if (draft.destination.name || draft.departureDate) return;
 
     const patch: Parameters<typeof patchDraft>[0] = {};
-    if (trip.to) patch.destination = { name: trip.to };
+    const inferredCountry =
+      normalizeCountryName(trip.destinationAirport?.countryCode) ||
+      inferCountryFromText(trip.to);
+    const formattedCountry = inferredCountry
+      ? inferredCountry.replace(/\b\w/g, (c) => c.toUpperCase())
+      : undefined;
+
+    if (trip.to) {
+      patch.destination = {
+        name: trip.to,
+        ...(formattedCountry ? { country: formattedCountry } : {}),
+        ...(trip.destinationAirport?.countryCode ? { countryCode: trip.destinationAirport.countryCode } : {}),
+      };
+      if (formattedCountry) setCountryInput(formattedCountry);
+    }
     const dep = trip.departureTime ? new Date(trip.departureTime) : null;
     if (dep && dep.getTime() >= todayOnly().getTime()) {
       patch.departureDate = toDateOnly(dep);
@@ -276,9 +362,24 @@ export default function TripDescriptionScreen() {
   const useFreeTextDestination = () => {
     const name = searchText.trim();
     if (!name) return;
-    setDestination({ name });
+    const inferred = inferCountryFromText(name);
+    const resolvedCountry =
+      countryInput.trim() ||
+      (inferred ? inferred.replace(/\b\w/g, (c) => c.toUpperCase()) : undefined);
+    setDestination({ name, ...(resolvedCountry ? { country: resolvedCountry } : {}) });
+    if (resolvedCountry && !countryInput.trim()) setCountryInput(resolvedCountry);
     setSearchText('');
     setSearchResults([]);
+  };
+
+  const applyOperatingCountry = (countryValue: string) => {
+    setCountryInput(countryValue);
+    const trimmed = countryValue.trim();
+    if (draft.destination.name) {
+      setDestination({ ...draft.destination, country: trimmed || undefined });
+    } else if (trimmed) {
+      setDestination({ name: trimmed, country: trimmed });
+    }
   };
 
   /* Date pickers — Android imperative dialog (same pattern as TripInputScreen) */
@@ -331,12 +432,16 @@ export default function TripDescriptionScreen() {
     }
   };
 
-  /* Submit → operator matching */
+  /* Submit → confirm (directory entry) or operator matching */
   const handleSubmit = () => {
     setSubmitted(true);
     const found = validateTripDescription(draft);
     setErrors(found);
     if (Object.keys(found).length) return;
+    if (operatorIdParam) {
+      router.push({ pathname: '/operator/request-confirm' } as any);
+      return;
+    }
     router.push({ pathname: '/operator/matching' } as any);
   };
 
@@ -344,7 +449,7 @@ export default function TripDescriptionScreen() {
 
   return (
     <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={insets.bottom}>
-      <ScrollView className='p-1 mb-15'>
+      <ScrollView className='p-1'>
 
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.describe)} />
 
@@ -353,19 +458,19 @@ export default function TripDescriptionScreen() {
             Tell us about your trip
           </SafeText>
           <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.72)', fontSize: 13 }}>
-            We&apos;ll match you with suitable operators based on your needs.
+            Tell us your destination country and required services — we&apos;ll bring back operators operating there who offer those services.
           </SafeText>
         </View>
 
-        {/* Destination */}
+        {/* Destination & Operating Country */}
         <Card>
-          <SectionLabel text="Destination" required={true} />
+          <SectionLabel text="Destination & Country" required={true} />
           <View style={{ flexDirection: 'row', gap: 8, marginBottom: 10 }}>
             <TextInput
               style={[INPUT_STYLE, { flex: 1 }]}
               value={searchText}
               onChangeText={(t) => { setSearchText(t); runSearch(t); }}
-              placeholder="Enter destination"
+              placeholder="City, park or destination (e.g. Kampala, Bwindi)"
               placeholderTextColor="#64748b"
               returnKeyType="search"
               onSubmitEditing={useFreeTextDestination}
@@ -374,9 +479,9 @@ export default function TripDescriptionScreen() {
               onPress={useFreeTextDestination}
               disabled={!searchText.trim()}
               style={{ backgroundColor: searching ? 'rgba(59,130,246,0.3)' : '#3B82F6', alignItems: 'center', justifyContent: 'center', opacity: searching || searchText.trim() ? 1 : 0.5 }}
-              className='rounded-full p-5'
+              className='rounded-full p-5 px-7'
             >
-              <SafeText className='font-sharetech' style={{ color: '#FFF', fontSize: 12, fontWeight: '600' }}>Go</SafeText>
+              <SafeText className='font-sharetech' style={{ color: '#FFF', fontSize: 12, fontWeight: '600' }}>Set</SafeText>
             </Pressable>
           </View>
           {searching && <ActivityIndicator size={20} color="#3B82F6" style={{ marginTop: 8 }} />}
@@ -395,10 +500,53 @@ export default function TripDescriptionScreen() {
               ))}
             </View>
           )}
+
+          {/* Country selector (used to filter operators operating in this country) */}
+          <View style={{ marginTop: 10 }}>
+            <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.72)', fontSize: 11, marginBottom: 6 }}>
+              Country (filters operators operating here):
+            </SafeText>
+            <TextInput
+              style={INPUT_STYLE}
+              value={countryInput}
+              onChangeText={(t) => applyOperatingCountry(t)}
+              placeholder="e.g. Uganda, Kenya, Tanzania, Rwanda"
+              placeholderTextColor="#64748b"
+            />
+            <View className='flex-row' style={{ flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+              {['Uganda', 'Kenya', 'Tanzania', 'Rwanda', 'South Africa'].map((c) => {
+                const active = countryInput.trim().toLowerCase() === c.toLowerCase();
+                return (
+                  <Pressable
+                    key={c}
+                    onPress={() => applyOperatingCountry(c)}
+                    className='rounded-full px-3 py-1.5'
+                    style={{
+                      backgroundColor: active ? 'rgba(30,86,205,0.45)' : 'rgba(255,255,255,0.05)',
+                      borderWidth: 1,
+                      borderColor: active ? 'rgba(59,130,246,0.5)' : 'rgba(255,255,255,0.12)',
+                    }}
+                  >
+                    <SafeText className='font-sharetech' style={{ color: active ? '#fff' : '#cbd5e1', fontSize: 11 }}>
+                      {c}
+                    </SafeText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
           {draft.destination.name && (
-            <View className='rounded-full p-2 self-start border border-tics-green/30' style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, backgroundColor: 'rgba(34,197,94,0.1)' }}>
-              <Ionicons name="checkmark" size={16} color="#22C55E" />
-              <SafeText className='font-sharetech' style={{ color: '#22C55E', fontSize: 12 }}>{draft.destination.name}{draft.destination.country ? ', ' + draft.destination.country : ''}</SafeText>
+            <View className='rounded-full p-1 self-start border border-tics-green/30' style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, backgroundColor: 'rgba(34,197,94,0.5)' }}>
+              <View className='w-10 h-10 rounded-full justify-center items-center border border-white/30'>
+                <Ionicons name="location" size={16} color="#fff" />
+              </View>
+              <SafeText className='font-sharetech mr-1.5 text-white/90' style={{ fontSize: 12 }}>
+                {draft.destination.name}
+                {draft.destination.country && draft.destination.country.toLowerCase() !== draft.destination.name.toLowerCase()
+                  ? `, ${draft.destination.country}`
+                  : ''}
+              </SafeText>
             </View>
           )}
           {errors.destination && <FieldError message={errors.destination} />}
@@ -456,7 +604,7 @@ export default function TripDescriptionScreen() {
             <Pressable
               onPress={() => patchDraft({ travelers: Math.max(1, draft.travelers - 1) })}
               disabled={draft.travelers <= 1}
-              style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: draft.travelers <= 1 ? 'rgba(255,255,255,0.05)' : 'rgba(59,130,246,0.2)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}
+              style={{ width: 60, height: 40, borderRadius: 20, backgroundColor: draft.travelers <= 1 ? 'rgba(255,255,255,0.05)' : 'rgba(59,130,246,0.3)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' }}
             >
               <Ionicons name="remove" size={20} color={draft.travelers <= 1 ? '#64748b' : '#3B82F6'} />
             </Pressable>
@@ -464,7 +612,7 @@ export default function TripDescriptionScreen() {
             <Pressable
               onPress={() => patchDraft({ travelers: Math.min(MAX_TRAVELERS, draft.travelers + 1) })}
               disabled={draft.travelers >= MAX_TRAVELERS}
-              style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: draft.travelers >= MAX_TRAVELERS ? 'rgba(255,255,255,0.05)' : 'rgba(59,130,246,0.3)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}
+              style={{ width: 60, height: 40, borderRadius: 20, backgroundColor: draft.travelers >= MAX_TRAVELERS ? 'rgba(255,255,255,0.05)' : 'rgba(59,130,246,0.5)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' }}
             >
               <Ionicons name="add" size={20} color={draft.travelers >= MAX_TRAVELERS ? '#64748b' : '#3B82F6'} />
             </Pressable>
@@ -502,7 +650,7 @@ export default function TripDescriptionScreen() {
               />
             ))}
           </View>
-          {draft.services.includes('other') && draft.otherServiceDetails && (
+          {draft.services.includes('other') && (
             <View style={{ marginTop: 8 }}>
               <SafeText style={{ color: 'rgba(226,232,240,0.6)', fontSize: 11, marginBottom: 4 }}>Other service details:</SafeText>
               <TextInput
@@ -516,7 +664,9 @@ export default function TripDescriptionScreen() {
             </View>
           )}
           {errors.services && <FieldError message={errors.services} />}
-        </Card>        {/* Budget */}
+        </Card>
+
+        {/* Budget */}
         <Card style={{ marginTop: 12 }}>
           <SectionLabel text="Budget" required={false} />
           <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.6)', fontSize: 11, marginBottom: 8 }}>Optional — leave blank to not filter by budget</SafeText>

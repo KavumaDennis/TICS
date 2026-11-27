@@ -87,13 +87,14 @@ export function useSearchHistory(): UseSearchHistoryReturn {
       const newItem: SearchHistoryItem = {
         id: Date.now().toString(),
         query: query.trim(),
-        timestamp: Date.now(),
+        timestamp: new Date(),
         resultCount,
       };
 
+      const toMs = (t: Date | number | string) => (t instanceof Date ? t.getTime() : Number(new Date(t)) || 0);
       const updated = [newItem, ...searchHistory]
         .filter((item, index, self) => self.findIndex((i) => i.query.toLowerCase() === item.query.toLowerCase()) === index)
-        .sort((a, b) => (b.timestamp as unknown as number) - (a.timestamp as unknown as number))
+        .sort((a, b) => toMs(b.timestamp) - toMs(a.timestamp))
         .slice(0, SEARCH_CONFIG.MAX_RECENT_SEARCHES);
 
       setSearchHistory(updated);

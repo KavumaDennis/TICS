@@ -12,6 +12,7 @@ import { useSaveStore, type SavedItem } from '@/src/store/saveStore';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useAlertModal } from '@/src/components/AlertModal';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { startOperatorMatchForDestination } from '@/src/utils/operatorMatchBridge';
 
 const TYPE_META: Record<SavedItem['itemType'], { icon: string; color: string; label: string }> = {
   alert:          { icon: 'warning-outline',   color: '#EF4444', label: 'Alert'          },
@@ -162,6 +163,36 @@ export default function SavedItemsScreen() {
                         </View>
                       ))}
                     </View>
+                  )}
+                  {item.itemType === 'recommendation' && (
+                    <Pressable
+                      onPress={() =>
+                        startOperatorMatchForDestination(router, {
+                          name: title,
+                          country: (item.data?.country as string) ?? undefined,
+                          destinationId: (item.data?.destinationId as string) ?? null,
+                          category: (item.data?.category as string) ?? undefined,
+                        })
+                      }
+                      style={{
+                        marginTop: 10,
+                        alignSelf: 'flex-start',
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        borderRadius: 99,
+                        paddingHorizontal: 12,
+                        paddingVertical: 6,
+                        backgroundColor: 'rgba(59,130,246,0.2)',
+                        borderWidth: 1,
+                        borderColor: 'rgba(59,130,246,0.35)',
+                      }}
+                    >
+                      <Ionicons name="business-outline" size={12} color="#60A5FA" />
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#bfdbfe', fontSize: 11 }}>
+                        Find matching operators
+                      </SafeText>
+                    </Pressable>
                   )}
                 </View>
               </View>

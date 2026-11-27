@@ -29,8 +29,12 @@ import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 
 export type RideStatus =
   | 'assigned'
+  | 'en_route'
+  | 'driver_en_route'
+  | 'arrived'
   | 'driver_arrived'
   | 'ride_started'
+  | 'in_progress'
   | 'near_destination'
   | 'completed'
   | 'cancelled';
@@ -76,6 +80,28 @@ export type AssignmentSnapshot = {
 
 /* ── Listeners ─────────────────────────────────────────────────────────────── */
 
+export function listenToAssignmentById(
+  assignmentId: string,
+  onData: (snap: AssignmentSnapshot) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const db = getFirebaseFirestore();
+  return onSnapshot(
+    doc(db, 'assignments', assignmentId),
+    (snap) => {
+      if (!snap.exists()) {
+        onData(null);
+        return;
+      }
+      onData({ id: snap.id, data: snap.data() as AssignmentDoc });
+    },
+    (err) => {
+      console.warn('[RideStatusService] assignment-by-id listener error:', err);
+      onError?.(err);
+    },
+  );
+}
+
 export function listenToAssignment(
   travelerId: string,
   tripId: string,
@@ -87,7 +113,7 @@ export function listenToAssignment(
     collection(db, 'assignments'),
     where('travelerId', '==', travelerId),
     where('tripId', '==', tripId),
-    limit(1),
+    limit(10),
   );
 
   return onSnapshot(
@@ -97,8 +123,12 @@ export function listenToAssignment(
         onData(null);
         return;
       }
-      const d = snap.docs[0];
-      onData({ id: d.id, data: d.data() as AssignmentDoc });
+      // Prefer the newest active assignment, falling back to newest overall
+      const docs = snap.docs.map((d) => ({ id: d.id, data: d.data() as AssignmentDoc }));
+      const toMs = (t: any) => (t?.toMillis ? t.toMillis() : typeof t === 'number' ? t : 0);
+      docs.sort((a, b) => toMs(b.data.updatedAt ?? b.data.createdAt) - toMs(a.data.updatedAt ?? a.data.createdAt));
+      const active = docs.find((d) => d.data.status !== 'cancelled' && d.data.status !== 'completed');
+      onData(active ?? docs[0]);
     },
     (err) => {
       console.warn('[RideStatusService] listener error:', err);
@@ -163,33 +193,35 @@ export async function markNearDestination(assignmentId: string): Promise<void> {
   });
 }
 
-/** Complete the ride and record it in the rides collection for history */
+/** Complete (or cancel) the ride and synchronize rides, rideRequests, and trip status */
 export async function completeRide(
   assignmentId: string,
-  finalLocation: { latitude: number; longitude: number },
+  finalLocation: { latitude: number; longitude: number } | null,
   rideDurationSeconds: number,
   finalDistanceMeters: number,
   rideStatus: 'completed' | 'cancelled' = 'completed',
 ): Promise<void> {
   const db = getFirebaseFirestore();
-  
-  // First get the current assignment data to copy to rides collection
+
   const assignRef = doc(db, 'assignments', assignmentId);
   const assignSnap = await getDoc(assignRef);
-  
-  // Update assignment status
-  await updateDoc(assignRef, {
+
+  // Only include coordinates when caller explicitly passed consented coordinates.
+  const assignmentUpdate: Record<string, any> = {
     status: rideStatus,
     completedAt: serverTimestamp(),
-    currentLat: finalLocation.latitude,
-    currentLng: finalLocation.longitude,
     distanceRemaining: 0,
     rideDurationSeconds,
     finalDistanceMeters,
     updatedAt: serverTimestamp(),
-  });
-  
-  // Record in rides collection for history tracking
+  };
+  if (finalLocation) {
+    assignmentUpdate.currentLat = finalLocation.latitude;
+    assignmentUpdate.currentLng = finalLocation.longitude;
+  }
+
+  await updateDoc(assignRef, assignmentUpdate);
+
   if (assignSnap.exists()) {
     const data = assignSnap.data();
     const rideRef = doc(collection(db, 'rides'));
@@ -215,5 +247,19 @@ export async function completeRide(
       completedAt: serverTimestamp(),
       createdAt: serverTimestamp(),
     });
+
+    // Keep linked rideRequest and trip lastMileStatus synchronized
+    if (data.rideRequestId) {
+      await updateDoc(doc(db, 'rideRequests', data.rideRequestId), {
+        status: rideStatus,
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
+    if (data.tripId) {
+      await updateDoc(doc(db, 'trips', data.tripId), {
+        lastMileStatus: rideStatus === 'completed' ? 'completed' : 'none',
+        updatedAt: serverTimestamp(),
+      }).catch(() => {});
+    }
   }
 }

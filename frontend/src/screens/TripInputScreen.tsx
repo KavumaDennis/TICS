@@ -17,6 +17,7 @@ import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/d
 import Card from '@/src/components/Card';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useTripStore } from '@/src/store/tripStore';
+import { attachTravelRequestToTrip } from '@/src/services/TravelRequestService';
 import { searchAirports, getAirports, getAirportByIATA } from '@/src/services/AirportService';
 import { searchAirlines as searchAirlinesService, getAirlineByIATA, getAirlineByICAO } from '@/src/services/AirlineService';
 import { SafeText } from '@/src/components/responsive/SafeText';
@@ -211,10 +212,18 @@ export default function TripInputScreen() {
   const uid = useAuthStore((s) => s.token);
   const loading = useTripStore((s) => s.loading);
   const storeError = useTripStore((s) => s.error);
+  const trips = useTripStore((s) => s.trips);
   const addTrip = useTripStore((s) => s.addTrip);
+  const updateTrip = useTripStore((s) => s.updateTrip);
 
-  // Form state — init from prefill params when available (passed by JourneyCoordinatorService)
-  // Params may arrive as individual fields OR as a single `prefill` JSON string.
+  const existingTripId = params.existingTripId || null;
+  const isEditMode = Boolean(existingTripId && (params.editMode === 'true' || params.editMode === '1'));
+  const existingTrip = useMemo(
+    () => (existingTripId ? trips.find((t) => t.id === existingTripId) ?? null : null),
+    [existingTripId, trips],
+  );
+
+  // Form state — init from existingTrip (edit mode) or prefill params (passed by JourneyCoordinatorService)
   const rawPrefill = useMemo(() => {
     try {
       return params.prefill ? JSON.parse(params.prefill) : {};
@@ -228,12 +237,30 @@ export default function TripInputScreen() {
   const destCode = rawPrefill.destinationAirportCode || params.destinationAirportCode || '';
   const destCity = rawPrefill.destinationCity || params.destinationCity || rawPrefill.destinationName || '';
 
-  const [title, setTitle] = useState(destName ? `Trip to ${destName}` : '');
-  const [departureAirport, setDepartureAirport] = useState<AirportEntry | null>(null);
+  const [title, setTitle] = useState(
+    existingTrip?.title || (destName ? `Trip to ${destName}` : ''),
+  );
+  const [departureAirport, setDepartureAirport] = useState<AirportEntry | null>(() => {
+    if (existingTrip?.departureAirport?.airportCode) {
+      return {
+        code: existingTrip.departureAirport.airportCode,
+        name: existingTrip.departureAirport.airportName || existingTrip.from,
+        city: existingTrip.departureAirport.city || '',
+        country: existingTrip.departureAirport.countryCode || '',
+      };
+    }
+    return null;
+  });
   const [destinationAirport, setDestinationAirport] = useState<AirportEntry | null>(() => {
+    if (existingTrip?.destinationAirport?.airportCode) {
+      return {
+        code: existingTrip.destinationAirport.airportCode,
+        name: existingTrip.destinationAirport.airportName || existingTrip.to,
+        city: existingTrip.destinationAirport.city || '',
+        country: existingTrip.destinationAirport.countryCode || '',
+      };
+    }
     const destAirportObj = rawPrefill.destinationAirport as AirportEntry | null | undefined;
-    // Only set the destination when we have a valid airport code or
-    // the required display strings from the prefill object.
     if (destCode || (destAirportObj?.code && (destAirportObj?.city || destAirportObj?.name))) {
       return {
         code: destCode || destAirportObj?.code || '',
@@ -244,10 +271,14 @@ export default function TripInputScreen() {
     }
     return null;
   });
-  const [airline, setAirline] = useState('');
-  const [flightNumber, setFlightNumber] = useState('');
-  const [departureTime, setDepartureTime] = useState<Date | null>(null);
-  const [arrivalTime, setArrivalTime] = useState<Date | null>(null);
+  const [airline, setAirline] = useState(existingTrip?.airline || '');
+  const [flightNumber, setFlightNumber] = useState(existingTrip?.flightNumber || '');
+  const [departureTime, setDepartureTime] = useState<Date | null>(() =>
+    existingTrip?.departureTime ? new Date(existingTrip.departureTime) : null,
+  );
+  const [arrivalTime, setArrivalTime] = useState<Date | null>(() =>
+    existingTrip?.arrivalTime ? new Date(existingTrip.arrivalTime) : null,
+  );
   const [tripType, setTripType] = useState(rawPrefill.journeyType || params.journeyType || params.tripType || '');
   const [budget, setBudget] = useState('');
   const [travelMode, setTravelMode] = useState(rawPrefill.suggestedTravelMode || params.suggestedTravelMode || '');
@@ -421,16 +452,10 @@ export default function TripInputScreen() {
     const depFull = await getAirportByIATA(departureAirport.code);
     const destFull = await getAirportByIATA(destinationAirport.code);
 
-    // Store structured airport data for correct API lookups
-    // - from/to: used by the monitoring screen display (city, country)
-    // - weatherLocationFrom/weatherLocationTo: "City,CC" format for OpenWeather API
-    // - departureAirport/destinationAirport: structured airport data with geo coordinates
-    const trip = await addTrip(uid, {
+    const payload: Record<string, any> = {
       title: title.trim(),
-      // Human-readable strings kept for display (compatible with old code)
       from: `${departureAirport.code} ${departureAirport.city}`,
       to: `${destinationAirport.code} ${destinationAirport.city}`,
-      // Structured airport objects for clean API calls (includes geo data from OurAirports)
       departureAirport: {
         airportCode: departureAirport.code,
         airportName: departureAirport.name,
@@ -449,27 +474,28 @@ export default function TripInputScreen() {
         latitude: destFull?.latitude,
         longitude: destFull?.longitude,
       },
-      // OpenWeather-compatible "City,CC" location strings
       weatherLocationFrom: `${departureAirport.city},${departureAirport.country}`,
       weatherLocationTo: `${destinationAirport.city},${destinationAirport.country}`,
-      // Enrich airline with structured data from the OpenFlights dataset
-      // Store as a plain string (airline name) for backward compatibility
-      // with monitoring screens that render trip.airline as text
-      airline: (() => {
-        // enrichAirlineData is async — resolve synchronously from the input text
-        // The full enrichment result is not stored to avoid breaking screens
-        // that expect trip.airline to be a plain string
-        return airline.trim() || null;
-      })(),
+      airline: airline.trim() || null,
       flightNumber: cleanFlightNumber,
       departureTime: departureTime.toISOString(),
       arrivalTime: arrivalTime.toISOString(),
+    };
+
+    if (isEditMode && existingTripId) {
+      await updateTrip(existingTripId, payload);
+      router.replace({ pathname: '/trips/[id]', params: { id: existingTripId } } as any);
+      return;
+    }
+
+    const trip = await addTrip(uid, {
+      ...payload,
       monitoringStatus: 'unknown',
       lastMileStatus: 'pending',
     } as any);
-    // Land on the trip that was just created instead of Home — replacing to
-    // /home here made the app appear to "reset" after a Coordinate Journey
-    // submit (the delayed back-to-home report).
+    if (trip && params.bookingRequestId) {
+      await attachTravelRequestToTrip(params.bookingRequestId, trip.id).catch(() => {});
+    }
     if (trip) router.replace({ pathname: '/trips/[id]', params: { id: trip.id } } as any);
   }
 

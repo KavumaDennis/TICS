@@ -24,7 +24,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import { assistantChat } from '@/src/firebase/callables';
+import { exploreDiscoverAI } from '@/src/firebase/callables';
 import { withTimeout, PROVIDER_TIMEOUTS } from '@/src/modules/explore/utils/withTimeout';
 import { DiscoveryContextBuilder } from './DiscoveryContextBuilder';
 import { DiscoveryCandidateService } from './DiscoveryCandidateService';
@@ -187,16 +187,18 @@ export const AIDiscoveryEngine = {
         try {
           const prompt = buildGeminiPrompt(context, candidates);
           const geminiResponse = await withTimeout(
-            assistantChat({
-              message: prompt,
-              instruction: 'You are TICS AI Discovery. Reason over the candidate list and produce structured JSON output only.',
+            exploreDiscoverAI({
+              systemPrompt: 'You are TICS AI Discovery. Reason over the candidate list and produce structured JSON output only.',
+              userPrompt: prompt,
+              maxOutputTokens: 1400,
+              temperature: 0.4,
             }),
             PROVIDER_TIMEOUTS.GEMINI + 5000,
             'gemini_discovery'
           );
 
-          if (geminiResponse?.answer) {
-            geminiResult = parseGeminiDiscoveryResponse(geminiResponse.answer);
+          if (geminiResponse?.text) {
+            geminiResult = parseGeminiDiscoveryResponse(geminiResponse.text);
           }
         } catch (err) {
           geminiFailed = true;

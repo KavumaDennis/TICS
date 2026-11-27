@@ -19,16 +19,33 @@ import {
 } from 'firebase-functions/v2/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
-import { defineSecret } from 'firebase-functions/params';
 import { FieldValue } from 'firebase-admin/firestore';
+import {
+  AVIATIONSTACK_API_KEY,
+  GEMINI_API_KEY,
+  OPENWEATHER_API_KEY,
+} from './secrets';
+import {
+  buildNormalizedFlightRecord,
+  detectMaterialFlightChange,
+  shouldPollFlightNow,
+  type NormalizedFlightRecord,
+  type ProviderFlightPayload,
+} from './domain/flightNormalizer';
+import {
+  computeCanonicalWeatherRiskScore,
+} from './domain/riskAssessment';
+import {
+  dispatchNotification,
+  shouldSendPushForPreferences,
+  type UserNotificationPrefs,
+} from './domain/notificationDispatcher';
+import { buildPickupDisruptionAdvisory } from './domain/pickupDisruptionCoordinator';
 
-admin.initializeApp();
+if (!admin.apps.length) {
+  admin.initializeApp();
+}
 const db = admin.firestore();
-
-/* ─── Secrets ─────────────────────────────────────────────────────────────── */
-const GEMINI_API_KEY = defineSecret('GEMINI_API_KEY');
-const OPENWEATHER_API_KEY = defineSecret('OPENWEATHER_API_KEY');
-const AVIATIONSTACK_API_KEY = defineSecret('AVIATIONSTACK_API_KEY');
 
 /* ─── Types ───────────────────────────────────────────────────────────────── */
 type Id = string;
@@ -305,9 +322,13 @@ async function writeWeatherForTrip(tripId: string, trip: TripDoc): Promise<Weath
 
   for (const city of unique) {
     try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
       const resp = await fetch(
         `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(city)}&units=metric&appid=${apiKey}`,
+        { signal: controller.signal },
       );
+      clearTimeout(timer);
       if (resp.ok) { json = await resp.json(); usedCity = city; break; }
       logger.info(`writeWeatherForTrip: ${resp.status} for "${city}", trying next…`);
     } catch (e) {
@@ -328,9 +349,44 @@ async function writeWeatherForTrip(tripId: string, trip: TripDoc): Promise<Weath
   const windKph: number | null = json?.wind?.speed != null ? Math.round(json.wind.speed * 3.6) : null;
   const locationName: string = json?.name ?? usedCity;
 
-  const { hoursToDeparture } = computeTimeDeltas(trip);
-  const riskScore = computeWeatherRisk(weatherMain, tempC, windKph);
-  const riskSummary = buildWeatherRiskSummary(locationName, weatherMain, tempC, description, riskScore, hoursToDeparture);
+  // Fetch 5-day / 3h forecast alongside current observation (clearly distinguished)
+  let forecastSummary: Array<{ dtTxt: string; tempC: number; description: string; rainProb: number }> = [];
+  try {
+    const fcController = new AbortController();
+    const fcTimer = setTimeout(() => fcController.abort(), 6000);
+    const fcResp = await fetch(
+      `https://api.openweathermap.org/data/2.5/forecast?q=${encodeURIComponent(usedCity)}&units=metric&cnt=8&appid=${apiKey}`,
+      { signal: fcController.signal },
+    );
+    clearTimeout(fcTimer);
+    if (fcResp.ok) {
+      const fcJson: any = await fcResp.json();
+      if (Array.isArray(fcJson?.list)) {
+        forecastSummary = fcJson.list.slice(0, 6).map((item: any) => ({
+          dtTxt: String(item.dt_txt ?? ''),
+          tempC: Number(item.main?.temp ?? 0),
+          description: String(item.weather?.[0]?.description ?? ''),
+          rainProb: typeof item.pop === 'number' ? item.pop : 0,
+        }));
+      }
+    }
+  } catch {
+    // Forecast is best-effort enrichment; current observation still stands
+  }
+
+  const canonicalRisk = computeCanonicalWeatherRiskScore({
+    location: locationName,
+    tempC: tempC ?? 22,
+    windKph: windKph ?? 0,
+    weatherMain: weatherMain ?? 'Clear',
+    description: description ?? 'clear sky',
+    rainProbability: forecastSummary[0]?.rainProb ?? null,
+    isForecast: false,
+    observedAt: new Date().toISOString(),
+  });
+
+  const riskScore = canonicalRisk.riskScore;
+  const riskSummary = canonicalRisk.summary;
 
   const weatherDoc: WeatherDoc = {
     tripId,
@@ -357,22 +413,25 @@ async function writeWeatherForTrip(tripId: string, trip: TripDoc): Promise<Weath
       feelsLike: feelsLikeC,
       humidity,
       weather: json?.weather ?? [],
+      observedAt: new Date().toISOString(),
     },
+    forecast: forecastSummary,
     windKph,
     riskScore,
+    riskSeverity: canonicalRisk.severity,
     riskSummary,
     updatedAt: FieldValue.serverTimestamp(),
   }, { merge: true });
   batch.set(
     db.collection('trips').doc(tripId).collection('weather_monitoring').doc('current'),
-    weatherDoc,
+    { ...weatherDoc, riskSeverity: canonicalRisk.severity, forecast: forecastSummary },
     { merge: true },
   );
   await batch.commit();
 
-  logger.info(`writeWeatherForTrip: ${tripId} → "${locationName}" ${tempC}°C risk=${riskScore}`);
+  logger.info(`writeWeatherForTrip: ${tripId} → "${locationName}" ${tempC}°C risk=${riskScore} (${canonicalRisk.severity})`);
 
-  // Generate weather alerts for extreme conditions
+  // Generate weather alerts for disruptive conditions (never ordinary weather)
   await generateWeatherAlerts(tripId, trip, weatherDoc);
 
   return weatherDoc;
@@ -418,63 +477,126 @@ async function generateWeatherAlerts(tripId: string, trip: TripDoc, w: WeatherDo
 
 /* ─── Flight Engine ───────────────────────────────────────────────────────── */
 
-async function writeFlightMonitoringForTrip(tripId: string, trip: TripDoc): Promise<FlightDoc | null> {
+async function fetchAviationStackFlight(apiKey: string, flightIata: string): Promise<ProviderFlightPayload | null> {
+  // Prefer HTTPS by default so the AviationStack API key is never transmitted in plaintext.
+  // If an account is on AviationStack's free plan (error code 105: https_access_restricted),
+  // log the billing restriction explicitly and fall back to HTTP ONLY if explicitly opted in
+  // via `AVIATIONSTACK_ALLOW_HTTP_FALLBACK=true`.
+  const preferHttps = process.env.AVIATIONSTACK_USE_HTTPS !== 'false';
+  const allowHttpFallback = process.env.AVIATIONSTACK_ALLOW_HTTP_FALLBACK === 'true';
+
+  const attempt = async (scheme: 'https' | 'http'): Promise<{ data: ProviderFlightPayload | null; httpsRestricted: boolean }> => {
+    const url = `${scheme}://api.aviationstack.com/v1/flights?access_key=${encodeURIComponent(apiKey)}&flight_iata=${encodeURIComponent(flightIata)}&limit=1`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const resp = await fetch(url, { signal: controller.signal });
+      clearTimeout(timer);
+      const json: any = await resp.json().catch(() => null);
+      if (json?.error?.code === 105 || json?.error?.type === 'https_access_restricted') {
+        return { data: null, httpsRestricted: true };
+      }
+      if (!resp.ok || json?.error) {
+        logger.warn(`writeFlightMonitoringForTrip: AviationStack ${resp.status} (${json?.error?.type ?? 'unknown'}) for ${flightIata}`);
+        return { data: null, httpsRestricted: false };
+      }
+      return { data: (json?.data?.[0] as ProviderFlightPayload | undefined) ?? null, httpsRestricted: false };
+    } catch (e) {
+      clearTimeout(timer);
+      logger.warn(`writeFlightMonitoringForTrip: AviationStack ${scheme} fetch error for ${flightIata}`, e);
+      return { data: null, httpsRestricted: false };
+    }
+  };
+
+  if (preferHttps) {
+    const httpsRes = await attempt('https');
+    if (!httpsRes.httpsRestricted) return httpsRes.data;
+    if (!allowHttpFallback) {
+      logger.warn(
+        `writeFlightMonitoringForTrip: AviationStack plan rejected HTTPS (code 105) for ${flightIata}. ` +
+        'Upgrade plan or set AVIATIONSTACK_ALLOW_HTTP_FALLBACK=true explicitly if HTTP is acceptable.',
+      );
+      return null;
+    }
+    logger.warn(`writeFlightMonitoringForTrip: Falling back to HTTP for ${flightIata} (AVIATIONSTACK_ALLOW_HTTP_FALLBACK=true)`);
+  }
+
+  const httpRes = await attempt('http');
+  return httpRes.data;
+}
+
+async function writeFlightMonitoringForTrip(
+  tripId: string,
+  trip: TripDoc,
+  options: { force?: boolean } = {},
+): Promise<FlightDoc | null> {
   const apiKey = AVIATIONSTACK_API_KEY.value() || process.env.AVIATIONSTACK_API_KEY || '';
   if (!apiKey || !isNonEmptyString(trip.flightNumber)) return null;
 
   const flightIata = trip.flightNumber.replace(/\s+/g, '').toUpperCase();
-  const url = `http://api.aviationstack.com/v1/flights?access_key=${apiKey}&flight_iata=${encodeURIComponent(flightIata)}&limit=1`;
 
-  try {
-    const resp = await fetch(url);
-    if (!resp.ok) {
-      logger.warn(`writeFlightMonitoringForTrip: AviationStack ${resp.status} for ${flightIata}`);
+  // Read previous record first for adaptive polling & material change detection
+  const prevSnap = await db.collection('flight_monitoring').doc(tripId).get();
+  const prev = prevSnap.data() as (Partial<NormalizedFlightRecord> & { updatedAt?: FirebaseFirestore.Timestamp }) | undefined;
+
+  if (!options.force) {
+    const lastSyncedMs = prev?.lastSyncedAt
+      ? Date.parse(prev.lastSyncedAt)
+      : prev?.updatedAt?.toMillis?.() ?? null;
+    const shouldPoll = shouldPollFlightNow(
+      trip.departureTime,
+      trip.arrivalTime,
+      Number.isFinite(lastSyncedMs) ? lastSyncedMs : null,
+      prev?.normalizedStatus ?? prev?.status,
+    );
+    if (!shouldPoll) {
       return null;
     }
+  }
 
-    const json: any = await resp.json();
-    const data = json?.data?.[0];
+  try {
+    const data = await fetchAviationStackFlight(apiKey, flightIata);
     if (!data) {
       logger.info(`writeFlightMonitoringForTrip: no data for ${flightIata}`);
       return null;
     }
 
-    const statusRaw = String(data?.flight_status ?? 'unknown').toLowerCase();
-    const status: FlightDoc['status'] =
-      ['scheduled', 'active', 'landed', 'canceled'].includes(statusRaw)
-        ? (statusRaw as FlightDoc['status'])
-        : 'unknown';
+    const normalized = buildNormalizedFlightRecord(
+      flightIata,
+      data,
+      trip.airline ?? null,
+      trip.departureTime,
+      trip.arrivalTime,
+    );
+    const changes = detectMaterialFlightChange(prev, normalized);
 
-    const gate: string | null = data?.departure?.gate ?? null;
-    const terminal: string | null = data?.departure?.terminal ?? null;
-    const delayMinutes: number | null = typeof data?.departure?.delay === 'number' ? data.departure.delay : null;
-    const departureActual: string | null = data?.departure?.actual ?? null;
-    const arrivalActual: string | null = data?.arrival?.actual ?? null;
-
-    // Read prev to detect changes
-    const prevSnap = await db.collection('flight_monitoring').doc(tripId).get();
-    const prev = prevSnap.data() as { gate?: string | null; terminal?: string | null; delayMinutes?: number | null } | undefined;
-    const prevDelay = prev?.delayMinutes ?? null;
-
-    const gateChanged = prev && gate != null && prev.gate != null && prev.gate !== gate;
-    const terminalChanged = prev && terminal != null && prev.terminal != null && prev.terminal !== terminal;
-    // Only alert on delay increase of ≥15 min or new delay
-    const delayIncreased = delayMinutes != null && (prevDelay == null || delayMinutes >= prevDelay + 15);
-
-    const flightDoc: FlightDoc = {
+    const flightDoc: FlightDoc & Record<string, unknown> = {
       tripId,
-      flightNumber: flightIata,
-      airline: trip.airline ?? null,
-      status,
-      gate,
-      terminal,
-      delayMinutes,
-      departureActual,
-      arrivalActual,
+      flightNumber: normalized.flightNumber,
+      airline: normalized.airline,
+      status: normalized.status,
+      normalizedStatus: normalized.normalizedStatus,
+      rawProviderStatus: normalized.rawProviderStatus,
+      gate: normalized.gate,
+      terminal: normalized.terminal,
+      arrivalGate: normalized.arrivalGate,
+      arrivalTerminal: normalized.arrivalTerminal,
+      baggage: normalized.baggage,
+      delayMinutes: normalized.delayMinutes,
+      departureActual: normalized.actualDeparture,
+      arrivalActual: normalized.actualArrival,
+      scheduledDeparture: normalized.scheduledDeparture,
+      estimatedDeparture: normalized.estimatedDeparture,
+      scheduledArrival: normalized.scheduledArrival,
+      estimatedArrival: normalized.estimatedArrival,
+      calculatedArrivalPrediction: normalized.calculatedArrivalPrediction,
+      arrivalEstimateSource: normalized.arrivalEstimateSource,
+      arrivalConfidence: normalized.arrivalConfidence,
+      providerUpdatedAt: normalized.providerUpdatedAt,
+      lastSyncedAt: normalized.lastSyncedAt,
       updatedAt: FieldValue.serverTimestamp(),
     };
 
-    // Write to flat collection (legacy) + trip subcollection
     const batch = db.batch();
     batch.set(db.collection('flight_monitoring').doc(tripId), flightDoc, { merge: true });
     batch.set(
@@ -482,66 +604,196 @@ async function writeFlightMonitoringForTrip(tripId: string, trip: TripDoc): Prom
       flightDoc,
       { merge: true },
     );
+
+    // Record status transition history when material change occurred
+    if (changes.changed) {
+      const transitionRef = db.collection('trips').doc(tripId).collection('flight_monitoring').doc(`transition_${Date.now()}`);
+      batch.set(transitionRef, {
+        fromStatus: prev?.normalizedStatus ?? prev?.status ?? null,
+        toStatus: normalized.normalizedStatus,
+        reasons: changes.reasons,
+        delayMinutes: normalized.delayMinutes,
+        gate: normalized.gate,
+        terminal: normalized.terminal,
+        recordedAt: FieldValue.serverTimestamp(),
+      });
+    }
     await batch.commit();
 
-    logger.info(`writeFlightMonitoringForTrip: ${flightIata} status=${status} gate=${gate} terminal=${terminal} delay=${delayMinutes}min`);
+    logger.info(
+      `writeFlightMonitoringForTrip: ${flightIata} status=${normalized.normalizedStatus} (raw=${normalized.rawProviderStatus}) ` +
+      `gate=${normalized.gate} terminal=${normalized.terminal} delay=${normalized.delayMinutes}m changed=${changes.changed}`,
+    );
 
-    // Generate specific change alerts
-    if (gateChanged) {
-      await writeAlert(tripId, `${tripId}_gate_change`, {
+    // Generate deterministic alerts ONLY on material changes
+    if (changes.gateChanged) {
+      await writeAlert(tripId, `${tripId}_gate_${normalized.gate}`, {
         userId: trip.userId, tripId,
         severity: 'critical', category: 'gate',
-        title: `Gate changed: ${prev!.gate} → ${gate}`,
-        message: `Flight ${flightIata} gate has changed from ${prev!.gate} to ${gate}. The new gate may be further away — allow extra walking time.`,
-        recommendation: `Proceed to gate ${gate} immediately and confirm with airport staff.`,
+        title: `Gate changed: ${prev!.gate} → ${normalized.gate}`,
+        message: `Flight ${flightIata} gate has changed from ${prev!.gate} to ${normalized.gate}. Allow extra walking time.`,
+        recommendation: `Proceed to gate ${normalized.gate} and confirm with airport staff.`,
         source: 'aviationstack', active: true, read: false,
         createdAt: FieldValue.serverTimestamp(),
       });
     }
 
-    if (terminalChanged) {
-      await writeAlert(tripId, `${tripId}_terminal_change`, {
+    if (changes.terminalChanged) {
+      await writeAlert(tripId, `${tripId}_terminal_${normalized.terminal}`, {
         userId: trip.userId, tripId,
         severity: 'critical', category: 'gate',
-        title: `Terminal changed: ${prev!.terminal} → ${terminal}`,
-        message: `Flight ${flightIata} has moved from Terminal ${prev!.terminal} to Terminal ${terminal}. You may need to pass through additional security.`,
-        recommendation: `Check airport shuttle options or allow 45+ minutes for terminal transfer.`,
+        title: `Terminal changed: ${prev!.terminal} → ${normalized.terminal}`,
+        message: `Flight ${flightIata} moved from Terminal ${prev!.terminal} to Terminal ${normalized.terminal}.`,
+        recommendation: 'Allow extra transfer time between terminals and re-check security queues.',
         source: 'aviationstack', active: true, read: false,
         createdAt: FieldValue.serverTimestamp(),
       });
     }
 
-    if (delayMinutes != null && delayMinutes >= 30 && delayIncreased) {
-      const delaySeverity: AlertDoc['severity'] = delayMinutes >= 120 ? 'critical' : delayMinutes >= 60 ? 'warning' : 'info';
-      await writeAlert(tripId, `${tripId}_delay_${delayMinutes}`, {
+    if (normalized.delayMinutes != null && normalized.delayMinutes >= 30 && changes.delayIncreased) {
+      const delaySeverity: AlertDoc['severity'] =
+        normalized.delayMinutes >= 120 ? 'critical' : normalized.delayMinutes >= 60 ? 'warning' : 'info';
+      const bucket = Math.floor(normalized.delayMinutes / 15) * 15;
+      await writeAlert(tripId, `${tripId}_delay_${bucket}`, {
         userId: trip.userId, tripId,
         severity: delaySeverity, category: 'flight',
-        title: `${flightIata} delayed ${delayMinutes} minutes`,
-        message: `Your flight is currently delayed by ${delayMinutes} minutes${departureActual ? `, now departing at ${new Date(departureActual).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : ''}. ${delayMinutes >= 120 ? 'This is a significant delay.' : 'Monitor for further changes.'}`,
-        recommendation: delayMinutes >= 120
-          ? 'Contact your airline about rebooking options or lounge access.'
-          : 'Check airline app for gate and status updates.',
+        title: `${flightIata} delayed ${normalized.delayMinutes} minutes`,
+        message: `Flight ${flightIata} is delayed by ${normalized.delayMinutes} minutes.${normalized.estimatedArrival ? ` Revised arrival estimate: ${normalized.estimatedArrival}.` : ''}`,
+        recommendation: normalized.delayMinutes >= 120
+          ? 'Contact your airline about rebooking and update your airport pickup / hotel check-in.'
+          : 'Monitor gate updates and review your airport pickup timing.',
         source: 'aviationstack', active: true, read: false,
         createdAt: FieldValue.serverTimestamp(),
       });
     }
 
-    if (status === 'canceled') {
+    if (normalized.normalizedStatus === 'cancelled' && (prev?.normalizedStatus !== 'cancelled' && prev?.status !== 'canceled')) {
       await writeAlert(tripId, `${tripId}_canceled`, {
         userId: trip.userId, tripId,
         severity: 'critical', category: 'flight',
-        title: `Flight ${flightIata} canceled`,
-        message: `Your flight has been canceled by the airline. You are entitled to a full refund or rebooking at no additional cost.`,
-        recommendation: 'Contact your airline immediately or use the TICS assistant for alternative flight options.',
+        title: `Flight ${flightIata} cancelled`,
+        message: `Your flight has been cancelled by the airline. Contact your airline for rebooking or refund options.`,
+        recommendation: 'Contact your airline immediately and notify your transfer operator or hotel.',
         source: 'aviationstack', active: true, read: false,
         createdAt: FieldValue.serverTimestamp(),
       });
+    }
+
+    if (normalized.normalizedStatus === 'diverted' && prev?.normalizedStatus !== 'diverted') {
+      await writeAlert(tripId, `${tripId}_diverted`, {
+        userId: trip.userId, tripId,
+        severity: 'critical', category: 'flight',
+        title: `Flight ${flightIata} diverted`,
+        message: `Flight ${flightIata} has been diverted. Confirm the revised arrival airport with your airline.`,
+        recommendation: 'Contact your airline and alert your ground transport operator.',
+        source: 'aviationstack', active: true, read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+
+    // Ecosystem bridge: automatically propagate material flight disruptions to
+    // the assigned tour operator's active pickups, ride requests, and notifications.
+    const pickupAdvisory = buildPickupDisruptionAdvisory({
+      flightNumber: flightIata,
+      normalizedStatus: normalized.normalizedStatus,
+      delayMinutes: normalized.delayMinutes,
+      estimatedArrival: normalized.estimatedArrival,
+      scheduledArrival: normalized.scheduledArrival ?? trip.arrivalTime,
+    });
+    const disruptionTrigger =
+      (normalized.delayMinutes != null && normalized.delayMinutes >= 30 && changes.delayIncreased) ||
+      (normalized.normalizedStatus === 'cancelled' && prev?.normalizedStatus !== 'cancelled' && prev?.status !== 'canceled') ||
+      (normalized.normalizedStatus === 'diverted' && prev?.normalizedStatus !== 'diverted');
+
+    if (pickupAdvisory && disruptionTrigger) {
+      await propagateFlightDisruptionToOperator(tripId, trip, pickupAdvisory).catch((err) =>
+        logger.warn(`propagateFlightDisruptionToOperator failed for ${tripId}:`, err),
+      );
     }
 
     return flightDoc;
   } catch (e) {
     logger.warn('writeFlightMonitoringForTrip: error', e);
     return null;
+  }
+}
+
+async function propagateFlightDisruptionToOperator(
+  tripId: string,
+  trip: TripDoc,
+  advisory: ReturnType<typeof buildPickupDisruptionAdvisory>,
+): Promise<void> {
+  if (!advisory) return;
+
+  const [assignSnap, reqSnap, relSnap] = await Promise.all([
+    db.collection('assignments').where('tripId', '==', tripId).get(),
+    db.collection('rideRequests').where('tripId', '==', tripId).get(),
+    db.collection('travelerOperators').where('tripId', '==', tripId).where('active', '==', true).get(),
+  ]);
+
+  const operatorIds = new Set<string>();
+  const batch = db.batch();
+  let writes = 0;
+
+  const disruptionPayload = {
+    ...advisory,
+    acknowledgedAt: null,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+
+  assignSnap.docs.forEach((docSnap) => {
+    const data = docSnap.data();
+    const st = String(data.status || '');
+    if (st === 'completed' || st === 'cancelled') return;
+    if (typeof data.operatorId === 'string' && data.operatorId) operatorIds.add(data.operatorId);
+    batch.set(docSnap.ref, { flightDisruption: disruptionPayload, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    writes++;
+  });
+
+  reqSnap.docs.forEach((docSnap) => {
+    const data = docSnap.data();
+    const st = String(data.status || '');
+    if (st === 'completed' || st === 'cancelled') return;
+    if (typeof data.operatorId === 'string' && data.operatorId) operatorIds.add(data.operatorId);
+    batch.set(docSnap.ref, { flightDisruption: disruptionPayload, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    writes++;
+  });
+
+  relSnap.docs.forEach((docSnap) => {
+    const opId = String(docSnap.data().operatorId || '');
+    if (opId) operatorIds.add(opId);
+  });
+
+  const bucket = advisory.delayMinutes != null ? Math.floor(advisory.delayMinutes / 15) * 15 : advisory.disruptionType;
+  operatorIds.forEach((operatorId) => {
+    const notifRef = db.collection('notifications').doc(`pickup_disruption_${tripId}_${operatorId}_${bucket}`);
+    batch.set(
+      notifRef,
+      {
+        userId: operatorId,
+        userType: 'operator',
+        type: 'flight_disruption_pickup',
+        title: `Adjust pickup: ${advisory.headline}`,
+        message: `${trip.title || trip.to || 'Assigned traveler'}: ${advisory.recommendedAction}`,
+        data: {
+          tripId,
+          travelerId: trip.userId,
+          flightNumber: advisory.flightNumber,
+          disruptionType: advisory.disruptionType,
+          delayMinutes: advisory.delayMinutes,
+          revisedArrivalIso: advisory.revisedArrivalIso,
+        },
+        read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+    writes++;
+  });
+
+  if (writes > 0) {
+    await batch.commit();
+    logger.info(`propagateFlightDisruptionToOperator: synced ${advisory.headline} to ${operatorIds.size} operator(s) for trip ${tripId}`);
   }
 }
 
@@ -564,20 +816,33 @@ async function ensureTripSystemFields(tripId: string, before: TripDoc | null, af
 
 /* ─── Cleanup ─────────────────────────────────────────────────────────────── */
 
+async function commitChunkedDeletes(refs: FirebaseFirestore.DocumentReference[]): Promise<void> {
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < refs.length; i += CHUNK_SIZE) {
+    const batch = db.batch();
+    refs.slice(i, i + CHUNK_SIZE).forEach((ref) => batch.delete(ref));
+    await batch.commit();
+  }
+}
+
 async function cleanupTripArtifacts(tripId: string): Promise<void> {
+  const refsToDelete: FirebaseFirestore.DocumentReference[] = [];
   const flat = ['alerts', 'recommendations', 'transport_options', 'flight_monitoring', 'weather_monitoring'] as const;
-  const batch = db.batch();
   for (const col of flat) {
     const snap = await db.collection(col).where('tripId', '==', tripId).get();
-    snap.docs.forEach((d) => batch.delete(d.ref));
+    snap.docs.forEach((d) => refsToDelete.push(d.ref));
   }
-  // Delete trip subcollections
-  const subCols = ['alerts', 'recommendations', 'weather_monitoring', 'flight_monitoring'];
+  const subCols = ['alerts', 'recommendations', 'weather_monitoring', 'flight_monitoring', 'monitoring', 'sharedUpdates'];
   for (const sc of subCols) {
     const snap = await db.collection('trips').doc(tripId).collection(sc).get();
-    snap.docs.forEach((d) => batch.delete(d.ref));
+    snap.docs.forEach((d) => refsToDelete.push(d.ref));
   }
-  await batch.commit();
+  // Clean up trip-keyed singletons
+  refsToDelete.push(db.collection('recoveryPlans').doc(tripId));
+  refsToDelete.push(db.collection('tripPickupPreferences').doc(tripId));
+  refsToDelete.push(db.collection('mobility').doc(tripId));
+
+  await commitChunkedDeletes(refsToDelete);
 }
 
 /* ─── Concurrency helper ──────────────────────────────────────────────────── */
@@ -596,10 +861,20 @@ function withConcurrency<T>(items: T[], limit: number, fn: (item: T) => Promise<
 
 /* ─── Full monitoring cycle (AI-only) ────────────────────────────────────── */
 
-async function runMonitoringCycle(tripId: string, trip: TripDoc): Promise<void> {
+async function runMonitoringCycle(
+  tripId: string,
+  trip: TripDoc,
+  options: { forceFlight?: boolean } = {},
+): Promise<void> {
+  // Never monitor completed or cancelled trips, or trips with monitoring explicitly disabled
+  const st = String(trip.status ?? '').toLowerCase();
+  if (st === 'completed' || st === 'canceled' || st === 'cancelled' || (trip as any).monitoringEnabled === false) {
+    return;
+  }
+
   const [weather, flight] = await Promise.all([
     writeWeatherForTrip(tripId, trip),
-    writeFlightMonitoringForTrip(tripId, trip),
+    writeFlightMonitoringForTrip(tripId, trip, { force: options.forceFlight }),
   ]);
 
   // STRICTLY AI-generated alerts and recommendations — no template fallback
@@ -677,39 +952,46 @@ async function runMonitoringCycle(tripId: string, trip: TripDoc): Promise<void> 
 /* ─── Exported Cloud Functions ────────────────────────────────────────────── */
 
 export const monitorTrips = onSchedule(
-  { schedule: 'every 15 minutes', secrets: [OPENWEATHER_API_KEY, AVIATIONSTACK_API_KEY] },
+  { schedule: 'every 15 minutes', secrets: [OPENWEATHER_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
   async () => {
     const futureIso = new Date(Date.now() + 48 * 3_600_000).toISOString();
     const pastIso = new Date(Date.now() - 24 * 3_600_000).toISOString();
+    // Query bounded by lower arrivalTime so historical trips can NEVER starve active trips!
     const snap = await db.collection('trips')
-      .where('departureTime', '<=', futureIso)
-      .orderBy('departureTime', 'asc')
+      .where('arrivalTime', '>=', pastIso)
+      .orderBy('arrivalTime', 'asc')
       .limit(500)
       .get();
 
     const active = snap.docs
-      .map((d) => ({ id: d.id, trip: d.data() as TripDoc }))
-      .filter(({ trip }) => isNonEmptyString(trip?.userId) && trip.arrivalTime >= pastIso);
+      .map((d) => ({ id: d.id, trip: d.data() as TripDoc & { monitoringEnabled?: boolean } }))
+      .filter(({ trip }) => {
+        if (!isNonEmptyString(trip?.userId)) return false;
+        const st = String(trip.status ?? '').toLowerCase();
+        if (st === 'completed' || st === 'canceled' || st === 'cancelled') return false;
+        if (trip.monitoringEnabled === false) return false;
+        return typeof trip.departureTime === 'string' && trip.departureTime <= futureIso;
+      });
 
-    logger.info(`monitorTrips: running cycle for ${active.length} trips`);
+    logger.info(`monitorTrips: running cycle for ${active.length} active/upcoming trips`);
     await withConcurrency(active, 5, ({ id, trip }) => runMonitoringCycle(id, trip));
     logger.info(`monitorTrips: done at ${utcNowIso()}`);
   },
 );
 
 export const seedTripArtifactsOnCreate = onDocumentCreated(
-  { document: 'trips/{tripId}', secrets: [OPENWEATHER_API_KEY, AVIATIONSTACK_API_KEY] },
+  { document: 'trips/{tripId}', secrets: [OPENWEATHER_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
   async (event) => {
     const tripId = String(event.params.tripId);
     const trip = event.data?.data() as TripDoc | undefined;
     if (!trip || !isNonEmptyString(trip.userId)) return;
     await ensureTripSystemFields(tripId, null, trip);
-    await runMonitoringCycle(tripId, trip);
+    await runMonitoringCycle(tripId, trip, { forceFlight: true });
   },
 );
 
 export const syncTripOnUpdate = onDocumentUpdated(
-  'trips/{tripId}',
+  { document: 'trips/{tripId}', secrets: [OPENWEATHER_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
   async (event) => {
     const tripId = String(event.params.tripId);
     const before = event.data?.before.data() as (TripDoc & { _synced?: boolean }) | undefined;
@@ -722,12 +1004,15 @@ export const syncTripOnUpdate = onDocumentUpdated(
     }
     await ensureTripSystemFields(tripId, before ?? null, after);
 
+    // Do NOT trigger on `monitoringStatus` change (avoids cascade loop with onFlightMonitoringUpdate)
     const changed =
-      before?.from !== after.from || before?.to !== after.to ||
-      before?.departureTime !== after.departureTime || before?.arrivalTime !== after.arrivalTime ||
-      before?.flightNumber !== after.flightNumber || before?.monitoringStatus !== after.monitoringStatus;
+      before?.from !== after.from ||
+      before?.to !== after.to ||
+      before?.departureTime !== after.departureTime ||
+      before?.arrivalTime !== after.arrivalTime ||
+      before?.flightNumber !== after.flightNumber;
 
-    if (changed) await runMonitoringCycle(tripId, after);
+    if (changed) await runMonitoringCycle(tripId, after, { forceFlight: true });
   },
 );
 
@@ -738,29 +1023,41 @@ export const cleanupOnTripDelete = onDocumentDeleted('trips/{tripId}', async (ev
 export const notifyOnNewAlert = onDocumentCreated('alerts/{alertId}', async (event) => {
   const alert = event.data?.data() as Partial<AlertDoc> | undefined;
   if (!alert?.userId) return;
+
   const userSnap = await db.collection('users').doc(alert.userId).get();
-  const tokens: string[] = (userSnap.data() as UserDoc | undefined)?.devicePushTokens ?? [];
-  if (!tokens.length) return;
-  try {
-    await admin.messaging().sendEachForMulticast({
-      tokens,
-      notification: { title: alert.title ?? 'New Alert', body: alert.message ?? '' },
-      data: {
-        tripId: String(alert.tripId ?? ''),
-        severity: String(alert.severity ?? ''),
-        alertId: String(event.params.alertId),
-        category: String(alert.category ?? ''),
-      },
-    });
-  } catch (e) {
-    logger.error('notifyOnNewAlert: failed', e);
-  }
+  const userData = userSnap.data() as (UserDoc & { notificationPreferences?: UserNotificationPrefs }) | undefined;
+  const tokens: string[] = Array.isArray(userData?.devicePushTokens) ? userData!.devicePushTokens : [];
+  const priority = alert.severity === 'critical' ? 'critical' : alert.severity === 'warning' ? 'high' : 'normal';
+
+  // Mirror into unified notifications inbox & send preference-checked FCM push with token pruning
+  await dispatchNotification(db, {
+    dedupId: `alert_${String(event.params.alertId)}`,
+    userId: alert.userId,
+    userType: 'traveler',
+    type: alert.category === 'weather' ? 'weather_alert' : 'flight_alert',
+    title: alert.title ?? 'Travel Alert',
+    message: alert.message ?? '',
+    priority,
+    preferenceCategory: alert.severity === 'critical' ? 'always' : 'disruptionAlerts',
+    deepLink: alert.tripId ? `/alerts/${String(event.params.alertId)}` : '/alerts-center',
+    data: {
+      tripId: String(alert.tripId ?? ''),
+      severity: String(alert.severity ?? ''),
+      alertId: String(event.params.alertId),
+      category: String(alert.category ?? ''),
+    },
+    expiresInHours: 48,
+  });
+
+  // Preserve silence if tokens are empty or user opted out (handled cleanly by dispatchNotification)
+  void tokens;
+  void shouldSendPushForPreferences;
 });
 
 /* ─── refreshTripMonitoring callable ─────────────────────────────────────── */
 
 export const refreshTripMonitoring = onCall(
-  { secrets: [OPENWEATHER_API_KEY, AVIATIONSTACK_API_KEY] },
+  { secrets: [OPENWEATHER_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
   async (req) => {
     const uid = req.auth?.uid;
     if (!uid) throw new HttpsError('unauthenticated', 'Sign in required.');
@@ -772,7 +1069,7 @@ export const refreshTripMonitoring = onCall(
     const trip = snap.data() as TripDoc;
     if (trip.userId !== uid) throw new HttpsError('permission-denied', 'Access denied.');
 
-    await runMonitoringCycle(tripId, trip);
+    await runMonitoringCycle(tripId, trip, { forceFlight: true });
     logger.info(`refreshTripMonitoring: done for tripId=${tripId}`);
     return { ok: true };
   },
@@ -825,37 +1122,50 @@ export const submitAppRating = onCall(async (req) => {
     throw new HttpsError('invalid-argument', 'stars must be 1–5.');
   }
 
-  const ratingDoc = { uid, stars, feedback: feedback ?? null, createdAt: FieldValue.serverTimestamp() };
-
-  // Upsert rating — one rating per user
-  await db.collection('users').doc(uid).collection('ratings').doc('app_rating').set(ratingDoc, { merge: true });
-
-  // Update aggregated stats on users/{uid}
-  await db.collection('users').doc(uid).set({
-    'travel_behavior.rating': stars,
-    updatedAt: FieldValue.serverTimestamp(),
-  }, { merge: true });
-
-  // Update global app_ratings aggregation
+  const userRatingRef = db.collection('users').doc(uid).collection('ratings').doc('app_rating');
+  const userRef = db.collection('users').doc(uid);
   const aggRef = db.collection('app_ratings').doc('aggregate');
-  await db.runTransaction(async (tx) => {
-    const agg = await tx.get(aggRef);
-    const prev = agg.data() ?? { totalStars: 0, totalRatings: 0 };
 
-    // Check if user already rated to update average correctly
-    const prevUserRating = await tx.get(db.collection('users').doc(uid).collection('ratings').doc('app_rating'));
-    const prevStars = prevUserRating.exists ? (prevUserRating.data()?.stars ?? 0) : 0;
+  // Read existing user rating INSIDE the transaction BEFORE overwriting it so
+  // global totalRatings and totalStars compute accurately.
+  await db.runTransaction(async (tx) => {
+    const [agg, prevUserRating] = await Promise.all([
+      tx.get(aggRef),
+      tx.get(userRatingRef),
+    ]);
+    const prev = agg.data() ?? { totalStars: 0, totalRatings: 0 };
+    const prevStars = prevUserRating.exists ? Number(prevUserRating.data()?.stars ?? 0) : 0;
     const wasExisting = prevStars > 0;
 
     const newTotal = wasExisting ? prev.totalRatings : prev.totalRatings + 1;
-    const newTotalStars = prev.totalStars - (wasExisting ? prevStars : 0) + stars;
+    const newTotalStars = Math.max(0, prev.totalStars - (wasExisting ? prevStars : 0) + stars);
 
-    tx.set(aggRef, {
-      totalStars: newTotalStars,
-      totalRatings: newTotal,
-      averageRating: newTotal > 0 ? newTotalStars / newTotal : stars,
-      updatedAt: FieldValue.serverTimestamp(),
-    }, { merge: true });
+    tx.set(
+      userRatingRef,
+      { uid, stars, feedback: feedback ?? null, updatedAt: FieldValue.serverTimestamp(), ...(wasExisting ? {} : { createdAt: FieldValue.serverTimestamp() }) },
+      { merge: true },
+    );
+
+    // Write properly nested `travel_behavior: { rating }` (not literal dotted key)
+    tx.set(
+      userRef,
+      {
+        travel_behavior: { rating: stars },
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+
+    tx.set(
+      aggRef,
+      {
+        totalStars: newTotalStars,
+        totalRatings: newTotal,
+        averageRating: newTotal > 0 ? newTotalStars / newTotal : stars,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
   });
 
   return { ok: true };
@@ -864,7 +1174,6 @@ export const submitAppRating = onCall(async (req) => {
 /* ─── Generate share update callable ─────────────────────────────────────── */
 
 export const generateShareUpdate = onCall(
-  { secrets: [GEMINI_API_KEY] },
   async (req) => {
     const uid = req.auth?.uid;
     if (!uid) throw new HttpsError('unauthenticated', 'Sign in required.');
@@ -949,10 +1258,23 @@ export const registerPushToken = onCall(async (req) => {
   const uid = req.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in required.');
   const token = String((req.data as any)?.token ?? '').trim();
-  if (!token) throw new HttpsError('invalid-argument', 'token is required.');
+  if (!token || token.length > 512) throw new HttpsError('invalid-argument', 'Valid token is required.');
 
   await db.collection('users').doc(uid).set(
     { devicePushTokens: admin.firestore.FieldValue.arrayUnion(token), updatedAt: FieldValue.serverTimestamp() },
+    { merge: true },
+  );
+  return { ok: true };
+});
+
+export const unregisterPushToken = onCall(async (req) => {
+  const uid = req.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Sign in required.');
+  const token = String((req.data as any)?.token ?? '').trim();
+  if (!token) throw new HttpsError('invalid-argument', 'token is required.');
+
+  await db.collection('users').doc(uid).set(
+    { devicePushTokens: admin.firestore.FieldValue.arrayRemove(token), updatedAt: FieldValue.serverTimestamp() },
     { merge: true },
   );
   return { ok: true };
@@ -983,46 +1305,41 @@ export const autoCompleteTrips = onSchedule('every 15 minutes', async () => {
   logger.info(`autoCompleteTrips: checking for trips before ${cutoff}`);
 
   try {
-    // Find trips where arrivalTime is past the grace period and status is not already completed/canceled
     const tripsSnap = await db.collection('trips')
       .where('arrivalTime', '<', cutoff)
-      .where('status', 'not-in', ['completed', 'canceled'])
+      .where('status', 'not-in', ['completed', 'canceled', 'cancelled'])
+      .limit(500)
       .get();
 
-    let completed = 0;
-    const batch = db.batch();
-
-    for (const doc of tripsSnap.docs) {
-      const trip = doc.data() as TripDoc;
+    const toComplete = tripsSnap.docs.filter((d) => {
+      const trip = d.data() as TripDoc;
       const arrMs = Date.parse(trip.arrivalTime);
+      return Number.isFinite(arrMs) && now > arrMs + GRACE_PERIOD_MS;
+    });
 
-      if (!Number.isFinite(arrMs)) continue;
-      if (now <= arrMs + GRACE_PERIOD_MS) continue;
-
-      logger.info(`autoCompleteTrips: completing trip "${trip.title}" (${doc.id})`);
-
-      batch.update(db.collection('trips').doc(doc.id), {
-        status: 'completed',
-        monitoringEnabled: false,
-        completedAt: FieldValue.serverTimestamp(),
-        lastSyncedAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-
-      // Also update the flight_monitoring to stop listeners
-      batch.set(db.collection('flight_monitoring').doc(doc.id), {
-        status: 'landed',
-      }, { merge: true });
-
-      completed++;
-    }
-
-    if (completed > 0) {
+    // Chunked batches (max 200 trips = 400 writes per batch) so large sweeps never exceed 500-op limit
+    const CHUNK = 200;
+    for (let i = 0; i < toComplete.length; i += CHUNK) {
+      const batch = db.batch();
+      for (const doc of toComplete.slice(i, i + CHUNK)) {
+        const trip = doc.data() as TripDoc;
+        logger.info(`autoCompleteTrips: completing trip "${trip.title}" (${doc.id})`);
+        batch.update(db.collection('trips').doc(doc.id), {
+          status: 'completed',
+          monitoringEnabled: false,
+          completedAt: FieldValue.serverTimestamp(),
+          lastSyncedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        batch.set(db.collection('flight_monitoring').doc(doc.id), {
+          status: 'landed',
+          updatedAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
+      }
       await batch.commit();
-      logger.info(`autoCompleteTrips: completed ${completed} trips`);
-    } else {
-      logger.info('autoCompleteTrips: no trips to complete');
     }
+
+    logger.info(`autoCompleteTrips: completed ${toComplete.length} trips`);
   } catch (e) {
     logger.error('autoCompleteTrips: error', e);
   }
@@ -1106,27 +1423,54 @@ export const onFlightMonitoringUpdate = onDocumentUpdated('flight_monitoring/{tr
   }
 });
 
-export { notifyAssignmentCreated, notifyAssignmentUpdated } from './assignmentNotifications';
+export { notifyAssignmentCreated, notifyAssignmentUpdated, bridgeConfirmedTravelRequest } from './assignmentNotifications';
 export { generateDestinationRecommendations, logDestinationInteraction } from './destinationRecommendations';
+export {
+  requestOperatorOnboarding,
+  approveOperatorApplication,
+  syncOperatorClaims,
+  operatorTripBriefing,
+} from './operatorAuth';
+export { exploreDiscoverAI } from './exploreAI';
+
+const assistantRateWindows = new Map<string, number[]>();
+function allowAssistantCall(uid: string): boolean {
+  const now = Date.now();
+  const list = (assistantRateWindows.get(uid) ?? []).filter((ts) => now - ts < 60_000);
+  if (list.length >= 20) {
+    assistantRateWindows.set(uid, list);
+    return false;
+  }
+  list.push(now);
+  assistantRateWindows.set(uid, list);
+  return true;
+}
+
 export const assistantChat = onCall(
   { secrets: [GEMINI_API_KEY] },
   async (req) => {
     const uid = req.auth?.uid;
     if (!uid) throw new HttpsError('unauthenticated', 'Sign in required.');
+    if (!allowAssistantCall(uid)) {
+      throw new HttpsError('resource-exhausted', 'Too many assistant requests. Please wait a moment.');
+    }
 
     const message = String((req.data as any)?.message ?? '').trim();
-    const conversationId: string | null = (req.data as any)?.conversationId ?? null;
-    const tripId: string | null = (req.data as any)?.tripId ?? null;
+    const rawConvId: string | null = (req.data as any)?.conversationId ? String((req.data as any).conversationId) : null;
+    const tripId: string | null = (req.data as any)?.tripId ? String((req.data as any).tripId) : null;
+    const resetConversation: boolean = Boolean((req.data as any)?.reset);
 
     if (!message) throw new HttpsError('invalid-argument', 'Message is required.');
     if (message.length > 2000) throw new HttpsError('invalid-argument', 'Message too long.');
 
-    // ─── Import context builders ───────────────────────────────────────
+    // Validate ownership if client supplies a conversationId
+    if (rawConvId && !rawConvId.startsWith(`${uid}_`) && !rawConvId.startsWith(`conv_${uid}_`)) {
+      throw new HttpsError('permission-denied', 'Invalid conversationId for this user.');
+    }
+
     const {
       buildAssistantContext,
       buildSystemPromptFromContext,
-      getUserMemory,
-      saveUserMemory,
       getConversationHistory,
       createConversation,
       archiveConversation,
@@ -1134,31 +1478,28 @@ export const assistantChat = onCall(
       incrementMessageCount,
     } = await import('./assistant/context');
 
-    // ─── Resolve conversation ID ───────────────────────────────────────
-    const effectiveConvId = conversationId ?? `conv_${uid}_${Date.now()}`;
-    const isNewConversation = !conversationId;
+    const effectiveConvId = resetConversation || !rawConvId ? `${uid}_${tripId ?? 'general'}_${Date.now()}` : rawConvId;
+    if (resetConversation && rawConvId) {
+      await archiveConversation(uid, rawConvId);
+    }
 
-    // If this is a new conversation, archive any old active ones and create new
-    if (isNewConversation) {
+    const convRef = db.collection('users').doc(uid).collection('conversations').doc(effectiveConvId);
+    const convSnap = await convRef.get();
+    if (!convSnap.exists) {
       await createConversation(uid, effectiveConvId, tripId);
     }
 
-    // ─── Save user message to new structure ────────────────────────────
-    const msgCol = db
-      .collection('users')
-      .doc(uid)
-      .collection('conversations')
-      .doc(effectiveConvId)
-      .collection('messages');
+    // Fetch PRIOR conversation history BEFORE writing the current user turn
+    // (fixes duplicate user turn bug!).
+    const priorHistory = await getConversationHistory(uid, effectiveConvId, 12);
 
+    const msgCol = convRef.collection('messages');
     await msgCol.add({
       role: 'user',
       content: message,
       timestamp: FieldValue.serverTimestamp(),
     });
 
-    // Also write to legacy collection for backward compat
-    // Use the effectiveConvId so the frontend listener picks up the messages
     const legacyMsgCol = db
       .collection('assistant_conversations')
       .doc(effectiveConvId)
@@ -1173,19 +1514,13 @@ export const assistantChat = onCall(
 
     await incrementMessageCount(uid, effectiveConvId);
 
-    // ─── Build rich context ────────────────────────────────────────────
-    const context = await buildAssistantContext(uid, effectiveConvId);
-
-    // Get recent messages from new structure
-    const recentHistory = await getConversationHistory(uid, effectiveConvId, 10);
-
-    // Build smart system prompt
+    // Build rich LIVE context honoring explicit `tripId` (trip + flight + weather + alerts + recovery + Last Mile)
+    const context = await buildAssistantContext(uid, effectiveConvId, tripId);
     const systemText = buildSystemPromptFromContext(context);
 
-    // ─── Prepare Gemini payload ────────────────────────────────────────
-    const geminiHistory = recentHistory
-      .slice(-8)
-      .map((h: any) => ({
+    const geminiHistory = priorHistory
+      .slice(-10)
+      .map((h) => ({
         role: h.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: String(h.text) }],
       }));
@@ -1198,16 +1533,16 @@ export const assistantChat = onCall(
       },
     ];
 
-    // ─── Call Gemini ──────────────────────────────────────────────────
     const apiKey = GEMINI_API_KEY.value() || process.env.GEMINI_API_KEY || '';
-    let answer = 'I\'m having trouble connecting right now. Please try again.';
+    let answer: string | null = null;
+    let lastStatus = 0;
 
     if (apiKey) {
       const modelsToTry = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
-      let lastError = '';
-
       for (const model of modelsToTry) {
         try {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 12_000);
           const resp = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
             {
@@ -1216,10 +1551,12 @@ export const assistantChat = onCall(
               body: JSON.stringify({
                 system_instruction: { parts: [{ text: systemText }] },
                 contents,
-                generationConfig: { temperature: 0.7, maxOutputTokens: 1024 },
+                generationConfig: { temperature: 0.6, maxOutputTokens: 1024 },
               }),
+              signal: controller.signal,
             },
           );
+          clearTimeout(timer);
 
           if (resp.ok) {
             const json = await resp.json();
@@ -1230,41 +1567,39 @@ export const assistantChat = onCall(
               break;
             }
           } else {
+            lastStatus = resp.status;
             const errorText = await resp.text();
-            lastError = `${model} returned ${resp.status}: ${errorText.substring(0, 200)}`;
-            logger.warn(`assistantChat: ${lastError}`);
-            if (resp.status === 401 || resp.status === 403) {
-              lastError = 'API key is invalid or Generative Language API is not enabled.';
-              break;
-            }
-            if (resp.status === 404) continue;
-            if (resp.status >= 500) continue;
-            break;
+            logger.warn(`assistantChat: ${model} returned ${resp.status}: ${errorText.substring(0, 200)}`);
+            if (resp.status === 401 || resp.status === 403) break;
+            // On 429, 404, or 5xx -> fall through to fallback model (gemini-2.5-flash-lite)
+            continue;
           }
         } catch (e: any) {
-          lastError = `${model} threw: ${e?.message ?? 'Unknown error'}`;
-          logger.warn(`assistantChat: ${lastError}`);
+          logger.warn(`assistantChat: ${model} threw: ${e?.message ?? 'Unknown error'}`);
           continue;
         }
       }
-
-      if (answer === 'I\'m having trouble connecting right now. Please try again.') {
-        const errorMsg = lastError || 'All Gemini models failed';
-        logger.error(`assistantChat: all models exhausted — ${errorMsg}`);
-        answer = `⚠️ ${errorMsg}.`;
-      }
-    } else {
-      answer = '⚠️ Gemini API key is not configured.';
     }
 
-    // ─── Save assistant response ──────────────────────────────────────
+    // Never persist raw error strings into Firestore chat history!
+    if (!answer) {
+      const degraded =
+        lastStatus === 429
+          ? 'The AI assistant is temporarily busy due to high demand. Please try again shortly.'
+          : 'The AI assistant is temporarily unavailable. Your live trip details remain visible in the Monitoring tab.';
+      return {
+        answer: degraded,
+        conversationId: effectiveConvId,
+        degraded: true,
+      };
+    }
+
     await msgCol.add({
       role: 'assistant',
       content: answer,
       timestamp: FieldValue.serverTimestamp(),
     });
 
-    // Also write to legacy collection
     await legacyMsgCol.add({
       role: 'assistant',
       text: answer,
@@ -1275,16 +1610,16 @@ export const assistantChat = onCall(
 
     await incrementMessageCount(uid, effectiveConvId);
 
-    // ─── Periodically update conversation summary ─────────────────────
-    const currentCount = context.recentTrips.length;
-    if (currentCount > 0 && currentCount % 5 === 0) {
-      // For now just store last message as summary
-      await updateConversationSummary(uid, effectiveConvId, message, answer);
+    const nextMsgCount = Number(convSnap.data()?.messageCount ?? 0) + 2;
+    if (nextMsgCount % 6 === 0) {
+      const shortSummary = `Topic: ${message.slice(0, 140)} | Latest: ${answer.slice(0, 140)}`;
+      await updateConversationSummary(uid, effectiveConvId, shortSummary, answer.slice(0, 200));
     }
 
     return {
       answer,
       conversationId: effectiveConvId,
+      degraded: false,
     };
   },
 );
@@ -1331,6 +1666,8 @@ export const syncFromEmail = onCall(async (req) => {
     },
   };
 });
+
+export { syncOperatorMetricsOnTravelRequest } from './operatorMetrics';
 
 /* ─── Booking Import callable ─────────────────────────────────────────────── */
 

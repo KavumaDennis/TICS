@@ -20,7 +20,9 @@ import {
   CheckCircle,
 } from 'lucide-react';
 import { doc, collection, query, where, onSnapshot, orderBy, limit as firestoreLimit } from 'firebase/firestore';
-import { getFirebaseFirestore } from '../lib/firebase';
+import { httpsCallable } from 'firebase/functions';
+import { getFirebaseFirestore, getFirebaseFunctions } from '../lib/firebase';
+import { useAuthStore } from '../store/authStore';
 import type { TripDoc, AlertDoc, RecommendationDoc, AssignmentDoc } from '../types';
 import PageHeader from '../components/ui/PageHeader';
 import SectionHeader from '../components/ui/SectionHeader';
@@ -256,78 +258,94 @@ export default function TravelerDetailPage() {
   const [aiSummary, setAiSummary] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'overview' | 'rides' | 'timeline' | 'map'>('overview');
 
+  const { operator } = useAuthStore();
+
   useEffect(() => {
-    if (!id) return;
+    if (!id || !operator?.uid) return;
     const db = getFirebaseFirestore();
-    const cleanupFns: (() => void)[] = [];
+    let innerCleanups: (() => void)[] = [];
+    const clearInner = () => {
+      innerCleanups.forEach((fn) => { try { fn(); } catch {} });
+      innerCleanups = [];
+    };
 
     const tripRef = doc(db, 'trips', id);
     const unsubTrip = onSnapshot(tripRef, (snap) => {
+      // Prevent listener multiplication leak on repeated trip updates
+      clearInner();
+
       if (snap.exists()) {
         const tripData = { id: snap.id, ...snap.data() } as TripDoc & { id: string };
         setTrip(tripData);
 
         const userId = tripData.userId;
-        if (!userId) return;
+        if (!userId) {
+          setLoading(false);
+          return;
+        }
 
-        // Alerts
         const alertsQ = query(
           collection(db, 'alerts'),
           where('userId', '==', userId),
           where('tripId', '==', snap.id),
-          where('active', '==', true)
+          where('active', '==', true),
         );
-        const unsubAlerts = onSnapshot(alertsQ, (alertsSnap) => {
-          setAlerts(alertsSnap.docs.map(d => ({ id: d.id, ...d.data() } as AlertDoc & { id: string })));
-        });
-        cleanupFns.push(unsubAlerts);
+        innerCleanups.push(
+          onSnapshot(alertsQ, (alertsSnap) => {
+            setAlerts(alertsSnap.docs.map(d => ({ id: d.id, ...d.data() } as AlertDoc & { id: string })));
+          }, () => {}),
+        );
 
-        // Recommendations
         const recsQ = query(
           collection(db, 'recommendations'),
           where('userId', '==', userId),
-          where('tripId', '==', snap.id)
+          where('tripId', '==', snap.id),
         );
-        const unsubRecs = onSnapshot(recsQ, (recsSnap) => {
-          setRecommendations(recsSnap.docs.map(d => ({ id: d.id, ...d.data() } as RecommendationDoc & { id: string })));
-        });
-        cleanupFns.push(unsubRecs);
-
-        // Assignments
-        const assignQ = query(
-          collection(db, 'assignments'),
-          where('tripId', '==', snap.id)
+        innerCleanups.push(
+          onSnapshot(recsQ, (recsSnap) => {
+            setRecommendations(recsSnap.docs.map(d => ({ id: d.id, ...d.data() } as RecommendationDoc & { id: string })));
+          }, () => {}),
         );
-        const unsubAssign = onSnapshot(assignQ, (assignSnap) => {
-          setAssignments(assignSnap.docs.map(d => ({ id: d.id, ...d.data() } as AssignmentDoc & { id: string })));
-        });
-        cleanupFns.push(unsubAssign);
 
-        // Ride history
+        // Tenant-scoped assignments listener
+        const assignQ = operator.role === 'admin'
+          ? query(collection(db, 'assignments'), where('tripId', '==', snap.id))
+          : query(
+              collection(db, 'assignments'),
+              where('tripId', '==', snap.id),
+              where('operatorId', '==', operator.uid),
+            );
+        innerCleanups.push(
+          onSnapshot(assignQ, (assignSnap) => {
+            setAssignments(assignSnap.docs.map(d => ({ id: d.id, ...d.data() } as AssignmentDoc & { id: string })));
+          }, () => {}),
+        );
+
         const ridesQ = query(
           collection(db, 'rides'),
           where('travelerId', '==', userId),
           where('tripId', '==', snap.id),
           orderBy('completedAt', 'desc'),
-          firestoreLimit(50)
+          firestoreLimit(50),
         );
-        const unsubRides = onSnapshot(ridesQ, (ridesSnap) => {
-          setRides(ridesSnap.docs.map(d => ({ id: d.id, ...d.data() } as RideRecord)));
-        });
-        cleanupFns.push(unsubRides);
+        innerCleanups.push(
+          onSnapshot(ridesQ, (ridesSnap) => {
+            setRides(ridesSnap.docs.map(d => ({ id: d.id, ...d.data() } as RideRecord)));
+          }, () => {}),
+        );
 
-        // Trip timeline
         const timelineQ = query(
           collection(db, 'tripHistory'),
           where('travelerId', '==', userId),
           where('tripId', '==', snap.id),
           orderBy('order', 'asc'),
-          firestoreLimit(100)
+          firestoreLimit(100),
         );
-        const unsubTimeline = onSnapshot(timelineQ, (tlSnap) => {
-          setTimeline(tlSnap.docs.map(d => ({ id: d.id, ...d.data() } as HistoryEntry)));
-        });
-        cleanupFns.push(unsubTimeline);
+        innerCleanups.push(
+          onSnapshot(timelineQ, (tlSnap) => {
+            setTimeline(tlSnap.docs.map(d => ({ id: d.id, ...d.data() } as HistoryEntry)));
+          }, () => {}),
+        );
       } else {
         setTrip(null);
       }
@@ -336,36 +354,26 @@ export default function TravelerDetailPage() {
       console.error('Error loading trip:', err);
       setLoading(false);
     });
-    cleanupFns.push(unsubTrip);
 
-    return () => { cleanupFns.forEach(fn => fn()); };
-  }, [id]);
+    return () => {
+      clearInner();
+      unsubTrip();
+    };
+  }, [id, operator?.uid, operator?.role]);
 
   const handleAskAI = async () => {
+    if (!id) return;
     setAiLoading(true);
     setAiSummary(null);
     try {
-      const riskLevel = alerts.length > 2 ? 'HIGH' : alerts.length > 0 ? 'MEDIUM' : 'LOW';
-      const risk = alerts.reduce((sum, a) => sum + (a.riskScore || 0), 0) / Math.max(alerts.length, 1);
-      const summary = `TRAVEL SUMMARY
-- Risk Level: ${riskLevel} (avg score ${risk.toFixed(1)})
-- Total Alerts: ${alerts.length}
-- Assigned Drivers: ${assignments.length}
-- Completed Rides: ${rides.length}
-- Timeline Entries: ${timeline.length}
-
-KEY ALERTS:
-${alerts.slice(0, 3).map(a => `- ${a.type}: ${a.explanation}`).join('\n') || 'None'}
-
-RECOMMENDATIONS:
-${recommendations.slice(0, 2).map(r => `- ${r.title}: ${r.message}`).join('\n') || 'None'}
-
-RECENT RIDES:
-${rides.slice(0, 3).map(r => `- ${r.pickupLocation} → ${r.destination} (${r.status})`).join('\n') || 'No rides yet'}`;
-      setAiSummary(summary);
-    } catch (err) {
-      console.error('AI summary failed:', err);
-      setAiSummary('Analysis failed. Please try again.');
+      // Real tenant-verified backend workflow replacing the fake client-side template
+      const briefingFn = httpsCallable(getFirebaseFunctions(), 'operatorTripBriefing');
+      const res = await briefingFn({ tripId: id });
+      const data = res.data as { briefing?: string; source?: string };
+      setAiSummary(data?.briefing || 'No operational briefing available.');
+    } catch (err: any) {
+      console.error('Operational briefing failed:', err);
+      setAiSummary(err?.message || 'Unable to load backend operational briefing. Please try again.');
     } finally {
       setAiLoading(false);
     }

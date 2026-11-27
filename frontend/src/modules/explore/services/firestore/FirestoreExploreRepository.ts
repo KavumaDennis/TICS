@@ -895,7 +895,7 @@ async function getJourneyFeed(
       journeyFeedItem({
         id: `feed_trending_${destination.id}`,
         type: 'trending_destination',
-        title: `${destination.name} is trending this week 📈`,
+        title: `${destination.name} is trending this week`,
         description:
           destination.shortDescription ||
           destination.description ||
@@ -918,7 +918,7 @@ async function getJourneyFeed(
       journeyFeedItem({
         id: `feed_featured_${destination.id}`,
         type: 'for_you',
-        title: `${destination.name} — editor's pick ✨`,
+        title: `${destination.name} — editor's pick`,
         description:
           destination.shortDescription ||
           destination.description ||
@@ -940,7 +940,7 @@ async function getJourneyFeed(
         journeyFeedItem({
           id: `feed_escape_${escape.destinationId}`,
           type: 'weekend_escape',
-          title: `${escape.destination.name} — ${Math.round(escape.distance)}km away 🏕️`,
+          title: `${escape.destination.name} — ${Math.round(escape.distance)}km away`,
           description: escape.reason,
           destination: escape.destination,
           badgeLabel: escape.type === 'day_trip' ? 'Day trip' : 'Weekend',

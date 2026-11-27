@@ -40,9 +40,11 @@ import type {
 import { useRouter } from 'expo-router';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { useAuthStore } from '@/src/store/useAuthStore';
-import { ExploreService } from '@/src/modules/explore/services';
 import { useSavedPlaces } from '@/src/modules/explore/hooks/useSavedPlaces';
+import { useSaveStore } from '@/src/store/saveStore';
+import { useTripStore } from '@/src/store/tripStore';
 import { useAlertModal } from '@/src/components/AlertModal';
+import { HeaderIconButton, ScreenHeader, StateView } from '@/src/components/ui/TicsPrimitives';
 
 interface ExploreHomeScreenProps {
   onNavigateToSearch: (initialQuery?: string) => void;
@@ -97,14 +99,20 @@ export function ExploreHomeScreen({
   const weekendEscapes = (weekendEscapesFromOrchestrator?.length > 0) ? weekendEscapesFromOrchestrator : weekendEscapesFromHook;
 
   const [refreshing, setRefreshing] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searchSuggestions, setSearchSuggestions] = useState<SearchSuggestion[]>([]);
-  const [searchLoading, setSearchLoading] = useState(false);
+  const [dismissedRecIds, setDismissedRecIds] = useState<Set<string>>(new Set());
 
   // AI Discovery feed (cache-first, background refresh)
   const { feed: aiFeed, trackInteraction: trackAIDiscovery } = useAIDiscoveryFeed({ location: userLocation });
-  const aiRecommendations = useMemo(() => getFeedRecommendations(aiFeed), [aiFeed]);
-  const aiSections = useMemo(() => aiFeed?.sections || [], [aiFeed]);
+  const aiSections = useMemo(
+    () =>
+      (aiFeed?.sections || [])
+        .map((section) => ({
+          ...section,
+          recommendations: section.recommendations.filter((r) => !dismissedRecIds.has(r.id)),
+        }))
+        .filter((section) => section.recommendations.length > 0),
+    [aiFeed, dismissedRecIds],
+  );
 
   /* ── Handlers ─────────────────────────────────────────────────────────────── */
 
@@ -152,7 +160,6 @@ export function ExploreHomeScreen({
 
   const handleSuggestionSelect = useCallback((suggestion: SearchSuggestion) => {
     analytics.trackSearchSuggestionSelected(suggestion.id, suggestion.text);
-    setSearchQuery(suggestion.text);
     onNavigateToSearch(suggestion.text);
   }, [analytics, onNavigateToSearch]);
 
@@ -162,6 +169,12 @@ export function ExploreHomeScreen({
     setRefreshing(false);
   }, [refresh]);
 
+  const user = useAuthStore((s: any) => s.user);
+  const userId = user?.uid ?? '';
+  const { isSaved, toggleSave } = useSavedPlaces();
+  const { toggleSave: toggleSavedItem, isSaved: isSavedInLibrary } = useSaveStore();
+  const { modal: alertModal, showAlert } = useAlertModal();
+
   const handleAIDiscoveryPress = useCallback((rec: AIRecommendation, section: DiscoverySection) => {
     trackAIDiscovery('discovery_clicked', rec, section.type);
     if (rec.destinationId) onNavigateToDestination({ id: rec.destinationId, name: rec.title } as Destination);
@@ -169,18 +182,54 @@ export function ExploreHomeScreen({
     else if (rec.coordinates) onNavigateToNearby();
   }, [trackAIDiscovery, onNavigateToDestination, onNavigateToEvent, onNavigateToNearby]);
 
-  const handleAIDiscoverySave = useCallback((rec: AIRecommendation, section: DiscoverySection) => {
+  const handleAIDiscoverySave = useCallback(async (rec: AIRecommendation, section: DiscoverySection) => {
+    if (!userId) {
+      showAlert('Sign in required', 'Sign in to save discoveries for later.', [
+        { text: 'OK', style: 'primary' },
+      ]);
+      return;
+    }
     trackAIDiscovery('discovery_saved', rec, section.type);
-  }, [trackAIDiscovery]);
+    try {
+      if (rec.destinationId) {
+        const destObj =
+          [...trending, ...popular, ...recommendations.map((r) => r.destination).filter(Boolean)].find(
+            (d) => d?.id === rec.destinationId,
+          ) ??
+          ({
+            id: rec.destinationId,
+            name: rec.title,
+            description: rec.description || '',
+            images: rec.imageUrl ? [{ url: rec.imageUrl, caption: '', credit: '' }] : [],
+            rating: rec.rating || 0,
+            coordinates: rec.coordinates || { lat: 0, lng: 0 },
+          } as Destination);
+        await toggleSave(destObj);
+      } else {
+        await toggleSavedItem({
+          itemId: rec.id,
+          itemType: 'recommendation',
+          tripId: useTripStore.getState().activeTripId ?? 'explore',
+          data: {
+            title: rec.title,
+            message: rec.description,
+            kind: 'discovery',
+            category: rec.category,
+            eventId: rec.eventId ?? null,
+          },
+        });
+      }
+    } catch {
+      showAlert('Could not save', 'Your saved items were not updated. Please try again.', [
+        { text: 'OK', style: 'primary' },
+      ]);
+    }
+  }, [userId, trackAIDiscovery, trending, popular, recommendations, toggleSave, toggleSavedItem, showAlert]);
 
   const handleAIDiscoveryDismiss = useCallback((rec: AIRecommendation, section: DiscoverySection) => {
     trackAIDiscovery('discovery_dismissed', rec, section.type);
+    setDismissedRecIds((prev) => new Set(prev).add(rec.id));
   }, [trackAIDiscovery]);
-
-  const user = useAuthStore((s: any) => s.user);
-  const userId = user?.uid ?? '';
-  const { isSaved, toggleSave } = useSavedPlaces();
-  const { modal: alertModal, showAlert } = useAlertModal();
 
   const handleSaveDestination = useCallback(async (destination: Destination) => {
     if (!userId) {
@@ -214,13 +263,16 @@ export function ExploreHomeScreen({
 
   if (error && !categories.length) {
     return (
-      <View className="flex-1 bg-[#0a0b1e] items-center justify-center px-8">
-        <SafeText className="text-5xl mb-4">⚠️</SafeText>
-        <SafeText className="text-tics-text text-xl font-bold mb-2 font-sharetech">Oops!</SafeText>
-        <SafeText className="text-gray-400 text-sm text-center leading-6 mb-5 font-sharetech">{error}</SafeText>
-        <TouchableOpacity className="bg-tics-blue rounded-xl px-8 py-3" onPress={refresh}>
-          <SafeText className="text-white font-semibold font-sharetech">Try Again</SafeText>
-        </TouchableOpacity>
+      <View className="flex-1 bg-[#0a0b1e]">
+        <ScreenHeader title="Explore Destinations" onBack={() => router.back()} />
+        <StateView
+          variant="error"
+          icon="warning-outline"
+          title="Could not load Explore"
+          message={error}
+          actionLabel="Try Again"
+          onAction={refresh}
+        />
       </View>
     );
   }
@@ -228,20 +280,21 @@ export function ExploreHomeScreen({
   /* ── Main Content ─────────────────────────────────────────────────────────── */
 
   return (
-    <View className="flex-1 bg-[#0a0b1e] p-1">
-      <View className="p-2 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full mb-3">
-        <Pressable
-          onPress={() => router.back()}
-          style={{ height: 46, width: 46 }}
-          className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
-          <Ionicons name="chevron-back" size={20} color="rgba(248,250,252,0.9)" />
-        </Pressable>
-        <View className="flex-1">
-          <SafeText className="text-tics-text text-[17px] font-sharetech" numberOfLines={1}>Explore destinations</SafeText>
-        </View>
-      </View>
+    <View className="flex-1 bg-[#0a0b1e]">
+      <ScreenHeader
+        title="Explore Destinations"
+        onBack={() => router.back()}
+        rightActions={
+          <HeaderIconButton
+            icon="bookmark-outline"
+            onPress={() => router.push('/saved' as any)}
+            accessibilityLabel="View saved places"
+          />
+        }
+      />
       <ScrollView
         showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 4, paddingBottom: 100 }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#3B82F6" />
         }
@@ -254,10 +307,10 @@ export function ExploreHomeScreen({
           <SearchBar
             onSearch={handleSearch}
             onSuggestionSelect={handleSuggestionSelect}
-            suggestions={searchSuggestions}
+            suggestions={[]}
             searchHistory={searchHistory}
             popularSearches={popularSearches}
-            loading={searchLoading}
+            loading={false}
           />
 
           <View className="flex-row gap-3 mt-3">
@@ -403,21 +456,30 @@ export function ExploreHomeScreen({
                         </View>
                         <Text className="text-tics-text text-sm font-semibold mb-1 font-sharetech" numberOfLines={1}>{rec.title}</Text>
                         {rec.reason ? (
-                          <Text className="text-tics-amber text-[10px] font-sharetech" numberOfLines={2}>💡 {rec.reason}</Text>
+                          <View className="flex-row items-start gap-1 mt-0.5">
+                            <Ionicons name="bulb-outline" size={11} color="#93C5FD" style={{ marginTop: 1 }} />
+                            <Text className="text-blue-300 text-[10px] font-sharetech flex-1" numberOfLines={2}>
+                              {rec.reason}
+                            </Text>
+                          </View>
                         ) : null}
                         <View className="flex-row items-center gap-2 mt-2">
                           {rec.rating ? (
                             <View className="flex-row items-center bg-tics-blue/10 rounded-full px-2 py-1">
                               <Ionicons name="star" size={12} color="#F59E0B" />
-                              <SafeText className="text-tics-amber text-[10px] ml-0.5 font-sharetech">{rec.rating.toFixed(1)}</SafeText>
+                              <SafeText className="text-amber-300 text-[10px] ml-0.5 font-sharetech">{rec.rating.toFixed(1)}</SafeText>
                             </View>
                           ) : null}
                           <View className="flex-1" />
-                          <TouchableOpacity onPress={() => handleAIDiscoveryDismiss(rec, section)} className="p-1 bg-tics-blue/10 rounded-full">
-                            <Ionicons name="close" size={14} color="#64748b" />
+                          <TouchableOpacity onPress={() => handleAIDiscoveryDismiss(rec, section)} className="p-1.5 bg-white/10 rounded-full">
+                            <Ionicons name="close" size={13} color="#94a3b8" />
                           </TouchableOpacity>
-                          <TouchableOpacity onPress={() => handleAIDiscoverySave(rec, section)} className="p-1 bg-tics-blue/10 rounded-full">
-                            <Ionicons name={rec.destinationId && isSaved(rec.destinationId) ? 'bookmark' : 'bookmark-outline'} size={14} color={rec.destinationId && isSaved(rec.destinationId) ? '#F59E0B' : '#94a3b8'} />
+                          <TouchableOpacity onPress={() => void handleAIDiscoverySave(rec, section)} className="p-1.5 bg-white/10 rounded-full">
+                            <Ionicons
+                              name={(rec.destinationId ? isSaved(rec.destinationId) : isSavedInLibrary(rec.id)) ? 'bookmark' : 'bookmark-outline'}
+                              size={13}
+                              color={(rec.destinationId ? isSaved(rec.destinationId) : isSavedInLibrary(rec.id)) ? '#22C55E' : '#94a3b8'}
+                            />
                           </TouchableOpacity>
                         </View>
                       </View>
@@ -609,6 +671,8 @@ export function ExploreHomeScreen({
                   key={`recent-${dest.id}-${index}`}
                   destination={dest}
                   onPress={handleDestinationPress}
+                  onSavePress={handleSaveDestination}
+                  isSaved={isSaved(dest.id)}
                   compact
                 />
               ))}
