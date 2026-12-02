@@ -187,7 +187,7 @@ export default function OperatorSelectScreen() {
   };
 
   return (
-    <View className="flex-1 p-1" >
+    <View className="flex-1 p-1" style={{ backgroundColor: '#0a0b1e' }}>
       {/* Header */}
       <View className='p-2 mb-4 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full'>
         <Pressable
@@ -221,9 +221,9 @@ export default function OperatorSelectScreen() {
           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 13 }}>
             Tell us about your trip first
           </SafeText>
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, marginTop: 2 }}>
+          <Text style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, marginTop: 2 }}>
             Enter your destination and required services to match only qualifying operators.
-          </SafeText>
+          </Text>
         </View>
         <Ionicons name="arrow-forward-circle" size={24} color="#60A5FA" />
       </Pressable>
@@ -244,7 +244,7 @@ export default function OperatorSelectScreen() {
               style={{
                 backgroundColor: active ? 'rgba(34,197,94,0.22)' : 'rgba(255,255,255,0.05)',
                 borderWidth: 1,
-                borderColor: active ? 'rgba(34,197,94,0.5)' : 'rgba(255,255,255,0.12)',
+                borderColor: active ? 'rgba(34,197,94,0.5)' : 'rgba(59,130,246,0.32)',
               }}
             >
               <Ionicons name="location" size={11} color={active ? '#4ADE80' : '#94a3b8'} />
@@ -272,7 +272,7 @@ export default function OperatorSelectScreen() {
               style={{
                 backgroundColor: active ? 'rgba(59,130,246,0.28)' : 'rgba(255,255,255,0.05)',
                 borderWidth: 1,
-                borderColor: active ? 'rgba(59,130,246,0.55)' : 'rgba(255,255,255,0.12)',
+                borderColor: active ? 'rgba(59,130,246,0.65)' : 'rgba(59,130,246,0.32)',
               }}
             >
               <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: active ? '#fff' : '#cbd5e1', fontSize: 11 }}>
@@ -306,11 +306,12 @@ export default function OperatorSelectScreen() {
         </View>
       ) : (
         <FlatList
+          style={{ flex: 1 }}
           data={operators}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={{ gap: 12, paddingHorizontal: 4, paddingBottom: 100 }}
+          contentContainerStyle={{ gap: 12, paddingHorizontal: 4, paddingBottom: 24 }}
           ListEmptyComponent={
-            <View className='rounded-4xl p-8 items-center' style={{ borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.04)' }}>
+            <View className='rounded-4xl p-8 items-center' style={{ borderWidth: 1, borderColor: 'rgba(59,130,246,0.30)', backgroundColor: 'rgba(255,255,255,0.04)' }}>
               <Ionicons name="business-outline" size={40} color="rgba(248,250,252,0.15)" />
               <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 14, marginTop: 12 }}>
                 No operators available
@@ -333,7 +334,7 @@ export default function OperatorSelectScreen() {
                 onPress={() => setSelectedOp(isSelected ? null : item)}
                 style={{
                   borderWidth: 1,
-                  borderColor: 'rgba(59,130,246,0.1)',
+                  borderColor: 'rgba(59,130,246,0.32)',
                   backgroundColor: 'rgba(59,130,246,0.2)',
                   padding: 16,
                 }}

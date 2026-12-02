@@ -17,6 +17,7 @@ import type { Destination } from '@/src/modules/explore/types';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { SearchField } from '@/src/components/SearchField';
 import BottomSheet from '@/src/components/ui/BottomSheet';
+import { MaskReveal } from '@/src/components/ui/MaskReveal';
 
 export default function DestinationInsights() {
   const [query, setQuery] = useState('');
@@ -119,7 +120,7 @@ export default function DestinationInsights() {
     <>
       {/* Inline search bar — matches the Explore hero search field */}
       <View className="mt-5">
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber ml-1 mb-3">
+        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-lg font-sharetech ml-1 mb-3">
           Destination Insights
         </SafeText>
         <SearchField
@@ -131,23 +132,17 @@ export default function DestinationInsights() {
         />
       </View>
 
-      {/* Bottom Sheet Modal */}
+      {/* Bottom Sheet Modal — Fitts's Law: swipe-down + thumb-zone "Done" dismiss */}
       <BottomSheet
         visible={visible}
         onClose={closeModal}
         maxHeightRatio={0.85}
         showHeader={false}
         showCloseButton={false}
+        thumbDismissLabel="Done"
         paddedContent={false}
       >
-        <View className="px-2">
-          {/* Close button */}
-          <View className="flex-row justify-end mb-2">
-            <Pressable onPress={closeModal} className="p-2">
-              <Ionicons name="close" size={22} color="rgba(148,163,184,0.7)" />
-            </Pressable>
-          </View>
-
+        <View className="px-2 pt-1">
           {/* Loading */}
           {loading && (
             <View className="items-center py-12">
@@ -165,12 +160,12 @@ export default function DestinationInsights() {
             </View>
           )}
 
-          {/* Results */}
+          {/* Results (Principle 5: Masked reveal on load) */}
           {!loading && insight && (
-            <>
+            <MaskReveal direction="up" distance={20} triggerKey={insight.countryCode ?? insight.countryName}>
               <View
                 style={{ overflow: 'hidden', marginBottom: 12 }}
-                className='rounded-3xl'
+                className="rounded-3xl"
               >
                 {/* Flag & Country Header */}
                 <View className="flex-row items-center gap-4 p-4">
@@ -274,7 +269,7 @@ export default function DestinationInsights() {
                   ? 'We’ll classify the trip from your current location and open the right next step.'
                   : 'Country details are missing, so this journey cannot be classified yet.'}
               </Text>
-            </>
+            </MaskReveal>
           )}
         </View>
       </BottomSheet>

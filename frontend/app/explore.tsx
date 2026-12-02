@@ -38,7 +38,6 @@ export default function ExploreScreen() {
   const navigateToEvent = (eventId: string) => {
     if (eventId) router.push(`/explore/event/${eventId}`);
   };
-  const navigateToJourneyFeed = () => router.push('/explore/journey-feed');
   const navigateToNearby = () => router.push('/explore/nearby');
   const navigateToAIDiscovery = () => {
     // Pass the validated session location through so AI discovery never falls
@@ -199,7 +198,6 @@ export default function ExploreScreen() {
         onNavigateToCategory={navigateToCategory}
         onNavigateToDestination={navigateToDestination}
         onNavigateToEvent={navigateToEvent}
-        onNavigateToJourneyFeed={navigateToJourneyFeed}
         onNavigateToNearby={navigateToNearby}
         onNavigateToAIDiscovery={navigateToAIDiscovery}
         onNavigateToWeekendEscapes={navigateToWeekendEscapes}

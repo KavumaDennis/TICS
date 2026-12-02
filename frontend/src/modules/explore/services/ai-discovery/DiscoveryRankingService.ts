@@ -296,10 +296,39 @@ export const DiscoveryRankingService = {
       if (candidate.distanceKm > 500) bestFor.push('international');
     }
 
-    // Trip stage
-    if (context.tripStage === 'pre_departure') bestFor.push('pre_trip');
-    if (context.tripStage === 'during_trip') bestFor.push('during_trip');
-    if (context.tripStage === 'post_trip') bestFor.push('post_trip');
+    // Trip relevance — ONLY tag candidates that genuinely match the active or
+    // upcoming trip destination (name, country, or within 300km of trip coords).
+    const tripTarget = (
+      context.activeTrip?.destination ||
+      context.upcomingTrip?.to ||
+      ''
+    )
+      .trim()
+      .toLowerCase();
+    const candidateHay = [
+      candidate.title,
+      candidate.destination?.city,
+      candidate.destination?.country,
+      candidate.description,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    const matchesTripByText = Boolean(
+      tripTarget.length >= 3 &&
+        (candidateHay.includes(tripTarget) ||
+          (candidate.title.length >= 3 && tripTarget.includes(candidate.title.toLowerCase())))
+    );
+    const matchesTripByCoords = Boolean(
+      candidate.coordinates &&
+        context.activeTrip?.destinationCoordinates &&
+        haversineDistance(candidate.coordinates, context.activeTrip.destinationCoordinates) <= 300
+    );
+    if (matchesTripByText || matchesTripByCoords) {
+      if (context.tripStage === 'during_trip') bestFor.push('during_trip');
+      else if (context.tripStage === 'post_trip') bestFor.push('post_trip');
+      else bestFor.push('pre_trip');
+    }
 
     // Default
     if (bestFor.length === 0) bestFor.push('all');
@@ -402,21 +431,26 @@ export const DiscoveryRankingService = {
       nearYou.forEach((r) => usedIds.add(r.id));
     }
 
-    // ── This Weekend: events or close destinations ─────────────────────────
-    const thisWeekend = recommendations.filter((r) => {
-      // Events happening this weekend
-      if (r.startDate) {
-        const start = new Date(r.startDate);
-        const end = r.endDate ? new Date(r.endDate) : start;
-        if (start <= weekendEnd && end >= weekendStart) {
-          return r.distanceKm === undefined || r.distanceKm <= 300;
+    // ── This Weekend: events happening this weekend OR realistic weekend getaways ──
+    const thisWeekend = recommendations
+      .filter((r) => {
+        // Events happening this weekend within 300km
+        if (r.startDate) {
+          const start = new Date(r.startDate);
+          const end = r.endDate ? new Date(r.endDate) : start;
+          if (start <= weekendEnd && end >= weekendStart) {
+            return r.distanceKm === undefined || r.distanceKm <= 300;
+          }
         }
-      }
-      // Weekend escapes or short trips
-      if (r.type === 'weekend_escape') return true;
-      // Close destinations
-      return r.distanceKm !== undefined && r.distanceKm > 0 && r.distanceKm <= 300;
-    }).filter((r) => !usedIds.has(r.id));
+        // Weekend escapes capped at realistic regional weekend range (<= 1,200km)
+        if (r.type === 'weekend_escape') {
+          return r.distanceKm === undefined || r.distanceKm <= 1200;
+        }
+        // Close destinations within 350km
+        return r.distanceKm !== undefined && r.distanceKm >= 5 && r.distanceKm <= 350;
+      })
+      .filter((r) => !usedIds.has(r.id))
+      .sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
 
     if (thisWeekend.length > 0) {
       sections.this_weekend = thisWeekend.slice(0, 6);
@@ -435,11 +469,13 @@ export const DiscoveryRankingService = {
       hiddenGems.forEach((r) => usedIds.add(r.id));
     }
 
-    // ── Perfect For Your Trip ─────────────────────────────────────────────
-    if (context.activeTrip) {
+    // ── Perfect For Your Trip: ONLY genuine matches to active/upcoming trip ──
+    if (context.activeTrip || context.upcomingTrip) {
       const tripMatching = recommendations.filter((r) =>
         !usedIds.has(r.id) &&
-        (r.bestFor.includes('during_trip') || r.bestFor.includes('pre_trip') || r.bestFor.includes('post_trip'))
+        (r.bestFor.includes('during_trip') ||
+          r.bestFor.includes('pre_trip') ||
+          r.bestFor.includes('post_trip'))
       );
       if (tripMatching.length > 0) {
         sections.perfect_for_your_trip = tripMatching.slice(0, 6);

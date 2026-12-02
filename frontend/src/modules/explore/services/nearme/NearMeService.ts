@@ -581,9 +581,13 @@ function mapEventCategory(category: string): NearbyEvent['category'] {
 /* ── OpenStreetMap Path (primary when Google Places is unavailable) ───────── */
 
 import { DestinationAggregator } from '@/src/modules/explore/services/discovery/DestinationAggregator';
+import { OpenStreetMapProvider as PrimaryOsmProvider } from '@/src/modules/explore/services/discovery/providers/OpenStreetMapProvider';
+import { PlacesProvider } from '@/src/modules/explore/services/discovery/PlacesProvider';
+import { resolveUserLocationLabel } from '@/src/modules/explore/services/discovery/LocalDiscoveryWaterfall';
+import { DestinationCache } from '@/src/modules/explore/services/discovery/DestinationCache';
 import { enrichNearbyItems } from '@/src/modules/explore/services/discovery/DestinationImageService';
 import { withTimeoutFallback } from '@/src/modules/explore/utils/withTimeout';
-import { googlePlacesAvailable } from '@/src/modules/explore/services/discovery/providers/config';
+import { googlePlacesAvailable, openStreetMapAvailable } from '@/src/modules/explore/services/discovery/providers/config';
 import type { TICSDestination } from '@/src/modules/explore/services/discovery/providers/types';
 
 /** Map a Near Me UI category to an OSM-friendly category filter. */
@@ -688,15 +692,21 @@ async function searchNearbyOsm(
   radiusMeters: number,
   category?: NearMeCategory
 ): Promise<{ places: NearbyPlace[] }> {
-  const radiusKm = Math.max(1, Math.round(radiusMeters / 1000));
+  if (!openStreetMapAvailable()) return { places: [] };
+  const radiusKm = Math.min(Math.max(1, Math.round(radiusMeters / 1000)), 40);
   try {
-    const dests = await DestinationAggregator.nearby({
-      lat,
-      lng,
-      radiusKm,
-      category: nearMeCategoryToProvider(category),
-      limit: 30,
-    });
+    const dests = await withTimeoutFallback(
+      PrimaryOsmProvider.searchNearby({
+        lat,
+        lng,
+        radiusKm,
+        category: nearMeCategoryToProvider(category),
+        limit: 30,
+      }),
+      12_000,
+      'nearme_osm_search',
+      []
+    );
 
     // Client-side refinement for categories the OSM predicate can't express
     // precisely: "Cafés" reuses the restaurants query, so filter to actual
@@ -870,112 +880,92 @@ export const NearMeService = {
     console.log('[DEBUG] Radius:', radius);
     console.log('[DEBUG] Category:', options.category);
 
-    // ── FIRESTORE MODE (this release) ───────────────────────────────────────
-    // Near Me / "Around You" View All reads the Firestore destinations that
-    // carry valid coordinates and computes the distance locally. Neither
-    // Google Places nor OpenStreetMap is contacted.
-    if (isExploreFirestoreMode()) {
-      const firestorePlaces = await searchNearbyFirestore(lat, lng, radius, options.category);
-      console.log(`[NearMeService] Firestore nearby: ${firestorePlaces.length} places`);
-      return { places: firestorePlaces, nextPageToken: null, hasMore: false };
-    }
+    // ── 3-TIER WATERFALL: Google Places (cost-guarded) → OpenStreetMap → Firestore ──
+    // Tier 1: Cost-guarded Google Places API (New) — 1 combined request cached 24h
+    // per ~5km grid cell. Category chips filter locally with ZERO extra API billing!
+    if (googlePlacesAvailable()) {
+      try {
+        const gpResult = await PlacesProvider.getNearbyPlaces(
+          lat,
+          lng,
+          Math.min(Math.max(1, Math.round(radius / 1000)), 50)
+        );
+        if (gpResult.places.length > 0) {
+          const allPlaces: NearbyPlace[] = gpResult.places.map((item) => {
+            const distance = item.distance ?? calculateDistance(userLocation, item.coordinates);
+            const mappedCategory = mapNearMeTagToCategory(
+              [item.type, ...(item.tags || [])],
+              item.name
+            );
+            const isOutdoor = ['parks', 'beaches', 'wildlife', 'attractions'].includes(mappedCategory);
+            return {
+              id: item.id,
+              placeId: item.id,
+              name: item.name,
+              description: item.description || '',
+              category: mappedCategory,
+              googleTypes: (item.tags || []) as GooglePlaceType[],
+              coordinates: item.coordinates,
+              address: item.description || '',
+              vicinity: item.description || '',
+              distance: Math.round(distance * 100) / 100,
+              travelTime: estimateTravelTime(distance),
+              rating: item.rating || 0,
+              reviewCount: item.reviewCount || 0,
+              priceLevel: item.priceLevel ?? 1,
+              imageUrl: item.imageUrl || '',
+              photoReferences: [],
+              openingHours: null,
+              businessStatus: 'OPERATIONAL',
+              phone: '',
+              website: '',
+              priceRange: '$'.repeat(Math.max(1, Math.min(4, item.priceLevel || 1))),
+              tags: item.tags || [],
+              isOpen: item.isOpen ?? true,
+              isFree: item.priceLevel === 0 || ['parks', 'beaches'].includes(mappedCategory),
+              isFamilyFriendly: !['entertainment'].includes(mappedCategory),
+              isIndoor: !isOutdoor,
+              isOutdoor,
+              isAccessible: ['museums', 'shopping', 'parks', 'restaurants'].includes(mappedCategory),
+              popularity: item.rating ? Math.round(item.rating * 20) : 0,
+              seasonScore: 0,
+              weatherScore: 0,
+              personalScore: 0,
+              events: [],
+            };
+          });
 
-    // OSM-first: when Google Places is disabled/unavailable, use OpenStreetMap.
-    if (!googlePlacesAvailable()) {
-      const osm = await searchNearbyOsm(lat, lng, radius, options.category);
-      return { places: osm.places, nextPageToken: null, hasMore: false };
-    }
+          const filtered =
+            options.category && options.category !== 'all'
+              ? allPlaces.filter((p) => p.category === options.category)
+              : allPlaces;
 
-    // Get Google Place types for the selected category
-    const includedTypes = options.category && options.category !== 'all'
-      ? CATEGORY_TO_PLACE_TYPES[options.category]
-      : [];
-    
-    console.log('[DEBUG] Included types for search:', includedTypes);
-
-    let allResults: GooglePlaceResult[] = [];
-    let nextPageToken: string | null = options.pageToken || null;
-
-    // Fetch with category-specific types (Google Places best practice)
-    const response = await fetchGoogleNearbySearch(
-      lat,
-      lng,
-      radius,
-      includedTypes.length > 0 ? includedTypes : undefined,
-      nextPageToken || undefined
-    );
-
-    console.log('[DEBUG] Nearby search response:', {
-      status: response.status,
-      results_count: response.results?.length || 0,
-      included_types: includedTypes,
-      has_next_page: !!response.next_page_token,
-    });
-    
-    if (response.status !== 'OK') {
-      console.warn('[NearMeService] Nearby search error:', response.status, response.error_message || '');
-    }
-    
-    if (response.status === 'OK' && response.results?.length) {
-      allResults = response.results;
-      nextPageToken = response.next_page_token || null;
-    }
-
-    // Deduplicate by place_id
-    const seen = new Set<string>();
-    const uniqueResults = allResults.filter(r => {
-      if (seen.has(r.place_id)) return false;
-      seen.add(r.place_id);
-      return true;
-    });
-
-    console.log('[DEBUG] Total results before dedup:', allResults.length);
-    console.log('[DEBUG] Unique results after dedup:', uniqueResults.length);
-
-    // Transform to app model
-    const places = await Promise.all(
-      uniqueResults.map(r => transformGoogleResult(r, userLocation))
-    );
-    
-    // For specific categories, verify results match (Google should handle this, but verify)
-    if (options.category && options.category !== 'all' && places.length > 0) {
-      const matchingPlaces = places.filter(p => p.category === options.category);
-      const matchRate = (matchingPlaces.length / places.length) * 100;
-      
-      console.log('[DEBUG] Category match verification:', {
-        requested: options.category,
-        total: places.length,
-        matching: matchingPlaces.length,
-        match_rate: `${matchRate.toFixed(1)}%`,
-      });
-      
-      // If match rate is very low, log warning
-      if (matchRate < 50 && places.length > 5) {
-        console.warn('[NearMeService] Low category match rate. Google may not be respecting includedTypes.');
-        const categoryDistribution = places.reduce((acc, p) => {
-          acc[p.category] = (acc[p.category] || 0) + 1;
-          return acc;
-        }, {} as Record<string, number>);
-        console.warn('[NearMeService] Category distribution:', categoryDistribution);
+          if (filtered.length > 0) {
+            console.log(
+              `[NearMeService] Tier-1 Google Places (${gpResult.fromCache ? 'cached' : 'live'}): ${filtered.length} places (${options.category || 'all'})`
+            );
+            return { places: filtered, nextPageToken: null, hasMore: false };
+          }
+          // If category had 0 matches in cached Google Places pool, let OSM try that specific category.
+        }
+      } catch (err) {
+        console.warn('[NearMeService] Tier-1 Google Places failed, falling back to OSM:', err);
       }
     }
 
-    console.log('[DEBUG] Transformed places:', places.length);
-    if (places.length > 0) {
-      console.log('[DEBUG] Sample place:', {
-        name: places[0].name,
-        category: places[0].category,
-        distance: places[0].distance,
-        rating: places[0].rating,
-        hasImage: !!places[0].imageUrl,
-      });
+    // Tier 2: OpenStreetMap (Overpass) — FREE local POIs (parks, wildlife, restaurants, hotels, etc.)
+    if (openStreetMapAvailable()) {
+      const osm = await searchNearbyOsm(lat, lng, radius, options.category);
+      if (osm.places.length > 0) {
+        console.log(`[NearMeService] Tier-2 OpenStreetMap: ${osm.places.length} places`);
+        return { places: osm.places, nextPageToken: null, hasMore: false };
+      }
     }
 
-    return {
-      places,
-      nextPageToken,
-      hasMore: !!nextPageToken,
-    };
+    // Tier 3: Firestore destinations fallback when both Google Places & OSM fail or return empty
+    const firestorePlaces = await searchNearbyFirestore(lat, lng, radius, options.category);
+    console.log(`[NearMeService] Tier-3 Firestore fallback: ${firestorePlaces.length} places`);
+    return { places: firestorePlaces, nextPageToken: null, hasMore: false };
   },
 
   /**
@@ -989,88 +979,70 @@ export const NearMeService = {
     placeId: string,
     userLocation: DestinationCoordinates
   ): Promise<NearbyPlace | null> {
-    if (isExploreFirestoreMode()) {
-      try {
-        const destination = await FirestoreExploreRepository.getDestinationById(
-          placeId.replace(/^escape_/, '')
-        );
-        if (!destination) return null;
-        const coords: DestinationCoordinates = {
-          lat: destination.coordinates?.lat ?? destination.latitude ?? 0,
-          lng: destination.coordinates?.lng ?? destination.longitude ?? 0,
-        };
-        const distance = calculateDistance(userLocation, coords);
-        const tags = [
-          ...(destination.rawCategories || []),
-          ...(destination.categories || []),
-        ];
-        const mappedCategory = mapNearMeTagToCategory(tags, destination.name);
-        return {
-          id: destination.id,
-          placeId: destination.id,
-          name: destination.name,
-          description: destination.description || '',
-          category: mappedCategory,
-          googleTypes: [],
-          coordinates: coords,
-          address: destination.address || '',
-          vicinity: [destination.city, destination.country].filter(Boolean).join(', '),
-          distance: Math.round(distance * 100) / 100,
-          travelTime: estimateTravelTime(distance),
-          rating: destination.rating || 0,
-          reviewCount: destination.reviewCount || 0,
-          priceLevel: 1,
-          imageUrl:
-            destination.coverImage ||
-            destination.imageUrls?.[0] ||
-            destination.images?.[0]?.url ||
-            '',
-          photoReferences: [],
-          openingHours: null,
-          businessStatus: 'OPERATIONAL',
-          phone: '',
-          website: '',
-          priceRange: '$',
-          tags,
-          isOpen: true,
-          isFree: ['parks', 'beaches'].includes(mappedCategory),
-          isFamilyFriendly: true,
-          isIndoor: false,
-          isOutdoor: true,
-          isAccessible: true,
-          popularity: destination.rating || 0,
-          seasonScore: 0,
-          weatherScore: 0,
-          personalScore: 0,
-          events: [],
-        } as NearbyPlace;
-      } catch (err) {
-        console.warn('[NearMeService] Firestore place details failed:', err);
-        return null;
-      }
+    // 1. Resolve from in-memory DestinationCache or Firestore first (zero API cost).
+    // For live Google Places / OSM cards, NearMeScreen already passes the full
+    // NearbyPlace object and uses it directly when this returns null, avoiding
+    // expensive per-tap Place Details billing.
+    const cachedDest = DestinationCache.get(placeId);
+    const destination =
+      cachedDest ||
+      (await FirestoreExploreRepository.getDestinationById(
+        placeId.replace(/^escape_/, '')
+      ).catch(() => null));
+
+    if (destination) {
+      const coords: DestinationCoordinates = {
+        lat: destination.coordinates?.lat ?? (destination as any).latitude ?? 0,
+        lng: destination.coordinates?.lng ?? (destination as any).longitude ?? 0,
+      };
+      const distance = calculateDistance(userLocation, coords);
+      const tags = [
+        ...((destination as any).rawCategories || []),
+        ...(destination.categories || []),
+      ];
+      const mappedCategory = mapNearMeTagToCategory(tags, destination.name);
+      return {
+        id: destination.id,
+        placeId: destination.id,
+        name: destination.name,
+        description: destination.description || '',
+        category: mappedCategory,
+        googleTypes: [],
+        coordinates: coords,
+        address: (destination as any).address || '',
+        vicinity: [destination.city, destination.country].filter(Boolean).join(', '),
+        distance: Math.round(distance * 100) / 100,
+        travelTime: estimateTravelTime(distance),
+        rating: destination.rating || 0,
+        reviewCount: destination.reviewCount || 0,
+        priceLevel: 1,
+        imageUrl:
+          (destination as any).coverImage ||
+          (destination as any).imageUrls?.[0] ||
+          destination.images?.[0]?.url ||
+          '',
+        photoReferences: [],
+        openingHours: null,
+        businessStatus: 'OPERATIONAL',
+        phone: '',
+        website: '',
+        priceRange: '$',
+        tags,
+        isOpen: true,
+        isFree: ['parks', 'beaches'].includes(mappedCategory),
+        isFamilyFriendly: true,
+        isIndoor: false,
+        isOutdoor: true,
+        isAccessible: true,
+        popularity: destination.rating || 0,
+        seasonScore: 0,
+        weatherScore: 0,
+        personalScore: 0,
+        events: [],
+      } as NearbyPlace;
     }
 
-    try {
-      const detail = await fetchGooglePlaceDetails(placeId);
-      if (!detail) return null;
-
-      const place = await transformGoogleResult(
-        detail as GooglePlaceResult,
-        userLocation
-      );
-
-      // Enrich with additional details
-      place.phone = detail.formatted_phone_number || '';
-      place.website = detail.website || '';
-      place.description = detail.adr_address
-        ? detail.adr_address.replace(/<[^>]*>/g, '')
-        : detail.formatted_address || '';
-
-      return place;
-    } catch (err) {
-      console.error('[NearMeService] getPlaceDetails error:', err);
-      return null;
-    }
+    return null;
   },
 
   /**
@@ -1084,41 +1056,14 @@ export const NearMeService = {
   },
 
   /**
-   * Reverse geocode coordinates to get city and country.
+   * Reverse geocode coordinates to get city and country using FREE native
+   * device geocoding (zero Google Geocoding API billing), with Firestore fallback.
    */
   async getLocationInfo(
     lat: number,
     lng: number
   ): Promise<ReverseGeocodeResult> {
-    // ── FIRESTORE MODE (this release) ───────────────────────────────────────
-    // The location label is derived from the nearest Firestore destination
-    // instead of a Google Geocoding / Nominatim reverse-geocode request.
-    // nearestWhenEmpty: when no destination is within 200km (sparse global
-    // dataset) the NEAREST destination labels the location rather than
-    // falling back to raw "0.3476, 32.5825" coordinate strings.
-    if (isExploreFirestoreMode()) {
-      try {
-        const nearest = await FirestoreExploreRepository.getNearby(lat, lng, 200, 1, {
-          nearestWhenEmpty: true,
-        });
-        const hit = nearest[0];
-        if (hit) {
-          const destination = await FirestoreExploreRepository.getDestinationById(hit.id);
-          const city = destination?.city || '';
-          const country = destination?.country || '';
-          const countryCode = destination?.countryCode || undefined;
-          if (city || country) {
-            console.log(`[NearMeService] Firestore location label: ${city}, ${country}`);
-            return { city: city || `${lat.toFixed(4)}`, country: country || `${lng.toFixed(4)}`, countryCode };
-          }
-        }
-      } catch (err) {
-        console.warn('[NearMeService] Firestore location info failed:', err);
-      }
-      return { city: `${lat.toFixed(4)}`, country: `${lng.toFixed(4)}` };
-    }
-
-    return reverseGeocode(lat, lng);
+    return resolveUserLocationLabel(lat, lng);
   },
 
   /**

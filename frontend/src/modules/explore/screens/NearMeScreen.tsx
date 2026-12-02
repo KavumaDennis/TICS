@@ -34,6 +34,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useNearby } from '@/src/modules/explore/hooks/useNearby';
 import { NearMeCard } from '@/src/modules/explore/components/NearMeCard';
 import { NearMePlaceDetail } from '@/src/modules/explore/components/NearMePlaceDetail';
+import { ExpandableOverlay } from '@/src/components/ui/ExpandableOverlay';
+import { MorphIcon } from '@/src/components/ui/MorphIcon';
+import { heroOriginStore } from '@/src/motion/heroOriginStore';
+import { haptics } from '@/src/motion/haptics';
 import { NearMeFilters } from '@/src/modules/explore/components/NearMeFilters';
 import { ExploreScreenSkeleton } from '@/src/modules/explore/components/LoadingSkeleton';
 import type { NearbyPlace, NearMeCategory } from '@/src/modules/explore/types/nearme';
@@ -298,18 +302,35 @@ export function NearMeScreen({
 
   return (
     <View className="flex-1 bg-[#0a0b1e]">
-      {/* Selected Place Detail View */}
-      {selectedPlace ? (
-        <NearMePlaceDetail
-          place={selectedPlace}
-          onClose={handleCloseDetail}
-          onCoordinateJourney={handleCoordinateJourney}
-          onSave={handleSave}
-          onShare={handleShare}
-          onDirections={handleDirections}
-        />
-      ) : (
-        <>
+      {/* Spatial Card-to-Detail Expansion Overlay (Principle 2 + 6) */}
+      <ExpandableOverlay
+        visible={Boolean(selectedPlace)}
+        originRect={selectedPlace ? heroOriginStore.peek(selectedPlace.id) : null}
+        onClose={() => {
+          heroOriginStore.clear();
+          handleCloseDetail();
+        }}
+        swipeToDismiss
+        blurBackdrop
+      >
+        {selectedPlace ? (
+          <NearMePlaceDetail
+            place={selectedPlace}
+            isSaved={isSaved(selectedPlace.id)}
+            onClose={() => {
+              heroOriginStore.clear();
+              handleCloseDetail();
+            }}
+            onCoordinateJourney={handleCoordinateJourney}
+            onSave={handleSave}
+            onShare={handleShare}
+            onDirections={handleDirections}
+          />
+        ) : null}
+      </ExpandableOverlay>
+
+      {/* Main List / Map Screen */}
+      <>
           {/* ── Header ──────────────────────────────────────────────────────── */}
           <ScreenHeader
             title="Near Me"
@@ -344,13 +365,17 @@ export function NearMeScreen({
               </View>
 
               <View className="flex-row items-center gap-2">
-                {/* Filters button */}
+                {/* Filters button — Fitts's Law ≥44pt height */}
                 <TouchableOpacity
-                  className="flex-row items-center px-3 py-1.5 rounded-full bg-tics-amber/25 border border-tics-amber/20 relative"
-                  onPress={() => setShowFilters(true)}
+                  style={{ minHeight: 44 }}
+                  className="flex-row items-center px-3.5 py-2 rounded-full bg-tics-amber/25 border border-tics-amber/20 relative"
+                  onPress={() => {
+                    haptics.light();
+                    setShowFilters(true);
+                  }}
                 >
                   <Ionicons name="funnel-outline" size={14} color="#F8FAFC" />
-                  <SafeText className="text-slate-200 text-[12px] ml-1 font-sharetech">Filters</SafeText>
+                  <SafeText className="text-slate-200 text-[12px] ml-1.5 font-sharetech">Filters</SafeText>
                   {activeFilterCount > 0 && (
                     <View className="ml-1.5 px-1.5 py-0.5 rounded-full bg-[#3B82F6] items-center justify-center">
                       <SafeText className="text-white text-[9px] font-sharetech">{activeFilterCount}</SafeText>
@@ -358,15 +383,25 @@ export function NearMeScreen({
                   )}
                 </TouchableOpacity>
 
-                {/* Map/List Toggle */}
+                {/* Map/List Toggle — Fitts's Law 44×44 + MorphIcon */}
                 <TouchableOpacity
-                  className="w-8 h-8 rounded-full bg-tics-amber/25 border border-tics-amber/20 items-center justify-center"
-                  onPress={handleToggleView}
+                  style={{ width: 44, height: 44 }}
+                  className="rounded-full bg-tics-amber/25 border border-tics-amber/20 items-center justify-center"
+                  accessibilityRole="button"
+                  accessibilityLabel={viewMode === 'list' ? 'Switch to map view' : 'Switch to list view'}
+                  onPress={() => {
+                    haptics.selection();
+                    handleToggleView();
+                  }}
                 >
-                  <Ionicons
-                    name={viewMode === 'list' ? 'map-outline' : 'list-outline'}
-                    size={16}
-                    color="#F8FAFC"
+                  <MorphIcon
+                    active={viewMode !== 'list'}
+                    activeName="list-outline"
+                    inactiveName="map-outline"
+                    size={18}
+                    activeColor="#F8FAFC"
+                    inactiveColor="#F8FAFC"
+                    pulseOnActivate={false}
                   />
                 </TouchableOpacity>
               </View>
@@ -537,10 +572,7 @@ export function NearMeScreen({
               }
             />
           )}
-
-
-        </>
-      )}
+      </>
 
       {/* ── Filters Modal ─────────────────────────────────────────────────── */}
       <NearMeFilters

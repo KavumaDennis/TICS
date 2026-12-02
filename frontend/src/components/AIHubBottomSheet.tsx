@@ -1,12 +1,17 @@
 /**
  * AIHubBottomSheet
  * ─────────────────────────────────────────────────────────────────────────────
- * Lazy-loaded bottom sheet for the AI Hub.
- * Uses shared aiHubStore for visibility so AIHubTab and this sheet stay in sync.
+ * Upgraded with:
+ *  - Hick's Law (Principle 9): prioritizes the 2 primary AI actions + top 3
+ *    suggestions immediately; tucks secondary previews/insights behind a clean
+ *    collapsible "More from TICS AI" section.
+ *  - Fitts's Law (Principle 8): swipe-to-dismiss + thumb-zone "Done" footer
+ *    button instead of a tiny corner X.
+ *  - Crossfade Icons (Principle 3): MorphIcon on the disclosure chevron.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useCallback, useEffect, type ComponentProps } from 'react';
+import React, { useCallback, useEffect, useState, type ComponentProps } from 'react';
 import { View, Text, Pressable, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -14,6 +19,8 @@ import { SafeText } from '@/src/components/responsive/SafeText';
 import { useAIHub, type AIHubInsight } from '@/src/hooks/useAIHub';
 import { useAIHubStore } from '@/src/store/aiHubStore';
 import BottomSheet from '@/src/components/ui/BottomSheet';
+import { MorphIcon } from '@/src/components/ui/MorphIcon';
+import { haptics } from '@/src/motion/haptics';
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -37,28 +44,37 @@ function ActionCard({
   const accentColor = accent === 'purple' ? '#8B5CF6' : '#3B82F6';
   return (
     <Pressable
-      onPress={onPress}
-      className="flex-1 rounded-3xl border border-tics-amber/10 bg-tics-amber/20 p-5 active:opacity-80"
+      onPress={() => {
+        haptics.light();
+        onPress();
+      }}
+      className="flex-1 rounded-3xl border border-tics-amber/10 bg-tics-amber/20 p-4 active:opacity-80"
     >
-      <View className="flex-row items-center gap-3 mb-3">
+      <View className="flex-row items-center gap-3 mb-2.5">
         <View
-          className="w-12 h-12 rounded-2xl items-center justify-center"
+          className="w-11 h-11 rounded-2xl items-center justify-center"
           style={{ backgroundColor: `${accentColor}30` }}
         >
-          <Ionicons name={icon} size={24} color={accentColor} />
+          <Ionicons name={icon} size={22} color={accentColor} />
         </View>
       </View>
-      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 16, marginBottom: 6 }}>
+      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 15, marginBottom: 4 }}>
         {title}
       </SafeText>
       <SafeText
-        style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, lineHeight: 18, marginBottom: 12 }}
+        numberOfLines={3}
+        style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, lineHeight: 16, marginBottom: 12 }}
       >
         {description}
       </SafeText>
       <View
-        className="rounded-full py-4 items-center"
-        style={{ backgroundColor: `${accentColor}40`, borderWidth: 1, borderColor: `${accentColor}80` }}
+        style={{
+          minHeight: 44,
+          backgroundColor: `${accentColor}40`,
+          borderWidth: 1,
+          borderColor: `${accentColor}80`,
+        }}
+        className="rounded-full py-2.5 items-center justify-center"
       >
         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 12 }}>
           {buttonText}
@@ -82,10 +98,14 @@ function InsightChip({ insight }: { insight: AIHubInsight }) {
 function SuggestionPill({ text, onPress }: { text: string; onPress: () => void }) {
   return (
     <Pressable
-      onPress={onPress}
-      className="rounded-full bg-tics-amber/15 border border-tics-amber/20 px-4 py-4 active:opacity-70"
+      onPress={() => {
+        haptics.selection();
+        onPress();
+      }}
+      style={{ minHeight: 44 }}
+      className="rounded-full bg-tics-amber/15 border border-tics-amber/20 px-4 py-2.5 justify-center active:opacity-70"
     >
-      <SafeText className='text-tics-muted' style={{ fontFamily: 'ShareTech_400Regular', fontSize: 11 }}>
+      <SafeText className="text-tics-muted" style={{ fontFamily: 'ShareTech_400Regular', fontSize: 12 }}>
         {text}
       </SafeText>
     </Pressable>
@@ -117,9 +137,6 @@ function DiscoveryPreview({ item, onExplore }: { item: any; onExplore: () => voi
     <Pressable onPress={onExplore} className="bg-white/[0.04] rounded-2xl p-4 border border-white/[0.06] active:opacity-80">
       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11, marginBottom: 6 }}>
         AI Discovery
-      </SafeText>
-      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 15, marginBottom: 4 }}>
-        You may like:
       </SafeText>
       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fbbf24', fontSize: 16, marginBottom: 4 }}>
         {name}
@@ -154,15 +171,28 @@ export default function AIHubBottomSheet() {
   const open = useAIHubStore((s) => s.open);
   const setOpen = useAIHubStore((s) => s.setOpen);
   const { data, actions, loading, refresh } = useAIHub();
+  const [showMore, setShowMore] = useState(false);
 
   useEffect(() => {
-    // Refresh data whenever the sheet opens.
-    if (open) refresh();
+    if (open) {
+      setShowMore(false);
+      refresh();
+    }
   }, [open, refresh]);
 
   const handleClose = useCallback(() => {
     setOpen(false);
   }, [setOpen]);
+
+  const hasSecondaryContent =
+    data.insights.length > 0 ||
+    Boolean(data.lastConversation) ||
+    Boolean(data.discoveryItem) ||
+    data.recentActivities.length > 0 ||
+    data.suggestions.length > 3;
+
+  // Hick's Law: surface top 3 highest-priority suggestions first
+  const visibleSuggestions = showMore ? data.suggestions : data.suggestions.slice(0, 3);
 
   return (
     <BottomSheet
@@ -170,95 +200,118 @@ export default function AIHubBottomSheet() {
       onClose={handleClose}
       title="TICS AI"
       description="Choose how you'd like AI to help"
-      maxHeightRatio={0.6}
-      contentContainerStyle={{ gap: 20 }}
+      maxHeightRatio={0.78}
+      thumbDismissLabel="Done"
+      contentContainerStyle={{ gap: 18 }}
     >
-          {/* Action Cards */}
-          <View className="flex-row gap-3">
-            <ActionCard
-              icon="sparkles-outline"
-              title="AI Travel Assistant"
-              description="Ask questions, plan trips, modify itineraries, packing lists, travel advice, visa info, budget planning, and live assistance."
-              buttonText="Open Assistant"
-              onPress={actions.openAssistant}
-              accent="blue"
-            />
-            <ActionCard
-              icon="compass-outline"
-              title="AI Discovery"
-              description="Discover destinations, hidden gems, events, weekend escapes, restaurants, activities, and personalized recommendations."
-              buttonText="Start Discovering"
-              onPress={actions.startDiscovering}
-              accent="purple"
-            />
+      {/* Primary Action Cards (2 focused choices) */}
+      <View className="flex-row gap-3">
+        <ActionCard
+          icon="sparkles-outline"
+          title="AI Assistant"
+          description="Plan trips, modify itineraries, packing lists, and live travel help."
+          buttonText="Open Assistant"
+          onPress={actions.openAssistant}
+          accent="blue"
+        />
+        <ActionCard
+          icon="compass-outline"
+          title="AI Discovery"
+          description="Destinations, hidden gems, events, and weekend escapes."
+          buttonText="Start Discovering"
+          onPress={actions.startDiscovering}
+          accent="purple"
+        />
+      </View>
+
+      {/* Top 3 Suggested Quick Actions */}
+      {visibleSuggestions.length > 0 && (
+        <View>
+          <SafeText className="text-tics-amber" style={{ fontFamily: 'ShareTech_400Regular', fontSize: 13, marginBottom: 10 }}>
+            Quick Prompts
+          </SafeText>
+          <View className="flex-row flex-wrap gap-2">
+            {visibleSuggestions.map((suggestion, i) => (
+              <SuggestionPill
+                key={i}
+                text={suggestion}
+                onPress={() => actions.onSuggestionTap(suggestion)}
+              />
+            ))}
           </View>
+        </View>
+      )}
 
-          {/* Quick AI Insights */}
-          {data.insights.length > 0 && (
-            <View>
-              <SafeText className='text-tics-amber' style={{ fontFamily: 'ShareTech_400Regular', fontSize: 13, marginBottom: 10 }}>
-                {"Today's Insights"}
-              </SafeText>
-              <View className="gap-2">
-                {data.insights.map((insight, i) => (
-                  <InsightChip key={i} insight={insight} />
-                ))}
-              </View>
+      {/* Secondary / Overflow Context (Hick's Law) */}
+      {hasSecondaryContent && (
+        <View className="border-t border-white/10 pt-3">
+          <Pressable
+            onPress={() => {
+              haptics.selection();
+              setShowMore((v) => !v);
+            }}
+            style={{ minHeight: 44 }}
+            className="flex-row items-center justify-between px-3 rounded-2xl bg-white/[0.04]"
+          >
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#CBD5E1', fontSize: 13 }}>
+              {showMore ? 'Hide insights & recent activity' : 'More insights & recent activity'}
+            </SafeText>
+            <MorphIcon
+              active={showMore}
+              activeName="chevron-up"
+              inactiveName="chevron-down"
+              size={18}
+              activeColor="#93C5FD"
+              inactiveColor="#94A3B8"
+              pulseOnActivate={false}
+            />
+          </Pressable>
+
+          {showMore && (
+            <View className="mt-4 gap-4">
+              {data.insights.length > 0 && (
+                <View>
+                  <SafeText className="text-tics-amber" style={{ fontFamily: 'ShareTech_400Regular', fontSize: 12, marginBottom: 8 }}>
+                    {"Today's Insights"}
+                  </SafeText>
+                  <View className="gap-2">
+                    {data.insights.map((insight, i) => (
+                      <InsightChip key={i} insight={insight} />
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              {data.lastConversation && (
+                <ConversationPreview text={data.lastConversation.text} onContinue={actions.openAssistant} />
+              )}
+
+              {data.discoveryItem && (
+                <DiscoveryPreview item={data.discoveryItem} onExplore={actions.startDiscovering} />
+              )}
+
+              {data.recentActivities.length > 0 && (
+                <View>
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 12, marginBottom: 8 }}>
+                    Recent Activity
+                  </SafeText>
+                  <View className="flex-row flex-wrap gap-2">
+                    {data.recentActivities.map((activity, i) => (
+                      <ActivityChip key={i} label={activity.label} time={activity.time} />
+                    ))}
+                  </View>
+                </View>
+              )}
             </View>
           )}
+        </View>
+      )}
 
-          {/* Suggested Actions */}
-          {data.suggestions.length > 0 && (
-            <View>
-              <SafeText className='text-tics-amber' style={{ fontFamily: 'ShareTech_400Regular', fontSize: 13, marginBottom: 10 }}>
-                Suggested Actions
-              </SafeText>
-              <View className="flex-row flex-wrap gap-2">
-                {data.suggestions.map((suggestion, i) => (
-                  <SuggestionPill
-                    key={i}
-                    text={suggestion}
-                    onPress={() => actions.onSuggestionTap(suggestion)}
-                  />
-                ))}
-              </View>
-            </View>
-          )}
-
-          {/* Conversation Preview */}
-          {data.lastConversation && (
-            <View>
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 12, marginBottom: 8 }}>
-                Conversation Preview
-              </SafeText>
-              <ConversationPreview text={data.lastConversation.text} onContinue={actions.openAssistant} />
-            </View>
-          )}
-
-          {/* Discovery Preview */}
-          {data.discoveryItem && (
-            <DiscoveryPreview item={data.discoveryItem} onExplore={actions.startDiscovering} />
-          )}
-
-          {/* Recent Activity */}
-          {data.recentActivities.length > 0 && (
-            <View>
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 12, marginBottom: 10 }}>
-                Recent Activity
-              </SafeText>
-              <View className="flex-row flex-wrap gap-2">
-                {data.recentActivities.map((activity, i) => (
-                  <ActivityChip key={i} label={activity.label} time={activity.time} />
-                ))}
-              </View>
-            </View>
-          )}
-
-          {loading && (
-            <View className="items-center py-4">
-              <ActivityIndicator size="small" color="#3B82F6" />
-            </View>
-          )}
+      {loading && (
+        <View className="items-center py-2">
+          <ActivityIndicator size="small" color="#3B82F6" />
+        </View>
+      )}
     </BottomSheet>
   );
 }

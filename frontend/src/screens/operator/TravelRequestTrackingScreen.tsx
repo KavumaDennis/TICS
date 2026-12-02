@@ -238,7 +238,7 @@ export default function TravelRequestTrackingScreen() {
 
     return (
       <View
-        className='bg-tics-amber/20 border border-tics-amber/10 mt-3'
+        className='bg-tics-amber/20 border border-tics-amber/30 mt-3'
         style={{ borderRadius: 18, padding: 16 }}
       >
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
@@ -378,7 +378,9 @@ export default function TravelRequestTrackingScreen() {
   const manageTrip = manageTarget ? tripFor(manageTarget.tripId) : null;
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+    <View 
+    className='p-1'
+    style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
       <View className='p-2 mb-3 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full'>
         <Pressable
           onPress={() => router.back()}
@@ -409,8 +411,8 @@ export default function TravelRequestTrackingScreen() {
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
+        style={{ flexGrow: 0 }}
         contentContainerStyle={{ paddingHorizontal: 8, gap: 8, paddingBottom: 10 }}
-     
       >
         {FILTERS.map((f) => {
           const active = filter === f.key;
@@ -421,9 +423,9 @@ export default function TravelRequestTrackingScreen() {
               onPress={() => setFilter(f.key)}
               className="rounded-full px-3.5 h-10 items-center justify-center"
               style={{
-                backgroundColor: active ? 'rgba(59,130,246,0.28)' : 'rgba(255,255,255,0.05)',
+                backgroundColor: active ? 'rgba(59,130,246,0.30)' : 'rgba(255,255,255,0.05)',
                 borderWidth: 1,
-                borderColor: active ? 'rgba(59,130,246,0.55)' : 'rgba(255,255,255,0.12)',
+                borderColor: active ? 'rgba(59,130,246,0.65)' : 'rgba(59,130,246,0.32)',
                 maxHeight: 44
               }}
               accessibilityRole="button"
@@ -482,9 +484,10 @@ export default function TravelRequestTrackingScreen() {
         </View>
       ) : (
         <FlatList
+          style={{ flex: 1 }}
           data={visibleRequests}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: 120 }}
+          contentContainerStyle={{ paddingBottom: 20 }}
           renderItem={renderItem}
         />
       )}
@@ -606,7 +609,7 @@ function InfoChip({
   return (
     <View
       className="rounded-full px-2.5 py-2 flex-row items-center gap-1"
-      style={{ borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)' }}
+      style={{ borderWidth: 1, borderColor: 'rgba(59,130,246,0.28)' }}
     >
       <Ionicons name={icon} size={11} color={color} />
       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color, fontSize: 10 }} numberOfLines={1}>

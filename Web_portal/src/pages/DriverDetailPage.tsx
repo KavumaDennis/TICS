@@ -61,12 +61,12 @@ export default function DriverDetailPage() {
         </div>
         <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-28 rounded-2xl" />
+            <Skeleton key={i} className="h-28" />
           ))}
         </div>
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {[0, 1].map((i) => (
-            <Skeleton key={i} className="h-44 rounded-2xl" />
+            <Skeleton key={i} className="h-44" />
           ))}
         </div>
       </div>
@@ -132,9 +132,9 @@ export default function DriverDetailPage() {
       <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="card">
           <SectionHeader title="Performance" caption={`${completedRides} of ${totalRides} rides completed`} />
-          <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+          <div className="h-2 w-full overflow-hidden bg-white/10">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-brand-500 to-success-500 transition-all duration-500"
+              className="h-full bg-gradient-to-r from-brand-500 to-success-500 transition-all duration-500"
               style={{ width: `${completionRate}%` }}
             />
           </div>
@@ -147,22 +147,22 @@ export default function DriverDetailPage() {
         <div className="card">
           <SectionHeader title="Details" />
           <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
+            <div className="border border-white/[0.06] bg-navy-800/50 p-3">
               <dt className="micro-label mb-1">Phone</dt>
               <dd className="flex items-center gap-1.5 text-sm text-ink">
                 <Phone className="h-3.5 w-3.5 text-ink-subtle" />
                 {driver.phone}
               </dd>
             </div>
-            <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
+            <div className=" border border-white/[0.06] bg-navy-800/50 p-3">
               <dt className="micro-label mb-1">Vehicle</dt>
               <dd className="truncate text-sm text-ink">{driver.vehicle}</dd>
             </div>
-            <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
+            <div className=" border border-white/[0.06] bg-navy-800/50 p-3">
               <dt className="micro-label mb-1">Plate number</dt>
               <dd className="font-display text-sm tracking-wider text-ink">{driver.plateNumber}</dd>
             </div>
-            <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3">
+            <div className=" border border-white/[0.06] bg-navy-800/50 p-3">
               <dt className="micro-label mb-1">Availability</dt>
               <dd className="text-sm text-ink">{driver.active ? 'Active and available' : 'Inactive'}</dd>
             </div>
@@ -179,7 +179,7 @@ export default function DriverDetailPage() {
             {driverAssignments.slice().reverse().map((a) => (
               <div key={a.id} className="flex items-center justify-between gap-3 p-4">
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-white/[0.08] ${
+                  <span className={`flex h-9 w-9 shrink-0 items-center justify-center border border-white/[0.08] ${
                     a.status === 'completed'
                       ? 'bg-success-500/10 text-success-400'
                       : a.status === 'cancelled'

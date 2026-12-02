@@ -7,7 +7,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -21,6 +21,8 @@ import {
 import { SafeText } from '@/src/components/responsive/SafeText';
 import type { OperatorGalleryImage } from '@/src/firebase/lastMileTypes';
 import { getCoverIndex } from '@/src/utils/operatorGallery';
+import { captureViewOrigin, type HeroOriginRect } from '@/src/motion/heroOriginStore';
+import { haptics } from '@/src/motion/haptics';
 import OperatorGalleryViewer from './OperatorGalleryViewer';
 
 type Props = {
@@ -30,23 +32,30 @@ type Props = {
   style?: StyleProp<ViewStyle>;
 };
 
-type HeroImageProps = {
+function HeroImage({
+  image,
+  onPress,
+  total,
+}: {
   image: OperatorGalleryImage;
-  onPress: () => void;
+  onPress: (rect: HeroOriginRect | null) => void;
   total: number;
-};
-
-function HeroImage({ image, onPress, total }: HeroImageProps) {
+}) {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const heroRef = useRef<View | null>(null);
 
   return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="imagebutton"
-      accessibilityLabel={`View gallery, ${total} photos`}
-      style={styles.hero}
-    >
+    <View ref={heroRef} collapsable={false}>
+      <Pressable
+        onPress={() => {
+          haptics.light();
+          captureViewOrigin(heroRef, { borderRadius: 20, imageUri: image.url }, onPress);
+        }}
+        accessibilityRole="imagebutton"
+        accessibilityLabel={`View gallery, ${total} photos`}
+        style={styles.hero}
+      >
       {!failed && (
         <Image
           source={{ uri: image.url }}
@@ -88,7 +97,51 @@ function HeroImage({ image, onPress, total }: HeroImageProps) {
           <Ionicons name="expand" size={16} color="#F8FAFC" />
         </View>
       </View>
-    </Pressable>
+      </Pressable>
+    </View>
+  );
+}
+
+function GalleryThumb({
+  item,
+  index,
+  total,
+  isCover,
+  onOpen,
+}: {
+  item: OperatorGalleryImage;
+  index: number;
+  total: number;
+  isCover: boolean;
+  onOpen: (index: number, rect: HeroOriginRect | null) => void;
+}) {
+  const thumbRef = useRef<View | null>(null);
+  return (
+    <View ref={thumbRef} collapsable={false}>
+      <Pressable
+        onPress={() => {
+          haptics.light();
+          captureViewOrigin(thumbRef, { borderRadius: 12, imageUri: item.url }, (rect) =>
+            onOpen(index, rect),
+          );
+        }}
+        accessibilityRole="imagebutton"
+        accessibilityLabel={`Open photo ${index + 1} of ${total}`}
+        style={[styles.thumb, isCover && { borderColor: 'rgba(96,165,250,0.75)' }]}
+      >
+        <Image
+          source={{ uri: item.url }}
+          style={{ width: '100%', height: '100%' }}
+          contentFit="cover"
+          transition={150}
+        />
+        {isCover && (
+          <View style={styles.coverTag}>
+            <Ionicons name="star" size={8} color="#0a0b1e" />
+          </View>
+        )}
+      </Pressable>
+    </View>
   );
 }
 
@@ -99,11 +152,17 @@ export default function OperatorGallerySection({
   style,
 }: Props) {
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
+  const [originRect, setOriginRect] = useState<HeroOriginRect | null>(null);
 
   if (images.length === 0) return null;
 
   const coverIndex = getCoverIndex(images);
   const cover = images[coverIndex] ?? images[0];
+
+  const openViewer = (idx: number, rect: HeroOriginRect | null = null) => {
+    setOriginRect(rect);
+    setViewerIndex(idx);
+  };
 
   return (
     <View style={[styles.container, style]}>
@@ -117,11 +176,11 @@ export default function OperatorGallerySection({
         </View>
         {images.length > 1 && (
           <Pressable
-            onPress={() => setViewerIndex(coverIndex)}
-            hitSlop={8}
+            onPress={() => openViewer(coverIndex, null)}
+            hitSlop={12}
             accessibilityRole="button"
             accessibilityLabel="Open full-screen gallery"
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36 }}
           >
             <SafeText style={styles.viewAllLink}>View all</SafeText>
             <Ionicons name="chevron-forward" size={12} color="#60A5FA" />
@@ -132,7 +191,7 @@ export default function OperatorGallerySection({
       <HeroImage
         image={cover}
         total={images.length}
-        onPress={() => setViewerIndex(coverIndex)}
+        onPress={(rect) => openViewer(coverIndex, rect)}
       />
 
       {images.length > 1 && (
@@ -140,34 +199,19 @@ export default function OperatorGallerySection({
           data={images}
           keyExtractor={(item, index) => item.id || String(index)}
           horizontal
+          bounces
+          overScrollMode="always"
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={{ gap: 8, paddingTop: 8 }}
-          renderItem={({ item, index }) => {
-            const isCover = item.id === cover.id;
-            return (
-              <Pressable
-                onPress={() => setViewerIndex(index)}
-                accessibilityRole="imagebutton"
-                accessibilityLabel={`Open photo ${index + 1} of ${images.length}`}
-                style={[
-                  styles.thumb,
-                  isCover && { borderColor: 'rgba(96,165,250,0.75)' },
-                ]}
-              >
-                <Image
-                  source={{ uri: item.url }}
-                  style={{ width: '100%', height: '100%' }}
-                  contentFit="cover"
-                  transition={150}
-                />
-                {isCover && (
-                  <View style={styles.coverTag}>
-                    <Ionicons name="star" size={8} color="#0a0b1e" />
-                  </View>
-                )}
-              </Pressable>
-            );
-          }}
+          renderItem={({ item, index }) => (
+            <GalleryThumb
+              item={item}
+              index={index}
+              total={images.length}
+              isCover={item.id === cover.id}
+              onOpen={openViewer}
+            />
+          )}
         />
       )}
 
@@ -176,7 +220,11 @@ export default function OperatorGallerySection({
         images={images}
         initialIndex={viewerIndex ?? 0}
         operatorName={operatorName}
-        onClose={() => setViewerIndex(null)}
+        originRect={originRect}
+        onClose={() => {
+          setViewerIndex(null);
+          setOriginRect(null);
+        }}
       />
     </View>
   );

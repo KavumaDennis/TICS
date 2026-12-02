@@ -20,7 +20,6 @@ import type {
   ExploreCategory,
   Destination,
   Event,
-  JourneyFeedItem,
   NearbyItem,
   WeekendEscape,
   ExploreRecommendation,
@@ -232,16 +231,6 @@ async function addToCachedSearchHistory(query: string): Promise<void> {
   await setCachedSearchHistory(updated);
 }
 
-/* ── Journey Feed Cache ─────────────────────────────────────────────────────── */
-
-async function getCachedJourneyFeed(): Promise<JourneyFeedItem[] | null> {
-  return getCached<JourneyFeedItem[]>(CACHE_KEYS.JOURNEY_FEED);
-}
-
-async function setCachedJourneyFeed(items: JourneyFeedItem[]): Promise<void> {
-  return setCached(CACHE_KEYS.JOURNEY_FEED, items, CACHE_TTL.JOURNEY_FEED);
-}
-
 /* ── Nearby Cache ───────────────────────────────────────────────────────────── */
 
 async function getCachedNearby(lat?: number, lng?: number): Promise<NearbyItem[] | null> {
@@ -307,10 +296,6 @@ export const ExploreCacheService = {
   getCachedSearchHistory,
   setCachedSearchHistory,
   addToCachedSearchHistory,
-
-  // Journey Feed
-  getCachedJourneyFeed,
-  setCachedJourneyFeed,
 
   // Nearby
   getCachedNearby,

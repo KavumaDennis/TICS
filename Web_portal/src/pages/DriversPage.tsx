@@ -258,7 +258,7 @@ export default function DriversPage() {
                 </Link>
                 <button
                   onClick={() => void toggleActive(driver)}
-                  className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 border px-3 text-xs font-medium transition-colors ${
                     driver.active
                       ? 'border-warning-500/25 bg-warning-500/10 text-warning-400 hover:bg-warning-500/20'
                       : 'border-success-500/25 bg-success-500/10 text-success-400 hover:bg-success-500/20'

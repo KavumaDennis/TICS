@@ -16,13 +16,14 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { ExploreEngine, DiscoveryOrchestrator } from '@/src/modules/explore/services';
 import { ExploreCacheService } from '@/src/modules/explore/services/ExploreCacheService';
+import { DiscoveryContextBuilder } from '@/src/modules/explore/services/ai-discovery/DiscoveryContextBuilder';
+import { DiscoveryPersonalizationService } from '@/src/modules/explore/services/ai-discovery/DiscoveryPersonalizationService';
 import { withTimeout, PROVIDER_TIMEOUTS } from '@/src/modules/explore/utils/withTimeout';
 import { markStart, markEnd, logTiming, logPerformanceSummary } from '@/src/modules/explore/utils/performance';
 import type {
   ExploreCategory,
   Destination,
   ExploreRecommendation,
-  JourneyFeedItem,
   Event,
   WeekendEscape,
   NearbyItem,
@@ -40,14 +41,12 @@ export interface ExploreLoadingState {
   recommendations: boolean;
   events: boolean;
   weekendEscapes: boolean;
-  journeyFeed: boolean;
 }
 
 interface UseExploreReturn extends ExploreState {
   loading: boolean;
   sectionLoading: ExploreLoadingState;
   refresh: () => Promise<void>;
-  loadMoreFeed: () => Promise<void>;
   loadMoreTrending: () => Promise<void>;
   saveDestination: (destinationId: string) => Promise<boolean>;
   unsaveDestination: (destinationId: string) => Promise<boolean>;
@@ -61,7 +60,6 @@ const INITIAL_STATE: ExploreState = {
   popular: [],
   featured: [],
   recommendations: [],
-  journeyFeed: [],
   recentlyViewed: [],
   nearby: [],
   events: [],
@@ -79,7 +77,6 @@ const INITIAL_SECTION_LOADING: ExploreLoadingState = {
   recommendations: true,
   events: true,
   weekendEscapes: true,
-  journeyFeed: true,
 };
 
 /* ── Hook ───────────────────────────────────────────────────────────────────── */
@@ -87,7 +84,6 @@ const INITIAL_SECTION_LOADING: ExploreLoadingState = {
 export function useExplore(userLocation?: { lat: number; lng: number }): UseExploreReturn {
   const [state, setState] = useState<ExploreState>(INITIAL_STATE);
   const [sectionLoading, setSectionLoading] = useState<ExploreLoadingState>(INITIAL_SECTION_LOADING);
-  const [feedCursor, setFeedCursor] = useState<string | null>(null);
   const [trendingCursor, setTrendingCursor] = useState<string | null>(null);
   const loadingRef = useRef(false);
   const requestIdRef = useRef(0);
@@ -112,7 +108,6 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
       cachedNearby,
       cachedEvents,
       cachedWeekendEscapes,
-      cachedJourneyFeed,
       cachedRecommendations,
       cachedRecentlyViewed,
     ] = await Promise.all([
@@ -122,7 +117,6 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
       ExploreCacheService.getCachedNearby(lat, lng),
       ExploreCacheService.getCachedEvents(lat, lng),
       ExploreCacheService.getCachedWeekendEscapes(lat, lng),
-      ExploreCacheService.getCachedJourneyFeed(),
       ExploreCacheService.getCachedRecommendations(),
       ExploreCacheService.getCachedRecentlyViewed(),
     ]);
@@ -135,7 +129,6 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
       cachedNearby?.length ||
       cachedEvents?.length ||
       cachedWeekendEscapes?.length ||
-      cachedJourneyFeed?.length ||
       cachedRecommendations?.length ||
       cachedRecentlyViewed?.length
     );
@@ -149,7 +142,6 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
         nearby: cachedNearby ?? prev.nearby,
         events: cachedEvents ?? prev.events,
         weekendEscapes: cachedWeekendEscapes ?? prev.weekendEscapes,
-        journeyFeed: cachedJourneyFeed ?? prev.journeyFeed,
         recommendations: cachedRecommendations ?? prev.recommendations,
         recentlyViewed: cachedRecentlyViewed ?? prev.recentlyViewed,
         loading: false,
@@ -165,7 +157,6 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
         nearby: !cachedNearby?.length,
         events: !cachedEvents?.length,
         weekendEscapes: !cachedWeekendEscapes?.length,
-        journeyFeed: !cachedJourneyFeed?.length,
         recommendations: !cachedRecommendations?.length,
       }));
 
@@ -218,7 +209,6 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
         events: [] as Event[],
         nearby: [] as NearbyItem[],
         weekendEscapes: [] as WeekendEscape[],
-        journeyFeed: [] as JourneyFeedItem[],
         computedAt: Date.now(),
         providersUsed: [] as string[],
       };
@@ -330,22 +320,6 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
     }
   }, [lat, lng, getDiscovery]);
 
-  const loadJourneyFeed = useCallback(async () => {
-    markStart('journeyFeed');
-    try {
-      const result = await getDiscovery();
-      if (result && result.journeyFeed.length > 0) {
-        setState((prev) => ({ ...prev, journeyFeed: result.journeyFeed }));
-        await ExploreCacheService.setCachedJourneyFeed(result.journeyFeed);
-      }
-    } catch (err) {
-      console.warn('[useExplore] Journey feed load failed:', err);
-    } finally {
-      markEnd('journeyFeed');
-      setSectionLoading((prev) => ({ ...prev, journeyFeed: false }));
-    }
-  }, [getDiscovery]);
-
   const loadRecommendations = useCallback(async () => {
     markStart('recommendations');
     try {
@@ -360,19 +334,85 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
       }
       if (recommendations.length === 0) {
         const discovery = await getDiscovery();
-        const fallbackDests = [...discovery.trending, ...discovery.popular]
-          .filter((d, i, arr) => arr.findIndex((x) => x.id === d.id) === i)
-          .slice(0, 10);
-        if (fallbackDests.length > 0) {
-          recommendations = fallbackDests.map((dest, index) => ({
+        const topTrendingIds = new Set<string>(
+          (discovery.trending as Destination[]).slice(0, 4).map((d: Destination) => d.id)
+        );
+        const pool: Destination[] = [
+          ...(discovery.popular as Destination[]),
+          ...(discovery.trending as Destination[]),
+        ].filter((d: Destination, i: number, arr: Destination[]) => arr.findIndex((x) => x.id === d.id) === i);
+
+        if (pool.length > 0) {
+          // Personalize locally using the user's real profile interests, saved
+          // places, past trips, and interaction history so "Recommended For You"
+          // is genuinely tailored instead of a verbatim copy of Trending.
+          const [context, prefs] = await Promise.all([
+            DiscoveryContextBuilder.buildContext({
+              userId: userId || undefined,
+              location: userLocation,
+            }).catch(() => null),
+            DiscoveryPersonalizationService.getPreferences(userId || undefined).catch(() => []),
+          ]);
+
+          const userInterests = new Set(
+            [
+              ...(context?.interests || []),
+              ...(context?.travelPreferences || []),
+              ...(context?.preferredTravelStyles || []),
+            ].map((s) => s.toLowerCase())
+          );
+          const savedSet = new Set((context?.savedPlaces || []).map((s) => s.toLowerCase()));
+          const visitedSet = new Set((context?.previousTrips || []).map((s) => s.toLowerCase()));
+          const prefWeights = new Map(prefs.map((p) => [p.category.toLowerCase(), p.weight]));
+
+          const scored = pool
+            .map((dest: Destination) => {
+              const cats = (dest.categories || []).map((c: string) => c.toLowerCase());
+              let score = (dest.rating || 4.0) * 12;
+              let matchedInterest: string | null = null;
+
+              for (const cat of cats) {
+                if (userInterests.has(cat)) {
+                  score += 28;
+                  if (!matchedInterest) matchedInterest = cat;
+                }
+                const w = prefWeights.get(cat) || 0;
+                if (w > 0) {
+                  score += Math.min(20, w * 2);
+                  if (!matchedInterest) matchedInterest = cat;
+                }
+              }
+
+              // Penalize places the user already visited or already sees at top of Trending
+              if (visitedSet.has(dest.name.toLowerCase())) score -= 25;
+              if (topTrendingIds.has(dest.id)) score -= 18;
+              if (savedSet.has(dest.name.toLowerCase())) score += 6;
+
+              const primaryCat = dest.categories?.[0];
+              const reason = matchedInterest
+                ? `Matches your ${matchedInterest} interest`
+                : dest.country && context?.currentCountry && dest.country === context.currentCountry
+                  ? `Top pick in ${dest.country}`
+                  : primaryCat
+                    ? `Curated for ${primaryCat} lovers`
+                    : (dest.rating || 0) >= 4.6
+                      ? 'Top-rated pick for you'
+                      : 'Picked for your travel style';
+
+              return { dest, score, reason, matchedInterest };
+            })
+            .sort((a, b) => b.score - a.score)
+            .slice(0, 10);
+
+          recommendations = scored.map(({ dest, score, reason, matchedInterest }, index) => ({
             id: `rec_${dest.id}`,
             destinationId: dest.id,
-            type: index < 3 ? 'trending_near_you' : index < 6 ? 'popular_nearby' : 'for_you',
+            type: matchedInterest ? 'for_you' : index < 4 ? 'for_you' : 'popular_nearby',
             title: dest.name,
             description: dest.description || `Explore ${dest.name}`,
-            reason: index < 3 ? 'Trending' : index < 6 ? 'Highly rated' : 'Popular choice',
-            reasonCategory: index < 3 ? 'trending' : index < 6 ? 'interest' : 'adventure',
-            score: 100 - index * 5,
+            reason,
+            reasonCategory: matchedInterest ? 'interest' : 'adventure',
+            score: Math.max(50, Math.min(99, Math.round(score))),
             expiresAt: null,
             destination: dest,
           }));
@@ -444,7 +484,7 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
       markEnd('recommendations');
       setSectionLoading((prev) => ({ ...prev, recommendations: false }));
     }
-  }, [userId, getDiscovery]);
+  }, [userId, userLocation, getDiscovery]);
 
   /* ── Main Load (Cache-First + Single Discovery) ───────────────────────────── */
 
@@ -465,7 +505,6 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
       loadCategories(),
       loadEvents(),
       loadWeekendEscapes(),
-      loadJourneyFeed(),
       loadRecommendations(),
     ];
 
@@ -509,7 +548,7 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
     // overlapping run reuse the same in-flight discovery instead of starting
     // duplicate TrendingEngine / WeekendEscape / Events executions.
     loadingRef.current = false;
-  }, [loadFromCache, loadNearby, loadTrending, loadPopular, loadCategories, loadEvents, loadWeekendEscapes, loadJourneyFeed, loadRecommendations]);
+  }, [loadFromCache, loadNearby, loadTrending, loadPopular, loadCategories, loadEvents, loadWeekendEscapes, loadRecommendations]);
 
   /* ── Load on mount ────────────────────────────────────────────────────────── */
 
@@ -538,21 +577,6 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
     console.log('[useExplore] Refreshing in background (existing data stays visible)');
     await loadExploreData(true);
   }, [loadExploreData]);
-
-  /* ── Load More Feed Items ─────────────────────────────────────────────────── */
-
-  const loadMoreFeed = useCallback(async () => {
-    if (!feedCursor) return;
-    try {
-      const result = await ExploreEngine.loadJourneyFeed({ cursor: feedCursor });
-      if (result.data.length) {
-        setState((prev) => ({ ...prev, journeyFeed: [...prev.journeyFeed, ...result.data] }));
-        setFeedCursor(result.lastCursor);
-      }
-    } catch (err) {
-      console.error('[useExplore] Error loading more feed:', err);
-    }
-  }, [feedCursor]);
 
   /* ── Load More Trending ───────────────────────────────────────────────────── */
 
@@ -589,7 +613,6 @@ export function useExplore(userLocation?: { lat: number; lng: number }): UseExpl
     ...state,
     sectionLoading,
     refresh,
-    loadMoreFeed,
     loadMoreTrending,
     saveDestination,
     unsaveDestination,

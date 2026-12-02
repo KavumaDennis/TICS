@@ -175,13 +175,13 @@ export default function AssistantChatScreen() {
       className='p-1'
     >
       {/* ── Header ── */}
-      <View className='bg-tics-amber/25 border border-tics-amber/10 rounded-full p-2' style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <View className='bg-tics-amber/25 border border-tics-amber/10  p-2 rounded-full' style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <View
           style={{
             height: 46, width: 46,
             alignItems: 'center', justifyContent: 'center',
           }}
-          className='bg-tics-amber/35 border border-tics-amber/20 rounded-full'
+          className='bg-tics-amber/35 border border-tics-amber/20 rounded-full '
         >
           <MaterialCommunityIcons name="google-assistant" size={22} color="#fff" />
         </View>
@@ -291,7 +291,7 @@ export default function AssistantChatScreen() {
           return (
             <View key={m.id} style={{ alignItems: isUser ? 'flex-end' : 'flex-start' }}>
               <View style={{ flexDirection: isUser ? 'row-reverse' : 'row', alignItems: 'flex-end', gap: 8, maxWidth: '88%' }}>
-                <View className='rounded-full' style={{ width: 35, height: 35, backgroundColor: isUser ? 'rgba(150,199,179, 0.3)' : 'rgba(59,130,246,0.3)', borderWidth: 1, borderColor: isUser ? 'rgba(150,199,179, 0.1)' : 'rgba(59,130,246,0.1)', alignItems: 'center', justifyContent: 'center' }}>
+                <View className='' style={{ width: 35, height: 35, backgroundColor: isUser ? 'rgba(150,199,179, 0.3)' : 'rgba(59,130,246,0.3)', borderWidth: 1, borderColor: isUser ? 'rgba(150,199,179, 0.1)' : 'rgba(59,130,246,0.1)', alignItems: 'center', justifyContent: 'center' }}>
                   {isUser
                     ? <Feather name="user" size={14} color="#C4B5FD" />
                     : <MaterialCommunityIcons name="google-assistant" size={16} color="#60A5FA" />}
@@ -333,10 +333,10 @@ export default function AssistantChatScreen() {
       {/* ── Input bar ── */}
       <View
         style={{ gap: 8 }}
-        className='flex-row p-2 bg-tics-amber/25 border border-tics-amber/10 mb-1 rounded-full'
+        className='flex-row p-2 bg-tics-amber/25 rounded-full border border-tics-amber/10 mb-1 '
       >
         <View
-          className='border border-[#96C7B3]/30 bg-white/[0.06] rounded-full'
+          className='border border-[#96C7B3]/30 bg-white/[0.06] '
           style={{ flex: 1, paddingHorizontal: 8, minHeight: 46, justifyContent: 'center' }}
         >
           <TextInput
@@ -344,12 +344,13 @@ export default function AssistantChatScreen() {
             onChangeText={setInput}
             placeholder={sending ? 'Thinking...' : 'Ask anything about your trip...'}
             placeholderTextColor="rgba(248,250,252,0.3)"
-            style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 14, maxHeight: 46 }}
+            style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 14, maxHeight: 46, }}
             multiline
             editable={!sending}
             returnKeyType="send"
             blurOnSubmit
             onSubmitEditing={send}
+            className='rounded-full'
           />
         </View>
         <Pressable
@@ -359,7 +360,7 @@ export default function AssistantChatScreen() {
             width: 46, height: 46,
             alignItems: 'center', justifyContent: 'center',
           }}
-          className='bg-tics-amber/35 border border-tics-amber/20 rounded-full'
+          className='bg-tics-amber/35 border border-tics-amber/20 rounded-full '
         >
           <Ionicons name="send" size={18} color="#fff" />
         </Pressable>

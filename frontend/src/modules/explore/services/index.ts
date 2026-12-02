@@ -20,7 +20,6 @@ export { TrendingEngine } from './discovery/TrendingEngine';
 export { PopularityEngine } from './discovery/PopularityEngine';
 export { CategoryDiscoveryEngine } from './discovery/CategoryDiscoveryEngine';
 export { WeekendEscapeEngine } from './discovery/WeekendEscapeEngine';
-export { JourneyFeedGenerator } from './discovery/JourneyFeedGenerator';
 export { GeminiRankingService } from './discovery/GeminiRankingService';
 
 // Destination provider layer (OSM-first)
@@ -45,6 +44,8 @@ export type {
   DestinationSource,
 } from './discovery/providers';
 export {
+  resolveImageCandidates,
+  resolveImageUrl,
   enrichDestinations,
   enrichWeekendEscapes,
   enrichNearbyItems,

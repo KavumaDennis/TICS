@@ -1,56 +1,61 @@
 /**
  * DestinationCard.tsx
  * ─────────────────────────────────────────────────────────────────────────────
- * Reusable destination card with image, rating, name, location, and CTA.
- * Uses NativeWind classes matching the TICS dark theme.
+ * Upgraded with:
+ *  - Expand the Same Element (Principle 2): captures card image bounds before
+ *    navigating so DestinationDetailScreen expands seamlessly from the card.
+ *  - Crossfade Icons (Principle 3): MorphIcon bookmark toggle.
+ *  - Fitts's Law (Principle 8): ≥44×44pt effective touch target on bookmark.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useState, useEffect } from 'react';
-import { View, Text, Image, TouchableOpacity } from 'react-native';
+import React, { useMemo, useRef } from 'react';
+import { View, TouchableOpacity } from 'react-native';
 import type { Destination } from '@/src/modules/explore/types';
 import {
   formatRating,
   getDestinationPrimaryImage,
-  toImageSource,
+  resolveDestinationImages,
 } from '@/src/modules/explore/utils';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { MorphIcon } from '@/src/components/ui/MorphIcon';
+import { captureViewOrigin } from '@/src/motion/heroOriginStore';
+import { haptics } from '@/src/motion/haptics';
+import { makeHitSlop } from '@/src/motion/tokens';
 
-/**
- * Non-blocking destination image.
- * - Renders the card immediately; image loads independently.
- * - On load error, swaps to the deterministic LOCAL bundled fallback ONCE
- *   (no infinite retry loops during React re-renders).
- * - A failed image never removes or hides the destination card.
- */
 function CardImage({ destination, className }: { destination: Destination; className?: string }) {
-  const initialUrl = getDestinationPrimaryImage(destination);
-  const [uri, setUri] = useState<string | null>(initialUrl);
-  const [failed, setFailed] = useState(false);
-
-  // ── [IMAGE RENDER] proves what <Image> actually receives ───────────────────
-  const source = toImageSource(failed ? null : uri);
-  const sourceType = typeof source === 'number' ? 'local-asset(require())' : 'remote-{uri}';
-  // ────────────────────────────────────────────────────────────────────────────
-
-  // Reset when the destination (or its resolved image) changes.
-  useEffect(() => {
-    setUri(initialUrl);
-    setFailed(false);
-  }, [initialUrl]);
-
-  const handleError = () => {
-    if (failed) return; // already on local fallback — never retry-loop
-    setFailed(true);
-    setUri(null); // null → toImageSource returns the local asset
-  };
+  const allUrls = useMemo(
+    () => resolveDestinationImages(destination as unknown as Record<string, unknown>),
+    [destination],
+  );
+  const subject = useMemo(() => {
+    const d = destination as any;
+    return {
+      name: destination.name,
+      city: destination.city,
+      country: destination.country,
+      categories: destination.categories,
+      category: d.primaryCategory || destination.categories?.[0],
+      website: d.website,
+      wikidata: d.metadata?.wikidata,
+      wikipedia: d.metadata?.wikipedia,
+      wikimediaCommons: d.metadata?.wikimediaCommons,
+      directImage: d.metadata?.directImage,
+      coordinates: destination.coordinates,
+    };
+  }, [destination]);
 
   return (
-    <Image
-      source={source}
+    <FallbackImage
+      uri={allUrls[0] ?? null}
+      fallbackUris={allUrls.slice(1)}
+      subject={subject}
+      category={destination.categories?.[0]}
+      seed={destination.name}
       className={className}
-      onError={handleError}
+      resizeMode="cover"
     />
   );
 }
@@ -62,7 +67,12 @@ interface DestinationCardProps {
   onSavePress?: (destination: Destination) => void;
   isSaved?: boolean;
   compact?: boolean;
+  /** Optional top-left tag/badge rendered in a non-overlapping row beside the save button. */
+  badge?: React.ReactNode;
 }
+
+const COMPACT_SAVE_SLOP = makeHitSlop(34, 34);
+const FULL_SAVE_SLOP = makeHitSlop(40, 40);
 
 export function DestinationCard({
   destination,
@@ -71,47 +81,86 @@ export function DestinationCard({
   onSavePress,
   isSaved = false,
   compact = false,
+  badge,
 }: DestinationCardProps) {
+  const heroRef = useRef<View | null>(null);
+
+  const handleOpen = () => {
+    haptics.light();
+    captureViewOrigin(
+      heroRef,
+      {
+        key: destination.id,
+        borderRadius: compact ? 17 : 28,
+        imageUri: getDestinationPrimaryImage(destination),
+      },
+      () => onPress(destination),
+    );
+  };
+
   if (compact) {
     return (
-      <TouchableOpacity
-        className="w-[140] h-[180] rounded-[17px] overflow-hidden mr-2.5"
-        onPress={() => onPress(destination)}
-        activeOpacity={0.8}
-      >
-        <CardImage destination={destination} className="w-full h-full" />
-        {onSavePress && (
-          <TouchableOpacity
-            className="absolute top-8 right-1.5 w-8 h-8 rounded-full bg-tics-amber/55 border border-tics-amber/60 items-center justify-center"
-            onPress={() => onSavePress(destination)}
-            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          >
-            <Ionicons name={isSaved ? 'bookmark' : 'bookmark-outline'} size={16} color={isSaved ? '#F59E0B' : '#FFF'} />
-          </TouchableOpacity>
-        )}
-        <View className="absolute bottom-1 left-1 right-1 p-2.5 bg-[#0a0b1e]/85 border border-tics-amber/40 rounded-2xl">
-          <SafeText className="text-tics-text text-sm font-sharetech" numberOfLines={1}>
-            {destination.name}
-          </SafeText>
-          <SafeText className="text-tics-muted text-[11px] font-sharetech mt-0.5" numberOfLines={1}>
-            {[destination.city && destination.city !== destination.name ? destination.city : null, destination.country]
-              .filter(Boolean)
-              .join(', ') || destination.country}
-          </SafeText>
-        </View>
-      </TouchableOpacity>
+      <View ref={heroRef} collapsable={false}>
+        <TouchableOpacity
+          className="w-[140] h-[180] rounded-[17px] overflow-hidden mr-2.5"
+          onPress={handleOpen}
+          activeOpacity={0.85}
+        >
+          <CardImage destination={destination} className="w-full h-full" />
+          {(badge || onSavePress) && (
+            <View
+              pointerEvents="box-none"
+              className="absolute top-2 left-2 right-2 flex-row items-center justify-between gap-1.5"
+            >
+              <View pointerEvents="none" className="flex-1 items-start min-w-0">
+                {badge}
+              </View>
+              {onSavePress && (
+                <TouchableOpacity
+                  className="w-[34px] h-[34px] shrink-0 rounded-full bg-tics-amber/65 border border-tics-amber/60 items-center justify-center"
+                  onPress={() => onSavePress(destination)}
+                  hitSlop={COMPACT_SAVE_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel={isSaved ? 'Remove saved destination' : 'Save destination'}
+                >
+                  <MorphIcon
+                    active={isSaved}
+                    activeName="bookmark"
+                    inactiveName="bookmark-outline"
+                    size={16}
+                    activeColor="#F59E0B"
+                    inactiveColor="#FFF"
+                  />
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+          <View className="absolute bottom-1 left-1 right-1 p-2.5 bg-[#0a0b1e]/85 border border-tics-amber/40 rounded-2xl">
+            <SafeText className="text-tics-text text-sm font-sharetech" numberOfLines={1}>
+              {destination.name}
+            </SafeText>
+            <SafeText className="text-tics-muted text-[11px] font-sharetech mt-0.5" numberOfLines={1}>
+              {[destination.city && destination.city !== destination.name ? destination.city : null, destination.country]
+                .filter(Boolean)
+                .join(', ') || destination.country}
+            </SafeText>
+          </View>
+        </TouchableOpacity>
+      </View>
     );
   }
 
   return (
     <TouchableOpacity
-      className="mx-1 p-2 mb-4 rounded-3xl overflow-hidden bg-white/[0.05] border border-white/12"
-      onPress={() => onPress(destination)}
+      className="mx-1 p-2 mb-4 rounded-4xl overflow-hidden bg-tics-amber/25 border border-tics-amber/10"
+      onPress={handleOpen}
       activeOpacity={0.9}
     >
-      <CardImage destination={destination} className="w-full h-[180] rounded-2xl" />
+      <View ref={heroRef} collapsable={false}>
+        <CardImage destination={destination} className="w-full h-[180] rounded-[28px]" />
+      </View>
       {(destination.rating ?? 0) > 0 && (
-        <View className="absolute top-4 right-4 bg-black/70 rounded-full px-2.5 py-1 flex-row items-center gap-1">
+        <View className="absolute top-5 right-5 bg-black/70 rounded-full px-2.5 py-1 flex-row items-center gap-1">
           <Ionicons name="star" size={12} color="#FBBF24" />
           <SafeText className="text-amber-300 text-xs font-sharetech">
             {formatRating(destination.rating)}
@@ -120,30 +169,41 @@ export function DestinationCard({
       )}
       {onSavePress && (
         <TouchableOpacity
-          className="absolute top-5 left-5 w-10 h-10 rounded-full bg-black/70 items-center justify-center"
+          className="absolute top-5 left-5 w-11 h-11 rounded-full bg-black/70 items-center justify-center"
           onPress={() => onSavePress(destination)}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          hitSlop={FULL_SAVE_SLOP}
+          accessibilityRole="button"
+          accessibilityLabel={isSaved ? 'Remove saved destination' : 'Save destination'}
         >
-          <Ionicons name={isSaved ? 'bookmark' : 'bookmark-outline'} size={20} color={isSaved ? '#F59E0B' : '#FFF'} />
+          <MorphIcon
+            active={isSaved}
+            activeName="bookmark"
+            inactiveName="bookmark-outline"
+            size={20}
+            activeColor="#F59E0B"
+            inactiveColor="#FFF"
+          />
         </TouchableOpacity>
       )}
-      <View className="">
-        {/* <SafeText className="text-tics-text text-lg font-sharetech mt-1 px-1" numberOfLines={1}>
-          {destination.name}
-        </SafeText> */}
+      <View>
         <View className="mt-1 px-1 flex-row items-center">
-         <Ionicons name="location-outline" size={15} color="#FFF" />
-         <SafeText className='ml-1 text-tics-text text-lg font-sharetech mt-1 px-1'>
-          {destination.name}, {destination.country}
-         </SafeText>
+          <Ionicons name="location-outline" size={15} color="#FFF" />
+          <SafeText className="ml-1 flex-1 text-tics-text text-lg font-sharetech mt-1 px-1" numberOfLines={1}>
+            {[destination.name, destination.country].filter(Boolean).join(', ')}
+          </SafeText>
         </View>
-        <SafeText className="text-tics-muted px-1 text-[13px] font-sharetech mt-2 leading-[18px]" numberOfLines={2}>
-          {destination.description}
-        </SafeText>
+        {destination.description ? (
+          <SafeText className="text-tics-muted px-1 text-[13px] font-sharetech mt-2 leading-[18px]" numberOfLines={2}>
+            {destination.description}
+          </SafeText>
+        ) : null}
         {onCoordinatePress && (
           <TouchableOpacity
-            className="bg-tics-amber/35 border border-tics-amber/20 py-6 rounded-full items-center mt-3"
-            onPress={() => onCoordinatePress(destination)}
+            className="bg-tics-amber/35 border border-tics-amber/20 py-5 rounded-full items-center mt-3"
+            onPress={() => {
+              haptics.light();
+              onCoordinatePress(destination);
+            }}
           >
             <SafeText className="text-white font-sharetech">Coordinate My Journey</SafeText>
           </TouchableOpacity>

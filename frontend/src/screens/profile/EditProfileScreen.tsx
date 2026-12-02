@@ -18,6 +18,8 @@ import { getFirebaseFirestore, getFirebaseStorage } from '@/src/firebase/firebas
 import { emailLocalPart } from '@/src/utils/displayName';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { ConfirmButton } from '@/src/components/ui/ConfirmButton';
+import { toast } from '@/src/components/ui/ToastProvider';
 
 function Field({
   label,
@@ -84,6 +86,7 @@ export default function EditProfileScreen() {
   const [photoURL, setPhotoURL] = useState<string | null>(null);
   const [pickedUri, setPickedUri] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [uploading, setUploading] = useState(false);
 
   useEffect(() => {
@@ -185,11 +188,15 @@ export default function EditProfileScreen() {
         }
       }
 
-      Alert.alert('Saved', 'Your profile has been updated.');
-      router.back();
+      // Pulse to Confirm (Principle 1): checkmark draw-in + spring pulse + toast
+      setSaved(true);
+      toast.success('Profile updated');
+      setTimeout(() => {
+        router.back();
+      }, 450);
     } catch (e: any) {
       console.error('[EditProfile] Save error:', e);
-      Alert.alert('Error', e?.message ?? 'Could not save profile. Check your connection.');
+      toast.error(e?.message ?? 'Could not save profile. Check your connection.');
     } finally {
       setSaving(false);
     }
@@ -287,19 +294,17 @@ export default function EditProfileScreen() {
           editable={false}
         />
 
-        {/* Save button */}
-        <Pressable
+        {/* Save button — Pulse to Confirm (Principle 1) */}
+        <ConfirmButton
+          label="Save changes"
+          confirmedLabel="Saved"
+          confirmed={saved}
+          loading={saving}
+          disabled={uploading}
           onPress={onSave}
-          disabled={saving || uploading}
-          style={{
-            alignItems: 'center', opacity: saving || uploading ? 0.7 : 1,
-          }}
-          className='p-6 items-center justify-center bg-tics-amber/35 border border-tics-amber/20 rounded-full'
-        >
-          {saving
-            ? <ActivityIndicator size={18} color="#000" />
-            : <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 15 }}>Save changes</SafeText>}
-        </Pressable>
+          className="p-5 bg-tics-amber/35 border border-tics-amber/20"
+          spinnerColor="#F8FAFC"
+        />
 
         {/* Preview */}
         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 12, textAlign: 'center', marginTop: 16 }}>

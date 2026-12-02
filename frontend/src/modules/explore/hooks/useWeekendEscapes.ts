@@ -12,7 +12,7 @@
 
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { ExploreEngine } from '@/src/modules/explore/services/ExploreEngine';
-import { FirestoreExploreRepository } from '@/src/modules/explore/services/firestore/FirestoreExploreRepository';
+import { getRegionalWeekendEscapesWaterfall } from '@/src/modules/explore/services/discovery/LocalDiscoveryWaterfall';
 import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 import type { WeekendEscape, DestinationCoordinates } from '@/src/modules/explore/types';
 import { ExploreCacheService } from '@/src/modules/explore/services/ExploreCacheService';
@@ -67,22 +67,21 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
           // cache miss is fine - proceed to network
         }
 
-        // ── FIRESTORE MODE (this release) ────────────────────────────────────
-        // Weekend Escapes are derived from the Firestore dataset with LOCAL
-        // haversine distance. This is the "Weekend Escapes → View All" screen,
-        // so it must never fan out to Overpass / Google Places.
+        // ── REGIONAL WEEKEND ESCAPES WATERFALL ──────────────────────────────
+        // Prioritizes in-country getaways (Google Places / OSM) + same-country
+        // and neighboring-country regional getaways from Firestore.
         if (isExploreFirestoreMode()) {
-          const firestoreEscapes = await FirestoreExploreRepository.getWeekendEscapes(
-            { lat, lng },
-            { minKm: 5, maxKm: 300, limit: 20 }
-          );
+          const waterfallResult = await getRegionalWeekendEscapesWaterfall(lat, lng, {
+            limit: 20,
+            maxRegionalKm: 1500,
+          });
           if (requestId !== requestIdRef.current) return;
-          if (firestoreEscapes.length > 0) {
-            setEscapes(firestoreEscapes);
-            await ExploreCacheService.setCachedWeekendEscapes(firestoreEscapes, lat, lng);
+          if (waterfallResult.escapes.length > 0) {
+            setEscapes(waterfallResult.escapes);
+            await ExploreCacheService.setCachedWeekendEscapes(waterfallResult.escapes, lat, lng);
           }
           console.log(
-            `[useWeekendEscapes] Firestore weekend escapes: ${firestoreEscapes.length}`
+            `[useWeekendEscapes] Regional weekend escapes (${waterfallResult.source}): ${waterfallResult.escapes.length}`
           );
           return;
         }

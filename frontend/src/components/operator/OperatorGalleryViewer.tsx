@@ -1,7 +1,13 @@
 /**
  * OperatorGalleryViewer — full-screen, swipeable gallery viewer.
- * Used anywhere operator photos are shown; keeps a single implementation so
- * the viewer behaves consistently across discovery, matching and details.
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Upgraded with:
+ *  - Expand the Same Element (Principle 2): expands from tapped thumbnail rect
+ *    via `ExpandableOverlay` + interactive swipe-down shrink back to origin.
+ *  - Stage the Focus (Principle 6): background viewport scale + blurred scrim.
+ *  - Rubber Band (Principle 4): natural bounce at gallery horizontal edges.
+ *  - Fitts's Law (Principle 8): ≥48×48dp controls + thumb-zone "Done" button.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 
 import { Ionicons } from '@expo/vector-icons';
@@ -10,7 +16,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Modal,
   Pressable,
   View,
   useWindowDimensions,
@@ -20,13 +25,17 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { ExpandableOverlay } from '@/src/components/ui/ExpandableOverlay';
 import type { OperatorGalleryImage } from '@/src/firebase/lastMileTypes';
+import type { HeroOriginRect } from '@/src/motion/heroOriginStore';
+import { haptics } from '@/src/motion/haptics';
 
 type Props = {
   visible: boolean;
   images: OperatorGalleryImage[];
   initialIndex?: number;
   operatorName?: string;
+  originRect?: HeroOriginRect | null;
   onClose: () => void;
 };
 
@@ -88,6 +97,7 @@ export default function OperatorGalleryViewer({
   images,
   initialIndex = 0,
   operatorName,
+  originRect,
   onClose,
 }: Props) {
   const insets = useSafeAreaInsets();
@@ -107,56 +117,38 @@ export default function OperatorGalleryViewer({
 
   const goTo = (next: number) => {
     if (next < 0 || next >= images.length) return;
+    haptics.selection();
     listRef.current?.scrollToOffset({ offset: next * width, animated: true });
     setIndex(next);
   };
 
-  if (!visible) return null;
-
   return (
-    <Modal
+    <ExpandableOverlay
       visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-      statusBarTranslucent
-      presentationStyle="overFullScreen"
+      originRect={originRect}
+      onClose={onClose}
+      swipeToDismiss
+      blurBackdrop
     >
-      <View style={{ flex: 1, backgroundColor: 'rgba(4,5,14,0.97)' }}>
+      <View style={{ flex: 1, backgroundColor: 'rgba(4,5,14,0.96)' }}>
+        {/* Header info (drag down anywhere to dismiss) */}
         <View
           style={{
-            paddingTop: insets.top + 8,
-            paddingHorizontal: 12,
+            paddingTop: insets.top + 10,
+            paddingHorizontal: 16,
             paddingBottom: 8,
             flexDirection: 'row',
             alignItems: 'center',
-            gap: 12,
+            justifyContent: 'space-between',
           }}
         >
-          <Pressable
-            onPress={onClose}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Close gallery"
-            style={{
-              width: 40,
-              height: 40,
-              borderRadius: 20,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: 'rgba(255,255,255,0.1)',
-            }}
-          >
-            <Ionicons name="close" size={22} color="#F8FAFC" />
-          </Pressable>
-
           <View style={{ flex: 1 }}>
             {operatorName ? (
               <SafeText
                 style={{
                   fontFamily: 'ShareTech_400Regular',
                   color: '#F8FAFC',
-                  fontSize: 14,
+                  fontSize: 15,
                 }}
               >
                 {operatorName}
@@ -169,7 +161,7 @@ export default function OperatorGalleryViewer({
                 fontSize: 11,
               }}
             >
-              {index + 1} of {images.length}
+              {images.length > 0 ? `${index + 1} of ${images.length} · Swipe down to close` : 'Gallery'}
             </SafeText>
           </View>
         </View>
@@ -199,6 +191,8 @@ export default function OperatorGalleryViewer({
             keyExtractor={(item, itemIndex) => item.id || String(itemIndex)}
             horizontal
             pagingEnabled
+            bounces
+            overScrollMode="always"
             showsHorizontalScrollIndicator={false}
             initialScrollIndex={safeIndex}
             getItemLayout={(_, itemIndex) => ({
@@ -212,70 +206,108 @@ export default function OperatorGalleryViewer({
           />
         )}
 
+        {/* Thumb-zone navigation + primary "Done" dismiss control (Fitts's Law) */}
         <View
           style={{
-            paddingBottom: insets.bottom + 16,
+            paddingBottom: Math.max(insets.bottom + 14, 20),
             paddingTop: 12,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 24,
+            paddingHorizontal: 16,
+            gap: 14,
           }}
         >
-          <Pressable
-            onPress={() => goTo(index - 1)}
-            disabled={index <= 0}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Previous photo"
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 21,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: 'rgba(255,255,255,0.08)',
-              opacity: index <= 0 ? 0.35 : 1,
-            }}
-          >
-            <Ionicons name="chevron-back" size={20} color="#F8FAFC" />
-          </Pressable>
-
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            {images.slice(0, 10).map((item, dotIndex) => (
-              <View
-                key={item.id || dotIndex}
+          {images.length > 1 && (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 24,
+              }}
+            >
+              <Pressable
+                onPress={() => goTo(index - 1)}
+                disabled={index <= 0}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Previous photo"
                 style={{
-                  width: dotIndex === index ? 18 : 6,
-                  height: 6,
-                  borderRadius: 3,
-                  backgroundColor:
-                    dotIndex === index ? '#60A5FA' : 'rgba(226,232,240,0.3)',
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: 'rgba(255,255,255,0.10)',
+                  opacity: index <= 0 ? 0.35 : 1,
                 }}
-              />
-            ))}
-          </View>
+              >
+                <Ionicons name="chevron-back" size={22} color="#F8FAFC" />
+              </Pressable>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                {images.slice(0, 10).map((item, dotIndex) => (
+                  <View
+                    key={item.id || dotIndex}
+                    style={{
+                      width: dotIndex === index ? 20 : 6,
+                      height: 6,
+                      borderRadius: 3,
+                      backgroundColor:
+                        dotIndex === index ? '#60A5FA' : 'rgba(226,232,240,0.3)',
+                    }}
+                  />
+                ))}
+              </View>
+
+              <Pressable
+                onPress={() => goTo(index + 1)}
+                disabled={index >= images.length - 1}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Next photo"
+                style={{
+                  width: 48,
+                  height: 48,
+                  borderRadius: 24,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: 'rgba(255,255,255,0.10)',
+                  opacity: index >= images.length - 1 ? 0.35 : 1,
+                }}
+              >
+                <Ionicons name="chevron-forward" size={22} color="#F8FAFC" />
+              </Pressable>
+            </View>
+          )}
 
           <Pressable
-            onPress={() => goTo(index + 1)}
-            disabled={index >= images.length - 1}
-            hitSlop={10}
+            onPress={() => {
+              haptics.light();
+              onClose();
+            }}
             accessibilityRole="button"
-            accessibilityLabel="Next photo"
+            accessibilityLabel="Close gallery"
             style={{
-              width: 42,
-              height: 42,
-              borderRadius: 21,
+              minHeight: 48,
+              borderRadius: 99,
               alignItems: 'center',
               justifyContent: 'center',
-              backgroundColor: 'rgba(255,255,255,0.08)',
-              opacity: index >= images.length - 1 ? 0.35 : 1,
+              backgroundColor: 'rgba(255,255,255,0.12)',
+              borderWidth: 1,
+              borderColor: 'rgba(255,255,255,0.18)',
             }}
           >
-            <Ionicons name="chevron-forward" size={20} color="#F8FAFC" />
+            <SafeText
+              style={{
+                fontFamily: 'ShareTech_400Regular',
+                color: '#F8FAFC',
+                fontSize: 14,
+              }}
+            >
+              Done
+            </SafeText>
           </Pressable>
         </View>
       </View>
-    </Modal>
+    </ExpandableOverlay>
   );
 }

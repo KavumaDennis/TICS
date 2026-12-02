@@ -46,7 +46,6 @@ import {
 import type {
   Destination,
   ExploreDestination,
-  JourneyFeedItem,
   NearbyItem,
   WeekendEscape,
 } from '@/src/modules/explore/types';
@@ -528,10 +527,26 @@ async function getPopularDestinations(limit = 20): Promise<ExploreDestination[]>
  */
 async function getWeekendEscapes(
   userLocation?: { lat: number; lng: number },
-  options: { maxKm?: number; minKm?: number; limit?: number } = {}
+  options: {
+    maxKm?: number;
+    minKm?: number;
+    maxRegionalKm?: number;
+    userCountryCode?: string;
+    neighboringCountryCodes?: string[];
+    limit?: number;
+    nearestWhenEmpty?: boolean;
+  } = {}
 ): Promise<WeekendEscape[]> {
   await load();
-  const { maxKm = 250, minKm = 5, limit = 20 } = options;
+  const {
+    maxKm = 350,
+    minKm = 5,
+    maxRegionalKm = 1500,
+    userCountryCode,
+    neighboringCountryCodes = [],
+    limit = 20,
+    nearestWhenEmpty = false,
+  } = options;
 
   if (
     !userLocation ||
@@ -544,42 +559,80 @@ async function getWeekendEscapes(
     return [];
   }
 
-  const scored = activeDestinations()
+  const normalizedUserCC = userCountryCode?.trim().toUpperCase();
+  const neighborSet = new Set(neighboringCountryCodes.map((c) => c.trim().toUpperCase()));
+
+  const allScored = activeDestinations()
     .filter(
       (d) =>
         typeof d.coordinates?.lat === 'number' &&
         typeof d.coordinates?.lng === 'number' &&
         !(d.coordinates.lat === 0 && d.coordinates.lng === 0)
     )
-    .map((d) => ({
-      destination: d,
-      km: haversineDistance(
+    .map((d) => {
+      const km = haversineDistance(
         userLocation.lat,
         userLocation.lng,
         d.coordinates.lat,
         d.coordinates.lng
-      ),
-    }))
-    .filter((x) => x.km >= minKm && x.km <= maxKm)
-    .sort((a, b) => a.km - b.km || computeTrendingScore(b.destination) - computeTrendingScore(a.destination));
+      );
+      const destCC = (d.countryCode || '').trim().toUpperCase();
+      const isSameCountry = Boolean(normalizedUserCC && destCC && destCC === normalizedUserCC);
+      const isNeighborCountry = Boolean(destCC && neighborSet.has(destCC));
+      const tier = isSameCountry
+        ? 0
+        : km >= minKm && km <= maxKm
+          ? 1
+          : isNeighborCountry || (km >= minKm && km <= maxRegionalKm)
+            ? 2
+            : 3;
+      return { destination: d, km, isSameCountry, isNeighborCountry, tier };
+    })
+    .sort(
+      (a, b) =>
+        a.tier - b.tier ||
+        a.km - b.km ||
+        computeTrendingScore(b.destination) - computeTrendingScore(a.destination)
+    );
 
-  const selected = scored.slice(0, limit);
+  // Authentic weekend escapes: same country (tier 0), local radius (tier 1),
+  // and neighboring countries / regional radius <= maxRegionalKm (tier 2).
+  // Never include transcontinental tier-3 destinations unless nearestWhenEmpty
+  // is explicitly requested and tiers 0–2 are completely empty.
+  const regional = allScored.filter((x) => x.tier <= 2);
+  const usedGlobalFallback = regional.length === 0 && nearestWhenEmpty && allScored.length > 0;
+  const selected = (usedGlobalFallback ? allScored : regional).slice(0, limit);
+
   const result: WeekendEscape[] = selected.map((x, index) => {
     const km = Math.round(x.km * 10) / 10;
+    const travelHours = Math.max(1, Math.round(km / 60));
+    const travelTime = travelHours < 24 ? `${travelHours}h` : `${Math.round(travelHours / 24)}d`;
+    const reason = x.isSameCountry
+      ? `In-country getaway${x.destination.country ? ` in ${x.destination.country}` : ''} · ${Math.round(km)}km away`
+      : x.isNeighborCountry
+        ? `Regional getaway in neighboring ${x.destination.country || 'country'} · ${Math.round(km)}km away`
+        : escapeReason(km, x.destination, index);
+
     return {
       id: `escape_${x.destination.id}`,
       destinationId: x.destination.id,
-      type: km <= 60 ? 'day_trip' : km <= 150 ? 'weekend' : 'road_trip',
+      type: km <= 60 ? 'day_trip' : km <= 250 ? 'weekend' : 'road_trip',
       distance: km,
-      travelTime: `${Math.max(1, Math.round(km / 60))}h`,
-      reason: escapeReason(km, x.destination, index),
+      travelTime,
+      reason,
       destination: x.destination,
     };
   });
 
-  console.log(
-    `[FirestoreExplore] Weekend Escapes derived from Firestore: ${result.length} (within ${maxKm}km)`
-  );
+  if (usedGlobalFallback) {
+    console.log(
+      `[FirestoreExplore] Weekend Escapes → 0 regional destinations within ${maxRegionalKm}km — serving ${result.length} nearest destinations (nearest: ${result[0]?.distance ?? 0}km)`
+    );
+  } else {
+    console.log(
+      `[FirestoreExplore] Weekend Escapes derived from Firestore: ${result.length} (same-country & regional within ${maxRegionalKm}km)`
+    );
+  }
   return result;
 }
 
@@ -873,137 +926,6 @@ async function getNearby(
 
 /* ── Journey feed (derived from the Firestore dataset) ──────────────────────── */
 
-/**
- * JOURNEY FEED — derived entirely from the Firestore dataset.
- *
- * The provider-backed JourneyFeedGenerator queries OSM/Places, so in Firestore
- * mode the feed is derived locally instead: trending picks, editorial
- * highlights and the ranked weekend escapes. Everything keeps a Firestore
- * `destinationId`, so tapping a feed item opens the correct detail document.
- */
-async function getJourneyFeed(
-  userLocation?: { lat: number; lng: number },
-  limit = 12
-): Promise<JourneyFeedItem[]> {
-  await load();
-  const now = Date.now();
-  const items: JourneyFeedItem[] = [];
-
-  const trending = await getTrendingDestinations(4);
-  for (const destination of trending) {
-    items.push(
-      journeyFeedItem({
-        id: `feed_trending_${destination.id}`,
-        type: 'trending_destination',
-        title: `${destination.name} is trending this week`,
-        description:
-          destination.shortDescription ||
-          destination.description ||
-          `A standout ${destination.primaryCategory || 'destination'} in ${destination.country || 'the region'}.`,
-        destination,
-        badgeLabel: 'Trending',
-        badgeIcon: 'trending-up',
-        badgeColor: '#F59E0B',
-        now,
-        priority: 90,
-      })
-    );
-  }
-
-  const featured = activeDestinations()
-    .filter((d) => d.featured === true)
-    .slice(0, 2);
-  for (const destination of featured) {
-    items.push(
-      journeyFeedItem({
-        id: `feed_featured_${destination.id}`,
-        type: 'for_you',
-        title: `${destination.name} — editor's pick`,
-        description:
-          destination.shortDescription ||
-          destination.description ||
-          `Hand-picked by TICS for this season.`,
-        destination,
-        badgeLabel: 'Editor\'s pick',
-        badgeIcon: 'sparkles',
-        badgeColor: '#8B5CF6',
-        now,
-        priority: 80,
-      })
-    );
-  }
-
-  if (userLocation) {
-    const escapes = await getWeekendEscapes(userLocation, { minKm: 5, maxKm: 300, limit: 4 });
-    for (const escape of escapes) {
-      items.push(
-        journeyFeedItem({
-          id: `feed_escape_${escape.destinationId}`,
-          type: 'weekend_escape',
-          title: `${escape.destination.name} — ${Math.round(escape.distance)}km away`,
-          description: escape.reason,
-          destination: escape.destination,
-          badgeLabel: escape.type === 'day_trip' ? 'Day trip' : 'Weekend',
-          badgeIcon: 'sunny',
-          badgeColor: '#0288D1',
-          now,
-          priority: 70,
-        })
-      );
-    }
-  }
-
-  const seen = new Set<string>();
-  return items
-    .sort((a, b) => b.priority - a.priority)
-    .filter((item) => {
-      if (seen.has(item.destinationId)) return false;
-      seen.add(item.destinationId);
-      return true;
-    })
-    .slice(0, limit);
-}
-
-function journeyFeedItem(input: {
-  id: string;
-  type: JourneyFeedItem['type'];
-  title: string;
-  description: string;
-  destination: Destination;
-  badgeLabel: string;
-  badgeIcon: string;
-  badgeColor: string;
-  now: number;
-  priority: number;
-}): JourneyFeedItem {
-  const destination = input.destination as ExploreDestination;
-  return {
-    id: input.id,
-    type: input.type,
-    title: input.title,
-    description: input.description,
-    imageUrl:
-      destination.coverImage ||
-      destination.imageUrls?.[0] ||
-      destination.images?.[0]?.url ||
-      '',
-    destinationId: destination.id,
-    eventId: null,
-    source: 'destination',
-    priority: input.priority,
-    expiryDate: null,
-    cta: { label: 'View Destination', action: 'view_destination' },
-    metadata: {
-      country: destination.country,
-      city: destination.city,
-      categories: destination.rawCategories || destination.categories,
-      source: 'firestore',
-    },
-    badge: { label: input.badgeLabel, icon: input.badgeIcon, color: input.badgeColor },
-    createdAt: new Date(input.now),
-  };
-}
-
 /* ── Cache control ──────────────────────────────────────────────────────────── */
 
 /** Force a Firestore refresh (background) — used by pull-to-refresh. */
@@ -1051,9 +973,6 @@ export const FirestoreExploreRepository = {
   searchDestinations,
   getAutocompleteSuggestions,
   getNearby,
-
-  // Journey feed (derived — no provider queries)
-  getJourneyFeed,
 
   // Diagnostics
   getDiagnostics,

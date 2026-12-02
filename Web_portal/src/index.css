@@ -9,23 +9,21 @@
   }
 
   body {
-    @apply min-h-screen bg-navy-950 text-ink antialiased;
-    background-image: linear-gradient(180deg, #070a14 0%, #05070f 100%);
-    background-attachment: fixed;
+    @apply min-h-screen bg-navy-900 text-ink antialiased;
   }
 
   h1,
   h2,
   h3 {
-    @apply font-sans font-semibold tracking-tight text-ink;
+    @apply font-sharetech font-normal tracking-[0.01em] text-ink;
   }
 
-  h1 { font-size: 1.5rem; line-height: 1.25; }
-  h2 { font-size: 1.125rem; line-height: 1.35; }
+  h1 { font-size: 1.55rem; line-height: 1.25; }
+  h2 { font-size: 1.15rem; line-height: 1.35; }
   h3 { font-size: 1rem; line-height: 1.4; }
 
   ::selection {
-    @apply bg-brand-500/40 text-white;
+    @apply bg-brand-600/45 text-white;
   }
 
   :focus-visible {
@@ -39,7 +37,7 @@
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(139, 150, 174, 0.28) transparent;
+    scrollbar-color: rgba(59, 130, 246, 0.28) transparent;
   }
 
   *::-webkit-scrollbar {
@@ -48,178 +46,171 @@
   }
 
   *::-webkit-scrollbar-thumb {
-    @apply rounded-full bg-white/10;
+    @apply rounded-full bg-brand-500/25;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    @apply bg-white/20;
+    @apply bg-brand-500/40;
   }
 }
 
 @layer components {
-  /* ── Surfaces ─────────────────────────────────────────────────────────── */
+  /* ── Surfaces (matched to mobile app translucent royal-blue cards & blue borders) ── */
   .card {
-    @apply rounded-2xl border border-white/[0.075] bg-navy-700/95 p-5 shadow-card transition-[border-color,box-shadow,background-color,transform] duration-200 ease-out-quint;
+    @apply border border-brand-500/5 bg-[rgba(30,86,205,0.14)] p-5 shadow-card transition-[border-color,box-shadow,background-color,transform] duration-200 ease-out-quint;
   }
 
   .card-hover {
-    @apply card hover:-translate-y-[1px] hover:border-white/[0.14] hover:bg-navy-700 hover:shadow-card-hover;
+    @apply card hover:-translate-y-[1px] hover:border-brand-400/15 hover:bg-[rgba(30,86,205,0.20)];
   }
 
   .panel {
-    @apply rounded-2xl border border-white/[0.075] bg-navy-700/95 p-6 shadow-card;
+    @apply border border-brand-500/25 bg-navy-700/95 p-6 shadow-card;
   }
 
   .glass-panel {
-    @apply rounded-2xl border border-white/[0.11] bg-navy-800/85 shadow-raised backdrop-blur-xl;
+    @apply border border-brand-500/30 bg-navy-800/95 shadow-raised;
   }
 
   .glass-sidebar {
-    @apply border-white/[0.07] bg-navy-800/80 backdrop-blur-xl;
+    @apply border-brand-500/20 bg-navy-800/95;
   }
 
   .divider {
-    @apply border-t border-white/[0.06];
+    @apply border-t border-brand-500/15;
   }
 
   /* ── Typography helpers ───────────────────────────────────────────────── */
   .micro-label {
-    @apply text-2xs font-medium uppercase tracking-[0.1em] text-ink-subtle;
+    @apply font-sharetech text-2xs uppercase tracking-[0.12em] text-brand-300/80;
   }
 
-  /* Instrument readouts: the one place the mono face earns its keep. */
+  /* Instrument readouts: mono tabular numerals */
   .font-data {
     @apply font-display tabular-nums tracking-wide;
   }
 
   .stat-value {
-    @apply text-[28px] font-semibold leading-none tracking-tight text-ink tabular-nums;
+    @apply font-sharetech text-[28px] leading-none tracking-tight text-ink tabular-nums;
   }
 
   .page-title {
-    @apply text-2xl font-semibold tracking-tight text-ink;
+    @apply font-sharetech text-2xl tracking-[0.01em] text-ink;
   }
 
   .section-title {
-    @apply text-base font-semibold tracking-tight text-ink;
+    @apply font-sharetech text-[17px] tracking-[0.01em] text-ink;
   }
 
   .field-label {
-    @apply mb-1.5 block text-xs font-medium text-ink-muted;
+    @apply mb-1.5 ml-2 block font-sharetech text-[11px] uppercase tracking-[0.1em] text-ink-muted;
   }
 
-  /* ── Signature Tactile Pill Buttons ────────────────────────────────────── */
+  /* ── Signature Tactile Pill Buttons (matched to mobile app) ────────────── */
   .btn-primary {
-    @apply inline-flex min-h-[38px] items-center justify-center gap-2 rounded-full bg-brand-600 px-5 text-sm font-medium text-white shadow-sm transition-[transform,background-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:bg-brand-500 active:translate-y-0 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex min-h-[40px] items-center justify-center gap-2 border border-brand-400/35 bg-brand-600 px-5 font-sharetech text-sm tracking-[0.02em] text-white shadow-sm transition-[transform,background-color,border-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:border-brand-400/55 hover:bg-brand-500 active:translate-y-0 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
   }
 
   .btn-secondary {
-    @apply inline-flex min-h-[38px] items-center justify-center gap-2 rounded-full border border-white/[0.10] bg-white/[0.04] px-4 text-sm font-medium text-ink transition-[transform,border-color,background-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:border-white/[0.18] hover:bg-white/[0.08] active:translate-y-0 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex min-h-[40px] items-center justify-center gap-2 border border-brand-500/35 bg-white/[0.05] px-4 font-sharetech text-sm tracking-[0.02em] text-ink transition-[transform,border-color,background-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:border-brand-400/55 hover:bg-brand-600/20 active:translate-y-0 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
   }
 
   .btn-ghost {
-    @apply inline-flex min-h-[34px] items-center justify-center gap-2 rounded-full px-3 text-sm font-medium text-ink-muted transition-[transform,background-color,color] duration-150 ease-out-quint hover:bg-white/[0.07] hover:text-ink active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex min-h-[36px] items-center justify-center gap-2 px-3.5 font-sharetech text-sm tracking-[0.02em] text-ink-muted transition-[transform,background-color,color] duration-150 ease-out-quint hover:bg-brand-600/20 hover:text-ink active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
   }
 
   .btn-glass {
-    @apply inline-flex min-h-[38px] w-full items-center justify-center gap-2 rounded-full border border-white/[0.10] bg-white/[0.045] px-4 text-sm font-medium text-ink backdrop-blur-md transition-[transform,border-color,background-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:border-white/[0.18] hover:bg-white/[0.09] active:translate-y-0 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex min-h-[40px] w-full items-center justify-center gap-2 border border-brand-500/30 bg-brand-600/25 px-4 font-sharetech text-sm tracking-[0.02em] text-ink transition-[transform,border-color,background-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:border-brand-400/50 hover:bg-brand-600/35 active:translate-y-0 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50;
   }
 
   .btn-danger {
-    @apply inline-flex min-h-[38px] items-center justify-center gap-2 rounded-full border border-danger-500/35 bg-danger-500/15 px-4 text-sm font-medium text-danger-400 transition-[transform,border-color,background-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:border-danger-500/55 hover:bg-danger-500/20 active:translate-y-0 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
+    @apply inline-flex min-h-[40px] items-center justify-center gap-2 border border-danger-500/40 bg-danger-500/20 px-4 font-sharetech text-sm tracking-[0.02em] text-danger-400 transition-[transform,border-color,background-color] duration-200 ease-out-quint hover:-translate-y-[0.5px] hover:border-danger-500/60 hover:bg-danger-500/25 active:translate-y-0 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-50;
   }
 
   .icon-btn {
-    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-transparent text-ink-muted transition-[transform,background-color,border-color,color] duration-150 ease-out-quint hover:border-white/[0.08] hover:bg-white/[0.06] hover:text-ink active:scale-95;
+    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center border border-brand-500/25 bg-brand-600/25 text-ink transition-[transform,background-color,border-color,color] duration-150 ease-out-quint hover:border-brand-400/50 hover:bg-brand-600/35 hover:text-white active:scale-95;
   }
 
-  /* ── Forms ────────────────────────────────────────────────────────────── */
+  /* ── Forms (matched to mobile TripInputScreen blue-bordered pills) ─────── */
   .input-field {
-    @apply min-h-[40px] w-full rounded-xl border border-white/10 bg-navy-800/90 px-3.5 py-2.5 text-sm text-ink shadow-[inset_0_1px_2px_rgba(0,0,0,0.3)] transition-[border-color,box-shadow,background-color] duration-150 placeholder:text-ink-subtle hover:border-white/[0.18] focus:border-brand-500 focus:bg-navy-800 focus:outline-none focus:ring-2 focus:ring-brand-500/25;
+    @apply min-h-[42px] w-full border border-brand-500/35 bg-white/[0.05] px-4 py-2.5 text-sm text-ink transition-[border-color,box-shadow,background-color] duration-150 placeholder:text-ink-subtle/75 hover:border-brand-400/55 focus:border-brand-400 focus:bg-navy-700/90 focus:outline-none focus:ring-2 focus:ring-brand-500/25;
+  }
+
+  textarea.input-field {
+    @apply  py-3;
   }
 
   select.input-field option {
     @apply bg-navy-700 text-ink;
   }
 
-  /* ── Badges (pill style with crisp contrast) ──────────────────────────── */
+  /* ── Badges (pill style matched to mobile StatusBadge) ────────────────── */
   .badge {
-    @apply inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-2xs font-medium tracking-[0.02em] transition-colors duration-150;
+    @apply inline-flex items-center gap-1.5 whitespace-nowrap border px-2.5 py-0.5 font-sharetech text-2xs tracking-[0.04em] transition-colors duration-150;
   }
 
   .badge-green {
-    @apply badge border-success-500/30 bg-success-500/15 text-success-400;
+    @apply badge border-success-500/35 bg-success-500/15 text-success-400;
   }
 
   .badge-yellow {
-    @apply badge border-warning-500/30 bg-warning-500/15 text-warning-400;
+    @apply badge border-warning-500/35 bg-warning-500/15 text-warning-400;
   }
 
   .badge-red {
-    @apply badge border-danger-500/30 bg-danger-500/15 text-danger-400;
+    @apply badge border-danger-500/35 bg-danger-500/15 text-danger-400;
   }
 
   .badge-blue {
-    @apply badge border-brand-500/30 bg-brand-500/15 text-brand-300;
+    @apply badge border-brand-500/35 bg-brand-500/15 text-brand-300;
   }
 
   .badge-purple {
-    @apply badge border-accent-500/30 bg-accent-500/15 text-accent-400;
+    @apply badge border-accent-500/35 bg-accent-500/15 text-accent-400;
   }
 
   .badge-gray {
-    @apply badge border-white/10 bg-white/[0.05] text-ink-subtle;
+    @apply badge border-brand-500/20 bg-white/[0.05] text-ink-subtle;
   }
 
-  /* ── Navigation ───────────────────────────────────────────────────────── */
+  /* ── Navigation (pill nav matching mobile PersistentTabBar) ───────────── */
   .nav-item {
-    @apply relative flex min-h-[38px] items-center gap-3 rounded-xl px-3 text-[13px] font-medium text-ink-muted transition-[background-color,color,transform] duration-150 ease-out-quint hover:bg-white/[0.05] hover:text-ink active:scale-[0.985];
+    @apply relative flex min-h-[40px] items-center gap-3 border border-transparent px-3.5 font-sharetech text-[13.5px] tracking-[0.01em] text-ink-muted transition-[background-color,border-color,color,transform] duration-150 ease-out-quint hover:border-brand-500/20 hover:bg-brand-600/15 hover:text-ink active:scale-[0.985];
   }
 
   .nav-item-active {
-    @apply bg-white/[0.075] text-ink;
-  }
-
-  .nav-item-active::before {
-    content: '';
-    position: absolute;
-    left: 0;
-    top: 8px;
-    bottom: 8px;
-    width: 2.5px;
-    border-radius: 9999px;
-    background: #60a5fa;
+    @apply border-brand-500/35 bg-brand-600/30 text-white;
   }
 
   .nav-group-label {
-    @apply px-3 pb-1.5 pt-5 text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-subtle/75;
+    @apply px-3.5 pb-1.5 pt-5 font-sharetech text-[10px] uppercase tracking-[0.14em] text-brand-300/70;
   }
 
   /* ── Segmented filter control (sliding pill indicator) ────────────────── */
   .segmented {
-    @apply relative inline-flex flex-wrap items-center gap-0.5 rounded-full border border-white/[0.08] bg-navy-800/90 p-1 shadow-[inset_0_1px_2px_rgba(0,0,0,0.35)];
+    @apply relative inline-flex flex-wrap items-center gap-1  border border-brand-500/25 bg-navy-800/95 p-1;
   }
 
   .segmented-item {
-    @apply relative z-10 inline-flex min-h-[30px] items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-medium text-ink-muted transition-colors duration-150 hover:text-ink;
+    @apply relative z-10 inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap px-3.5 font-sharetech text-xs tracking-[0.02em] text-ink-muted transition-colors duration-150 hover:text-ink;
   }
 
   .segmented-item-active {
-    @apply text-ink;
+    @apply text-white;
   }
 
-  /* ── Interactive checkboxes (Video 1) ─────────────────────────────────── */
+  /* ── Interactive checkboxes ───────────────────────────────────────────── */
   .tics-checkbox {
-    @apply inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px] border border-white/20 bg-navy-900/70 transition-[background-color,border-color,transform,box-shadow] duration-150 ease-out-quint hover:border-brand-400/70 active:scale-90;
+    @apply inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[6px] border border-brand-500/40 bg-white/[0.05] transition-[background-color,border-color,transform] duration-150 ease-out-quint hover:border-brand-400/75 active:scale-90;
   }
 
   .tics-checkbox-checked {
-    @apply border-brand-500 bg-brand-600 text-white;
+    @apply border-brand-400 bg-brand-600 text-white;
   }
 
   /* ── Tables ───────────────────────────────────────────────────────────── */
   .table-shell {
-    @apply overflow-hidden rounded-2xl border border-white/[0.075] bg-navy-700/95 shadow-card;
+    @apply overflow-hidden  border border-brand-500/25 bg-navy-700/90 shadow-card;
   }
 
   .data-table {
@@ -227,29 +218,29 @@
   }
 
   .data-table thead th {
-    @apply whitespace-nowrap border-b border-white/[0.08] bg-navy-800/80 px-4 py-2.5 text-left text-2xs font-semibold uppercase tracking-[0.08em] text-ink-subtle;
+    @apply whitespace-nowrap border-b border-brand-500/20 bg-brand-600/15 px-4 py-3 text-left font-sharetech text-2xs uppercase tracking-[0.1em] text-brand-300;
   }
 
   .data-table tbody td {
-    @apply border-b border-white/[0.05] px-4 py-3 align-middle text-ink-muted;
+    @apply border-b border-brand-500/10 px-4 py-3 align-middle text-ink-muted;
   }
 
   .data-table tbody tr {
-    @apply transition-[background-color] duration-150 hover:bg-white/[0.03];
+    @apply transition-[background-color] duration-150 hover:bg-brand-600/10;
   }
 
   .data-table tbody tr:last-child td {
     @apply border-b-0;
   }
 
-  /* ── Floating bulk action dock (Video 1) ──────────────────────────────── */
+  /* ── Floating bulk action dock ────────────────────────────────────────── */
   .floating-dock {
-    @apply fixed bottom-20 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/[0.14] bg-navy-800/95 px-2.5 py-2 shadow-float backdrop-blur-2xl animate-dock-up lg:bottom-6;
+    @apply fixed bottom-20 left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-1.5 rounded-full border border-brand-500/35 bg-navy-800/95 px-2.5 py-2 shadow-float animate-dock-up lg:bottom-6;
   }
 
   /* ── Loading ──────────────────────────────────────────────────────────── */
   .skeleton {
-    @apply relative overflow-hidden rounded-lg bg-white/[0.055];
+    @apply relative overflow-hidden  bg-brand-600/15;
   }
 
   .skeleton::after {
@@ -257,26 +248,26 @@
     position: absolute;
     inset: 0;
     transform: translateX(-100%);
-    background-image: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.065), transparent);
+    background-image: linear-gradient(90deg, transparent, rgba(96, 165, 250, 0.12), transparent);
     animation: skeleton-shimmer 1.5s ease-in-out infinite;
   }
 
   /* ── Overlays ─────────────────────────────────────────────────────────── */
   .modal-backdrop {
-    @apply fixed inset-0 z-50 flex items-end justify-center bg-navy-950/80 backdrop-blur-md animate-fade-in sm:items-center sm:p-6;
+    @apply fixed inset-0 z-50 flex items-end justify-center bg-navy-900/80 animate-fade-in sm:items-center sm:p-6;
   }
 
   .modal-panel {
-    @apply max-h-[92vh] w-full overflow-y-auto rounded-t-3xl border border-white/[0.12] bg-navy-800/95 shadow-float backdrop-blur-xl animate-scale-in sm:max-w-lg sm:rounded-2xl;
+    @apply max-h-[92vh] w-full overflow-y-auto border border-brand-500/30 bg-navy-800 shadow-float animate-scale-in sm:max-w-lg;
   }
 
   /* ── Keyboard hints ───────────────────────────────────────────────────── */
   .kbd {
-    @apply inline-flex h-5 min-w-[20px] items-center justify-center rounded-md border border-white/10 bg-white/[0.06] px-1.5 font-sans text-2xs font-medium text-ink-muted;
+    @apply inline-flex h-5 min-w-[20px] items-center justify-center rounded-full border border-brand-500/30 bg-brand-600/20 px-1.5 font-sharetech text-2xs text-brand-300;
   }
 
   .skip-link {
-    @apply fixed left-3 top-3 z-[100] -translate-y-20 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition-transform focus:translate-y-0;
+    @apply fixed left-3 top-3 z-[100] -translate-y-20 rounded-full bg-brand-600 px-4 py-2 font-sharetech text-sm text-white transition-transform focus:translate-y-0;
   }
 }
 

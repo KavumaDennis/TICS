@@ -98,7 +98,9 @@ export default function TravelerManagementPage() {
       }
     );
 
-    // Load travelers from travelerOperators
+    // Load travelers from travelerOperators (parallelized + stale-snapshot guarded)
+    let cancelled = false;
+    let snapshotSeq = 0;
     const travelerUnsub = onSnapshot(
       query(
         collection(db, 'travelerOperators'),
@@ -106,32 +108,36 @@ export default function TravelerManagementPage() {
         where('active', '==', true)
       ),
       async (snap) => {
-        const items: TravelerWithStatus[] = [];
+        const seq = ++snapshotSeq;
 
-        for (const docSnap of snap.docs) {
-          const data = docSnap.data();
-          const traveler: TravelerWithStatus = {
-            id: docSnap.id,
-            travelerId: data.travelerId || '',
-            tripId: data.tripId || '',
-            operatorId: data.operatorId || '',
-            operatorName: data.operatorName || '',
-            active: data.active || false,
-            travelerName: data.travelerName || data.travelerId?.slice(0, 8) || 'Unknown',
-            rideStatus: 'none',
-            online: false,
-          };
+        const items = await Promise.all(
+          snap.docs.map(async (docSnap) => {
+            const data = docSnap.data();
+            const traveler: TravelerWithStatus = {
+              id: docSnap.id,
+              travelerId: data.travelerId || '',
+              tripId: data.tripId || '',
+              operatorId: data.operatorId || '',
+              operatorName: data.operatorName || '',
+              active: data.active || false,
+              travelerName: data.travelerName || data.travelerId?.slice(0, 8) || 'Unknown',
+              rideStatus: 'none',
+              online: false,
+            };
 
-          // Fetch traveler's current assignment
-          try {
-            const assignQ = query(
-              collection(db, 'assignments'),
-              where('travelerId', '==', data.travelerId),
-              where('tripId', '==', data.tripId)
-            );
-            const assignSnap = await getDocs(assignQ);
-            if (!assignSnap.empty) {
-              const assign = assignSnap.docs[0];
+            const [assignResult, locResult] = await Promise.allSettled([
+              getDocs(
+                query(
+                  collection(db, 'assignments'),
+                  where('travelerId', '==', data.travelerId),
+                  where('tripId', '==', data.tripId)
+                )
+              ),
+              getDoc(doc(db, 'travelerLocations', data.travelerId)),
+            ]);
+
+            if (assignResult.status === 'fulfilled' && !assignResult.value.empty) {
+              const assign = assignResult.value.docs[0];
               const assignData = assign.data() as AssignmentDoc;
               traveler.assignmentId = assign.id;
               traveler.currentDriver = assignData.driverName;
@@ -146,34 +152,33 @@ export default function TravelerManagementPage() {
               traveler.currentLat = assignData.currentLat;
               traveler.currentLng = assignData.currentLng;
             }
-          } catch {}
 
-          // Check traveler location for online status
-          try {
-            const locDoc = await getDoc(doc(db, 'travelerLocations', data.travelerId));
-            if (locDoc.exists()) {
-              const locData = locDoc.data();
+            if (locResult.status === 'fulfilled' && locResult.value.exists()) {
+              const locData = locResult.value.data();
               traveler.currentLat = locData.lat;
               traveler.currentLng = locData.lng;
               const ts = locData.timestamp?.toMillis?.() || 0;
-              traveler.online = (Date.now() - ts) < 120000; // 2 min threshold
-              traveler.lastUpdate = new Date(ts).toLocaleTimeString();
+              traveler.online = ts > 0 && Date.now() - ts < 120000;
+              traveler.lastUpdate = ts > 0 ? new Date(ts).toLocaleTimeString() : undefined;
             }
-          } catch {}
 
-          items.push(traveler);
-        }
+            return traveler;
+          })
+        );
 
+        if (cancelled || seq !== snapshotSeq) return;
         setTravelers(items);
         setLoading(false);
       },
       (err) => {
+        if (cancelled) return;
         console.error('Error loading travelers:', err);
         setLoading(false);
       }
     );
 
     return () => {
+      cancelled = true;
       travelerUnsub();
       driversUnsub();
     };

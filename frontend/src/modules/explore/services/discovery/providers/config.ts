@@ -48,20 +48,28 @@ let loggedDisabled = false;
 let loggedOsmDisabled = false;
 
 /**
- * Google Places is OPT-IN. It resolves to false unless the developer
- * explicitly sets TICS_ENABLE_GOOGLE_PLACES=true AND a key exists.
- *
- * Default state: DISABLED — zero Google Places requests, zero REQUEST_DENIED
- * spam, and no share of the discovery timeout budget.
+ * Google Places (Tier 1 for local Around You / Near Me).
+ * Enabled when an API key exists and is not explicitly disabled via env flag.
+ * Protected in PlacesProvider by single-call Places API (New) FieldMask,
+ * 24-hour ~5km grid caching, daily request cap, and automatic 403/429 circuit
+ * breaker that falls back cleanly to OpenStreetMap → Firestore.
  */
 export function isGooglePlacesEnabled(): boolean {
   const flag = explicitFlag();
+  if (flag === false) {
+    if (!loggedDisabled) {
+      loggedDisabled = true;
+      console.log('[DestinationProviders] Google Places: DISABLED (explicit flag)');
+    }
+    return false;
+  }
+
   const key = process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY;
-  const enabled = flag === true && Boolean(key) && isGooglePlacesExploreEnabled();
+  const enabled = Boolean(key) && isGooglePlacesExploreEnabled();
 
   if (!enabled && !loggedDisabled) {
     loggedDisabled = true;
-    console.log('[DestinationProviders] Google Places: DISABLED');
+    console.log('[DestinationProviders] Google Places: DISABLED (no API key or disabled in config)');
     if (isExploreFirestoreMode()) {
       logExploreSourceConfig();
     }

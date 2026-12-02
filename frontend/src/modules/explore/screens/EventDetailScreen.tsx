@@ -188,15 +188,14 @@ export function EventDetailScreen({
   }
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1 bg-[#0a0b1e] p-1">
       <View
-        style={{ top: Math.max(insets.top, 8) }}
-        className="absolute left-2 right-2 z-10 flex-row justify-between items-center p-2 bg-[#0a0b1e]/75 border border-white/15 rounded-full"
+        className="absolute left-1 right-1 top-2 z-10 flex-row justify-between items-center p-2 bg-[#0a0b1e]/75 border border-white/5 rounded-full"
       >
         <TouchableOpacity
           onPress={onBack}
           accessibilityLabel="Go back"
-          className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/40 border border-white/20"
+          className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/70"
         >
           <Ionicons name="chevron-back" size={22} color="#F8FAFC" />
         </TouchableOpacity>
@@ -204,14 +203,14 @@ export function EventDetailScreen({
           <TouchableOpacity
             onPress={handleToggleSave}
             accessibilityLabel={saved ? 'Remove saved event' : 'Save event'}
-            className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/40 border border-white/20"
+            className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/70"
           >
             <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={20} color={saved ? '#22C55E' : '#F8FAFC'} />
           </TouchableOpacity>
           <TouchableOpacity
             onPress={handleShare}
             accessibilityLabel="Share event"
-            className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/40 border border-white/20"
+            className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/70"
           >
             <Ionicons name="share-social-outline" size={20} color="#F8FAFC" />
           </TouchableOpacity>
@@ -220,7 +219,8 @@ export function EventDetailScreen({
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingTop: Math.max(insets.top, 8), paddingHorizontal: 10, paddingBottom: 32 }}
+        contentContainerStyle={{ paddingTop: Math.max(insets.top, 8), paddingBottom: 32 }}
+        className='px-1'
       >
         <FallbackImage
           uri={event.images?.[0]?.url || null}
@@ -244,7 +244,7 @@ export function EventDetailScreen({
         {/* Date & Time */}
         <View className="mt-5">
           <SafeText className="text-base text-tics-text font-sharetech mb-2">Date & Schedule</SafeText>
-          <View className="bg-white/[0.05] border border-white/10 rounded-2xl p-4 gap-3">
+          <View className="bg-tics-amber/25 border border-tics-amber/15 rounded-2xl p-4 gap-3">
             <View className="flex-row items-center gap-3">
               <View className="w-9 h-9 rounded-full bg-tics-blue/15 justify-center items-center">
                 <Ionicons name="calendar-outline" size={18} color="#60A5FA" />
@@ -273,7 +273,7 @@ export function EventDetailScreen({
         {event.venue && (
           <View className="mt-5">
             <SafeText className="text-base text-tics-text font-sharetech mb-2">Venue</SafeText>
-            <View className="bg-white/[0.05] border border-white/10 rounded-2xl p-4">
+            <View className="bg-tics-amber/25 border border-tics-amber/15 rounded-2xl p-4">
               <View className="flex-row items-center gap-3">
                 <View className="w-9 h-9 rounded-full bg-tics-purple/20 justify-center items-center">
                   <Ionicons name="location-outline" size={18} color="#C4B5FD" />
@@ -287,7 +287,7 @@ export function EventDetailScreen({
               </View>
               {event.venue.coordinates && (
                 <TouchableOpacity
-                  className="mt-3 flex-row bg-tics-amber/30 border border-tics-amber/35 rounded-full py-3 justify-center items-center gap-2"
+                  className="mt-3 flex-row bg-tics-amber/30 border border-tics-amber/35 rounded-full py-4 justify-center items-center gap-2"
                   onPress={() => {
                     const { lat, lng } = event.venue!.coordinates;
                     Linking.openURL(`https://maps.google.com/?q=${lat},${lng}`).catch(() => undefined);
@@ -305,7 +305,7 @@ export function EventDetailScreen({
         {event.ticketUrl && (
           <View className="mt-5">
             <SafeText className="text-base text-tics-text font-sharetech mb-2">Tickets</SafeText>
-            <View className="bg-white/[0.05] border border-white/10 rounded-2xl p-4 flex-row justify-between items-center gap-3">
+            <View className="bg-tics-amber/25 border border-tics-amber/15 rounded-2xl p-4 flex-row justify-between items-center gap-3">
               <View className="flex-1">
                 <SafeText className="text-base font-sharetech text-tics-text">
                   {event.ticketPrice || 'Check official listing'}
@@ -317,7 +317,7 @@ export function EventDetailScreen({
                 ) : null}
               </View>
               <TouchableOpacity
-                className="bg-tics-green/25 border border-tics-green/40 rounded-full px-4 py-2.5 flex-row items-center gap-1.5"
+                className="border border-tics-green/70 rounded-full px-4 py-2.5 flex-row items-center gap-1.5"
                 onPress={() => Linking.openURL(event.ticketUrl!).catch(() => undefined)}
               >
                 <Ionicons name="ticket-outline" size={15} color="#22C55E" />
@@ -340,16 +340,13 @@ export function EventDetailScreen({
         )}
       </ScrollView>
 
-      <View
-        style={{ paddingBottom: Math.max(insets.bottom, 12) }}
-        className="px-3 pt-2 bg-[#0a0b1e] border-t border-white/10"
-      >
+      <View>
         <TouchableOpacity
-          className="bg-tics-amber/40 border border-tics-amber/45 rounded-full py-4 flex-row justify-center items-center gap-2 active:opacity-85"
+          className="bg-tics-amber/40 border border-tics-amber/45 rounded-full py-6 flex-row justify-center items-center gap-2 active:opacity-85"
           onPress={handleCoordinateJourney}
         >
           <Ionicons name="navigate-outline" size={19} color="#F8FAFC" />
-          <SafeText className="text-sm font-sharetech text-tics-text">Coordinate My Journey</SafeText>
+          <SafeText className="font-sharetech text-tics-text">Coordinate My Journey</SafeText>
         </TouchableOpacity>
       </View>
       {alertModal}

@@ -44,7 +44,6 @@ import type {
   Destination,
   Event,
   ExploreRecommendation,
-  JourneyFeedItem,
   NearbyItem,
   NearbySortOption,
   SearchResult,
@@ -558,57 +557,6 @@ async function getEventById(eventId: string): Promise<ServiceResponse<Event>> {
   }
 }
 
-/* ── Journey Feed Methods ───────────────────────────────────────────────────── */
-
-/**
- * Load journey feed items with pagination.
- */
-async function loadJourneyFeed(options?: {
-  cursor?: string;
-  pageSize?: number;
-}): Promise<PaginatedResponse<JourneyFeedItem>> {
-  const pageSize = options?.pageSize ?? PAGINATION.FEED_LIMIT;
-  try {
-    // Use simple query, sort client-side
-    const q = query(
-      firestoreCollection(FIRESTORE_COLLECTIONS.JOURNEY_FEED),
-      orderBy('__name__'),
-      limit(pageSize + 10)
-    );
-    const snap = await getDocs(q);
-
-    let items = snap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        ...data,
-        expiryDate: data.expiryDate?.toDate?.() ?? null,
-        createdAt: data.createdAt?.toDate?.() ?? new Date(),
-      } as JourneyFeedItem;
-    });
-
-    // Client-side sort by priority then createdAt
-    items.sort((a, b) => {
-      const p = (b.priority ?? 0) - (a.priority ?? 0);
-      if (p !== 0) return p;
-      return b.createdAt.getTime() - a.createdAt.getTime();
-    });
-
-    const hasMore = items.length > pageSize;
-    const sliced = items.slice(0, pageSize);
-
-    return {
-      data: sliced,
-      total: sliced.length,
-      hasMore,
-      lastCursor: hasMore ? sliced[sliced.length - 1]?.id ?? null : null,
-    };
-  } catch (err) {
-    console.error('[ExploreService] loadJourneyFeed error:', err);
-    return { data: [], total: 0, hasMore: false, lastCursor: null };
-  }
-}
-
 /* ── Recommendation Methods ─────────────────────────────────────────────────── */
 
 /**
@@ -969,9 +917,6 @@ export const ExploreService = {
   // Events
   loadEvents,
   getEventById,
-
-  // Journey Feed
-  loadJourneyFeed,
 
   // Recommendations
   loadRecommendations,

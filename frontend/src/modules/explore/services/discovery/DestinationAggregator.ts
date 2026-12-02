@@ -340,6 +340,7 @@ export function toNearbyItems(
       tags: [...(d.tags || []), ...(d.categories || [])],
       destinationId: d.id,
       isOpen: d.isOpen,
+      ...(d.metadata ? { metadata: d.metadata } : {}),
     } as NearbyItem;
   });
 }

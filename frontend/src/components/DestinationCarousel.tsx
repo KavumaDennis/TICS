@@ -189,7 +189,7 @@ export default function DestinationCarousel({ trip }: DestinationCarouselProps) 
         renderItem={renderItem}
         keyExtractor={(_, i) => `dest-${i}`}
         horizontal pagingEnabled showsHorizontalScrollIndicator={false}
-        snapToInterval={CAROUSEL_WIDTH} decelerationRate="fast" bounces={false}
+        snapToInterval={CAROUSEL_WIDTH} decelerationRate="fast" bounces overScrollMode="always"
         onViewableItemsChanged={onViewableItemsChanged}
         viewabilityConfig={viewabilityConfig}
         getItemLayout={(_, index) => ({ length: CAROUSEL_WIDTH, offset: CAROUSEL_WIDTH * index, index })}

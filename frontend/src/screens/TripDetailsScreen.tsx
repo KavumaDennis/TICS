@@ -129,7 +129,7 @@ function RegionalTripInfo({ trip, classification }: { trip: any; classification:
 function InternationalTripInfo({ trip, classification }: { trip: any; classification: any }) {
   const info = classification?.destinationCountryInfo;
   return (
-    <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-4xl" style={{ padding: 16, gap: 12 }}>
+    <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-3xl" style={{ padding: 16, gap: 12 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#3B82F6', fontSize: 12, letterSpacing: 0.8 }}>
           INTERNATIONAL TRAVEL
@@ -352,7 +352,7 @@ export default function TripDetailsScreen() {
           <Pressable onPress={handleEditTrip} accessibilityLabel="Edit trip" style={{ height: 42, width: 42 }} className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20">
             <Ionicons name="create-outline" size={17} color="#fff" />
           </Pressable>
-          <Pressable onPress={handleDeleteTrip} accessibilityLabel="Delete trip" style={{ height: 42, width: 42 }} className="items-center justify-center rounded-full bg-red-500/20 border border-red-400/30">
+          <Pressable onPress={handleDeleteTrip} accessibilityLabel="Delete trip" style={{ height: 42, width: 42 }} className="items-center justify-center rounded-full bg-red-500/40 border border-red-400/30">
             <Ionicons name="trash-outline" size={17} color="#FCA5A5" />
           </Pressable>
           {canMonitor && (
@@ -550,7 +550,7 @@ export default function TripDetailsScreen() {
                 {/* Coordinate Journey CTA — only for regional/international trips (last-mile coordination) */}
                 {!isLocal && (
                   <Pressable onPress={() => router.push(({ pathname: `/last-mile/${trip.id}` } as any))} className="active:opacity-90">
-                    <View className="rounded-4xl bg-tics-amber/25 border border-tics-amber/10" style={{ padding: 18 }}>
+                    <View className="rounded-3xl bg-tics-amber/25 border border-tics-amber/10" style={{ padding: 18 }}>
                       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', fontSize: 12, letterSpacing: 0.8, marginBottom: 12 }}>
                         COORDINATE JOURNEY
                       </SafeText>
@@ -577,7 +577,7 @@ export default function TripDetailsScreen() {
             {/* ═══ FLIGHTS / ROUTE TAB ═══ */}
             {tab === 'flights' && (
               <View style={{ gap: 12 }}>
-                <View style={{ padding: 18 }} className="rounded-4xl bg-tics-amber/25 border border-tics-amber/10">
+                <View style={{ padding: 18 }} className="rounded-3xl bg-tics-amber/25 border border-tics-amber/10">
                   <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: isCompletedOrCancelled ? '#64748B' : isLocal ? '#22C55E' : '#60A5FA', fontSize: 12, letterSpacing: 0.8, marginBottom: 12 }}>
                     {isLocal ? 'ROUTE DETAILS' : isCompletedOrCancelled ? 'FLIGHT SUMMARY' : 'LIVE FLIGHT DATA'}
                   </SafeText>
@@ -641,7 +641,7 @@ export default function TripDetailsScreen() {
             {/* ═══ CONNECTIONS TAB ═══ */}
             {tab === 'connections' && (
               <View style={{ gap: 12 }}>
-                <View className="rounded-4xl bg-tics-amber/25 border border-tics-amber/10" style={{ padding: 18 }}>
+                <View className="rounded-3xl bg-tics-amber/25 border border-tics-amber/10" style={{ padding: 18 }}>
                   <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: isCompletedOrCancelled ? '#64748B' : '#A78BFA', fontSize: 12, letterSpacing: 0.8, marginBottom: 12 }}>ROUTE</SafeText>
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                     <View>

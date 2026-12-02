@@ -1,18 +1,28 @@
 /**
  * AIHubTab — draggable side-mounted handle that opens the AI Hub bottom sheet.
- *
- * - Tap to toggle the AI Hub bottom sheet
- * - Drag/swipe vertically along the right edge of the screen
- * - Swipe up to open, swipe down to close
- * - Movable anywhere along the right side, constrained within screen bounds
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Upgraded from JS-thread PanResponder + layout-animating RNAnimated (`top`)
+ * to 60/120fps native UI-thread `Gesture.Pan()` + Reanimated `translateY` with
+ * hyperbolic rubber-band edge resistance (Principle 4) and crisp haptics.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
-import React, { useRef } from 'react';
-import { Pressable, View, PanResponder, Dimensions, Animated as RNAnimated } from 'react-native';
+
+import React from 'react';
+import { View, useWindowDimensions } from 'react-native';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 
 import { useAIHubStore } from '@/src/store/aiHubStore';
+import { haptics } from '@/src/motion/haptics';
+import { SPRING_RUBBER, SPRING_SNAPPY, rubberBandClamp } from '@/src/motion/tokens';
 
-const HANDLE_HEIGHT = 52;
-const HANDLE_WIDTH = 34;
+const HANDLE_HEIGHT = 54;
+const HANDLE_WIDTH = 44; // Fitts's Law: ≥44pt hit width along screen edge
 const VISIBLE_STRIP_WIDTH = 16;
 const MARGIN_TOP = 80;
 const MARGIN_BOTTOM = 120;
@@ -20,98 +30,118 @@ const MARGIN_BOTTOM = 120;
 export default function AIHubTab() {
   const toggle = useAIHubStore((s) => s.toggle);
   const setOpen = useAIHubStore((s) => s.setOpen);
+  const { height: screenHeight } = useWindowDimensions();
 
-  const screenHeight = Dimensions.get('window').height;
+  const minY = MARGIN_TOP;
+  const maxY = Math.max(minY + 40, screenHeight - HANDLE_HEIGHT - MARGIN_BOTTOM);
 
-  // The absolute top position (0 = top edge of screen, max = bottom safe limit)
-  const absoluteTop = useRef(new RNAnimated.Value(screenHeight * 0.4)).current;
-  const currentOffset = useRef(0);
+  const translateY = useSharedValue(screenHeight * 0.4);
+  const startY = useSharedValue(screenHeight * 0.4);
+  const activeScale = useSharedValue(1);
 
-  const minTop = MARGIN_TOP;
-  const maxTop = screenHeight - HANDLE_HEIGHT - MARGIN_BOTTOM;
+  const triggerOpen = (next: boolean) => {
+    const isOpen = useAIHubStore.getState().open;
+    if (next !== isOpen) {
+      haptics.medium();
+      setOpen(next);
+    }
+  };
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_, gesture) =>
-        Math.abs(gesture.dx) < 10 && Math.abs(gesture.dy) > 5,
-      onPanResponderGrant: () => {
-        currentOffset.current = (absoluteTop as any)._value || screenHeight * 0.4;
-      },
-      onPanResponderMove: (_, gesture) => {
-        const newY = Math.min(maxTop, Math.max(minTop, currentOffset.current + gesture.dy));
-        absoluteTop.setValue(newY);
-      },
-      onPanResponderRelease: (_, gesture) => {
-        const velocity = gesture.vy;
-        const distance = gesture.dy;
+  const triggerToggle = () => {
+    haptics.light();
+    toggle();
+  };
 
-        // Detect swipe
-        const isOpen = useAIHubStore.getState().open;
-        if (distance < -60 || velocity < -0.4) {
-          // Swipe up = open
-          if (!isOpen) setOpen(true);
-        } else if (distance > 60 || velocity > 0.4) {
-          // Swipe down = close
-          if (isOpen) setOpen(false);
-        }
+  const tapGesture = Gesture.Tap().onEnd(() => {
+    runOnJS(triggerToggle)();
+  });
 
-        // Clamp to valid range
-        const currentY = (absoluteTop as any)._value || screenHeight * 0.4;
-        const clampedY = Math.min(maxTop, Math.max(minTop, currentY));
-        RNAnimated.spring(absoluteTop, {
-          toValue: clampedY,
-          useNativeDriver: false,
-          friction: 8,
-          tension: 40,
-        }).start();
-      },
+  const panGesture = Gesture.Pan()
+    .activeOffsetY([-6, 6])
+    .onBegin(() => {
+      startY.value = translateY.value;
+      activeScale.value = withSpring(1.08, SPRING_SNAPPY);
     })
-  ).current;
+    .onUpdate((e) => {
+      const raw = startY.value + e.translationY;
+      if (raw < minY) {
+        // Rubber band past top edge
+        translateY.value = minY + rubberBandClamp(raw - minY, 70, 0.45);
+      } else if (raw > maxY) {
+        // Rubber band past bottom edge
+        translateY.value = maxY + rubberBandClamp(raw - maxY, 70, 0.45);
+      } else {
+        translateY.value = raw;
+      }
+    })
+    .onEnd((e) => {
+      activeScale.value = withSpring(1, SPRING_SNAPPY);
+
+      if (e.translationY < -60 || e.velocityY < -420) {
+        runOnJS(triggerOpen)(true);
+      } else if (e.translationY > 60 || e.velocityY > 420) {
+        runOnJS(triggerOpen)(false);
+      }
+
+      const clamped = Math.min(maxY, Math.max(minY, translateY.value));
+      translateY.value = withSpring(clamped, SPRING_RUBBER);
+    })
+    .onFinalize(() => {
+      activeScale.value = withSpring(1, SPRING_SNAPPY);
+    });
+
+  const composed = Gesture.Exclusive(panGesture, tapGesture);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: translateY.value }, { scaleY: activeScale.value }],
+  }));
 
   return (
-    <RNAnimated.View
-      style={{
-        position: 'absolute',
-        right: 0,
-        top: absoluteTop,
-        width: HANDLE_WIDTH,
-        height: HANDLE_HEIGHT,
-        zIndex: 999,
-        alignItems: 'flex-end',
-        justifyContent: 'center',
-      }}
-      {...panResponder.panHandlers}
-    >
-      {/* Visible slim strip — tap also toggles */}
-      <Pressable
-        onPress={toggle}
-        hitSlop={{ top: 10, bottom: 10, left: 10, right: 0 }}
-        style={{
-          width: VISIBLE_STRIP_WIDTH,
-          height: HANDLE_HEIGHT,
-          borderTopLeftRadius: 12,
-          borderBottomLeftRadius: 12,
-          backgroundColor: '#3B82F6',
-          alignItems: 'center',
-          justifyContent: 'center',
-          shadowColor: '#3B82F6',
-          shadowOffset: { width: 0, height: 2 },
-          shadowOpacity: 0.3,
-          shadowRadius: 6,
-          elevation: 6,
-        }}
+    <GestureDetector gesture={composed}>
+      <Animated.View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel="Open TICS AI Hub"
+        style={[
+          {
+            position: 'absolute',
+            right: 0,
+            top: 0,
+            width: HANDLE_WIDTH,
+            height: HANDLE_HEIGHT,
+            zIndex: 999,
+            alignItems: 'flex-end',
+            justifyContent: 'center',
+          },
+          animatedStyle,
+        ]}
       >
-        {/* Small white indicator dot */}
         <View
           style={{
-            width: 3,
-            height: 15,
-            borderRadius: 1.5,
-            backgroundColor: 'rgba(255,255,255,0.8)',
+            width: VISIBLE_STRIP_WIDTH,
+            height: HANDLE_HEIGHT,
+            borderTopLeftRadius: 12,
+            borderBottomLeftRadius: 12,
+            backgroundColor: '#3B82F6',
+            alignItems: 'center',
+            justifyContent: 'center',
+            shadowColor: '#3B82F6',
+            shadowOffset: { width: 0, height: 2 },
+            shadowOpacity: 0.35,
+            shadowRadius: 6,
+            elevation: 6,
           }}
-        />
-      </Pressable>
-    </RNAnimated.View>
+        >
+          <View
+            style={{
+              width: 3,
+              height: 16,
+              borderRadius: 1.5,
+              backgroundColor: 'rgba(255,255,255,0.85)',
+            }}
+          />
+        </View>
+      </Animated.View>
+    </GestureDetector>
   );
 }

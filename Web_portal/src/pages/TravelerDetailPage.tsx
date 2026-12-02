@@ -202,7 +202,7 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
 
   return (
     <div>
-      <div className="relative overflow-hidden rounded-2xl border border-white/10">
+      <div className="relative overflow-hidden  border border-white/10">
         <div ref={mapContainerRef} className="z-0 h-[320px] w-full" />
         <div className="absolute bottom-3 left-3 z-[1000] rounded-full border border-white/10 bg-navy-900/85 px-3 py-1.5 backdrop-blur">
           <span className="flex items-center gap-1.5 font-display text-[10px] uppercase tracking-[0.14em] text-ink">
@@ -220,7 +220,7 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
       </div>
       <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {hasLocation && (
-          <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.06] bg-navy-800/60 p-3">
+          <div className="flex items-center gap-2.5  border border-white/[0.06] bg-navy-800/60 p-3">
             <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-brand-500 animate-pulse-dot" />
             <div className="min-w-0">
               <span className="micro-label block">Current</span>
@@ -231,7 +231,7 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
           </div>
         )}
         {hasDest && (
-          <div className="flex items-center gap-2.5 rounded-2xl border border-white/[0.06] bg-navy-800/60 p-3">
+          <div className="flex items-center gap-2.5  border border-white/[0.06] bg-navy-800/60 p-3">
             <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent-500" />
             <div className="min-w-0">
               <span className="micro-label block">Destination</span>
@@ -387,7 +387,7 @@ export default function TravelerDetailPage() {
           <Skeleton className="h-8 w-72 max-w-full" />
           <Skeleton className="h-4 w-96 max-w-full" />
         </div>
-        <div className="grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-white/[0.07] bg-navy-700 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-px overflow-hidden  border border-white/[0.07] bg-navy-700 sm:grid-cols-2 xl:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="space-y-2 bg-navy-700 p-5">
               <Skeleton className="h-2.5 w-16" />
@@ -405,8 +405,8 @@ export default function TravelerDetailPage() {
           {[0, 1].map((i) => (
             <div key={i} className="card space-y-3">
               <Skeleton className="h-4 w-32" />
-              <Skeleton className="h-16 w-full rounded-xl" />
-              <Skeleton className="h-16 w-full rounded-xl" />
+              <Skeleton className="h-16 w-full " />
+              <Skeleton className="h-16 w-full " />
             </div>
           ))}
         </div>
@@ -492,7 +492,7 @@ export default function TravelerDetailPage() {
       {/* Journey strip */}
       <div className="panel grid grid-cols-1 gap-px overflow-hidden !p-0 sm:grid-cols-2 xl:grid-cols-4">
         <div className="flex items-start gap-3 bg-navy-700/40 p-5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-brand-500/25 bg-brand-500/10 text-brand-300">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center  border border-brand-500/25 bg-brand-500/10 text-brand-300">
             <Plane className="h-4 w-4" />
           </span>
           <div className="min-w-0">
@@ -502,7 +502,7 @@ export default function TravelerDetailPage() {
           </div>
         </div>
         <div className="flex items-start gap-3 bg-navy-700/40 p-5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-warning-500/25 bg-warning-500/10 text-warning-400">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center  border border-warning-500/25 bg-warning-500/10 text-warning-400">
             <Clock className="h-4 w-4" />
           </span>
           <div className="min-w-0">
@@ -512,7 +512,7 @@ export default function TravelerDetailPage() {
           </div>
         </div>
         <div className="flex items-start gap-3 bg-navy-700/40 p-5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-accent-500/25 bg-accent-500/10 text-accent-400">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center  border border-accent-500/25 bg-accent-500/10 text-accent-400">
             <Hotel className="h-4 w-4" />
           </span>
           <div className="min-w-0">
@@ -522,7 +522,7 @@ export default function TravelerDetailPage() {
           </div>
         </div>
         <div className="flex items-start gap-3 bg-navy-700/40 p-5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-success-500/25 bg-success-500/10 text-success-400">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center  border border-success-500/25 bg-success-500/10 text-success-400">
             <Car className="h-4 w-4" />
           </span>
           <div className="min-w-0">
@@ -534,7 +534,7 @@ export default function TravelerDetailPage() {
       </div>
 
       {/* Tabs */}
-      <div className="inline-flex max-w-full flex-nowrap gap-1 overflow-x-auto rounded-full border border-white/[0.07] bg-navy-800/60 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="inline-flex max-w-full flex-nowrap gap-1 overflow-x-auto border border-white/[0.07] bg-navy-800/60 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {tabs.map(tab => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.key;
@@ -543,7 +543,7 @@ export default function TravelerDetailPage() {
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
               aria-pressed={isActive}
-              className={`flex shrink-0 items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-all ${
+              className={`flex shrink-0 items-center gap-2 px-4 py-2 text-sm font-medium transition-all ${
                 isActive ? 'bg-brand-500/15 text-brand-300 ring-1 ring-inset ring-brand-500/40' : 'text-ink-muted hover:text-ink'
               }`}
             >
@@ -588,15 +588,15 @@ export default function TravelerDetailPage() {
             <div className="panel">
               <SectionHeader title="Trip details" />
               <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4">
+                <div className=" border border-white/[0.06] bg-navy-800/50 p-4">
                   <dt className="micro-label">Departure</dt>
                   <dd className="mt-1.5 text-sm font-medium text-ink">{formatDateTime(trip.departureTime)}</dd>
                 </div>
-                <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4">
+                <div className=" border border-white/[0.06] bg-navy-800/50 p-4">
                   <dt className="micro-label">Arrival</dt>
                   <dd className="mt-1.5 text-sm font-medium text-ink">{formatDateTime(trip.arrivalTime)}</dd>
                 </div>
-                <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4 sm:col-span-2">
+                <div className=" border border-white/[0.06] bg-navy-800/50 p-4 sm:col-span-2">
                   <dt className="micro-label">Route</dt>
                   <dd className="mt-1.5 flex items-center gap-2 text-sm font-medium text-ink">
                     <MapPin className="h-3.5 w-3.5 text-ink-subtle" />
@@ -604,7 +604,7 @@ export default function TravelerDetailPage() {
                   </dd>
                 </div>
                 {trip.hotels && trip.hotels.length > 0 && (
-                  <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4 sm:col-span-2">
+                  <div className=" border border-white/[0.06] bg-navy-800/50 p-4 sm:col-span-2">
                     <dt className="micro-label">Hotel</dt>
                     <dd className="mt-1.5 flex items-center gap-2 text-sm font-medium text-ink">
                       <Hotel className="h-3.5 w-3.5 text-ink-subtle" /> {trip.hotels[0].name || 'Not provided'}
@@ -630,7 +630,7 @@ export default function TravelerDetailPage() {
               />
               {actAssign ? (
                 <div className="space-y-3">
-                  <div className="flex items-center gap-3 rounded-2xl border border-brand-500/20 bg-brand-500/[0.07] p-4">
+                  <div className="flex items-center gap-3  border border-brand-500/20 bg-brand-500/[0.07] p-4">
                     <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-navy-800 text-brand-300">
                       <User className="h-5 w-5" />
                     </span>
@@ -659,7 +659,7 @@ export default function TravelerDetailPage() {
                       <Navigation className="h-3.5 w-3.5" /> Operations
                     </Link>
                   </div>
-                  <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4">
+                  <div className=" border border-white/[0.06] bg-navy-800/50 p-4">
                     <p className="micro-label">Pickup ETA</p>
                     <p className="mt-1.5 text-sm font-medium text-ink">{actAssign.eta ? formatDateTime(actAssign.eta) : 'Not set'}</p>
                     {actAssign.notes && <p className="mt-2 text-xs text-ink-muted">{actAssign.notes}</p>}
@@ -681,7 +681,7 @@ export default function TravelerDetailPage() {
               />
               <div className="space-y-2.5">
                 {alerts.map((a) => (
-                  <div key={a.id} className="flex items-start gap-3 rounded-2xl border border-danger-500/15 bg-danger-500/[0.06] p-4">
+                  <div key={a.id} className="flex items-start gap-3  border border-danger-500/15 bg-danger-500/[0.06] p-4">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger-400" />
                     <div className="min-w-0">
                       <p className="text-sm text-ink">{a.explanation}</p>
@@ -715,11 +715,11 @@ export default function TravelerDetailPage() {
               <span className="text-xs text-ink-subtle">Review before acting — not a confirmed booking.</span>
             </div>
             {aiSummary ? (
-              <div className="rounded-2xl border border-white/[0.06] bg-navy-800/60 p-4">
+              <div className=" border border-white/[0.06] bg-navy-800/60 p-4">
                 <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-ink-muted">{aiSummary}</pre>
               </div>
             ) : (
-              <p className="rounded-2xl border border-dashed border-white/10 bg-navy-800/30 px-4 py-6 text-center text-sm text-ink-subtle">
+              <p className=" border border-dashed border-white/10 bg-navy-800/30 px-4 py-6 text-center text-sm text-ink-subtle">
                 Select “Ask AI” for a summary of alerts, rides, and timeline activity.
               </p>
             )}
@@ -756,7 +756,7 @@ export default function TravelerDetailPage() {
           ) : (
             <div className="space-y-2.5">
               {rides.map((ride) => (
-                <div key={ride.id} className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4">
+                <div key={ride.id} className=" border border-white/[0.06] bg-navy-800/50 p-4">
                   <div className="flex items-start gap-3">
                     <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-brand-400" />
                     <div className="min-w-0 flex-1">
@@ -810,7 +810,7 @@ export default function TravelerDetailPage() {
                   return (
                     <div key={entry.id} className="relative pl-10">
                       <span className={`absolute left-2.5 top-3 h-3 w-3 rounded-full border-2 border-navy-900 ${tone}`} />
-                      <div className="rounded-2xl border border-white/[0.06] bg-navy-800/50 p-4">
+                      <div className=" border border-white/[0.06] bg-navy-800/50 p-4">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="text-sm font-medium text-ink">{entry.title}</p>
                           {entry.timestamp && (
@@ -846,7 +846,7 @@ export default function TravelerDetailPage() {
           />
           <div className="space-y-2.5">
             {recommendations.map((r) => (
-              <div key={r.id} className="rounded-2xl border border-accent-500/15 bg-accent-500/[0.06] p-4">
+              <div key={r.id} className=" border border-accent-500/15 bg-accent-500/[0.06] p-4">
                 <p className="text-sm font-medium text-ink">{r.title}</p>
                 <p className="mt-1 text-xs leading-relaxed text-ink-muted">{r.message}</p>
               </div>

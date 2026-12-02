@@ -17,7 +17,8 @@ export default function TabsLayout() {
       tabBar={() => <PersistentTabBar />}
       screenOptions={{
         headerShown: false,
-        animation: "fade",
+        // Frequency of Use: instant 0ms tab switching with zero decorative lag
+        animation: "none",
       }}
     >
       <Tabs.Screen

@@ -596,7 +596,7 @@ export default function DashboardPage() {
                   Open map
                 </Link>
               </div>
-              <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.06]">
+              <dl className="grid grid-cols-2 gap-px overflow-hidden border border-white/[0.06] bg-white/[0.06]">
                 {metrics.map(({ label, numericValue, suffix, display, icon: Icon }) => (
                   <div key={label} className="bg-navy-700/95 px-3 py-3 transition-colors hover:bg-navy-600/40">
                     <dt className="flex items-center gap-1.5 text-2xs text-ink-subtle">
@@ -648,13 +648,13 @@ export default function DashboardPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              <div className="rounded-xl border border-white/[0.06] bg-navy-900/50 p-2.5">
+              <div className=" border border-white/[0.06] bg-navy-900/50 p-2.5">
                 <p className="micro-label">Conversion</p>
                 <p className="mt-1 font-data text-base text-ink">
                   {demandInsights.conversionRate != null ? `${demandInsights.conversionRate}%` : '—'}
                 </p>
               </div>
-              <div className="rounded-xl border border-white/[0.06] bg-navy-900/50 p-2.5">
+              <div className=" border border-white/[0.06] bg-navy-900/50 p-2.5">
                 <p className="micro-label">Median reply</p>
                 <p className="mt-1 font-data text-base text-ink">
                   {demandInsights.avgResponseMinutes != null ? `${demandInsights.avgResponseMinutes}m` : '—'}
@@ -669,7 +669,7 @@ export default function DashboardPage() {
                   {demandInsights.topServices.map((svc) => (
                     <span
                       key={svc.key}
-                      className="rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-ink-muted"
+                      className=" border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-ink-muted"
                     >
                       {svc.label} · {svc.count}
                     </span>
@@ -681,7 +681,7 @@ export default function DashboardPage() {
             {demandInsights.recommendations.length > 0 && (
               <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-3">
                 {demandInsights.recommendations.map((rec) => (
-                  <div key={rec.id} className="rounded-xl border border-white/[0.06] bg-navy-900/40 p-2.5">
+                  <div key={rec.id} className=" border border-white/[0.06] bg-navy-900/40 p-2.5">
                     <p className="text-xs font-medium text-ink">{rec.title}</p>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-ink-subtle">{rec.detail}</p>
                     <Link

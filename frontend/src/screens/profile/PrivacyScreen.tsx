@@ -1,10 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Alert, Pressable, ScrollView, Switch, View } from 'react-native';
+import { Pressable, ScrollView, Switch, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 
 import Card from '@/src/components/Card';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { toast } from '@/src/components/ui/ToastProvider';
+import { haptics } from '@/src/motion/haptics';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useLocationSharingStore } from '@/src/store/locationSharingStore';
 import { requestLocationPermission } from '@/src/services/LocationService';
@@ -21,32 +23,49 @@ export default function PrivacyScreen() {
 
   async function handleToggle(next: boolean) {
     if (busy) return;
+    haptics.selection();
 
     if (next) {
       if (!uid) return;
       setBusy(true);
-      const granted = await requestLocationPermission();
-      if (granted) {
-        await setSharingEnabled(uid, true);
+      try {
+        const granted = await requestLocationPermission();
+        if (granted) {
+          await setSharingEnabled(uid, true);
+          toast.success('Live location sharing enabled');
+        } else {
+          toast.warning('Location permission is required to share live position.');
+        }
+      } catch {
+        toast.error('Could not enable live location sharing.');
+      } finally {
+        setBusy(false);
       }
-      setBusy(false);
       return;
     }
 
     if (uid) {
-      await setSharingEnabled(uid, false);
-      await revokeLocationSharing(uid);
+      setBusy(true);
+      try {
+        await setSharingEnabled(uid, false);
+        await revokeLocationSharing(uid);
+        toast.info('Live location off — shared position removed.');
+      } catch {
+        await setSharingEnabled(uid, true);
+        toast.error('Could not revoke live location. Restored.');
+      } finally {
+        setBusy(false);
+      }
     }
-    Alert.alert(
-      'Live location off',
-      'Your shared position has been removed. You can turn it back on any time.',
-    );
   }
 
   return (
-    <View className="flex-1 px-2 pt-10">
-      <View className="flex-row items-center gap-3 mt-2">
-        <Pressable onPress={() => router.back()} className="h-11 w-11 items-center justify-center rounded-xl border border-[#96C7B3]/50 bg-white/[0.05]">
+    <View className="flex-1 p-1">
+      <View className="p-2 flex-row items-center gap-2.5 bg-tics-amber/25 border border-tics-amber/15 rounded-full mt-2">
+        <Pressable
+          onPress={() => router.back()}
+          style={{ height: 44, width: 44 }}
+          className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/25 active:opacity-80">
           <Ionicons name="chevron-back" size={22} color="#f8fafc" />
         </Pressable>
         <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[17px] text-white">Privacy & data</SafeText>

@@ -115,7 +115,7 @@ export default function OperatorMatchingScreen() {
 
   if (loading) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e', }}>
+      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <ActivityIndicator size={32} color="#3B82F6" />
@@ -127,14 +127,14 @@ export default function OperatorMatchingScreen() {
 
   if (error) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e', }}>
+      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <Ionicons name="alert-circle" size={48} color="#EF4444" style={{ marginBottom: 16 }} />
           <SafeText style={{ color: '#F8FAFC', fontSize: 16, textAlign: 'center', marginBottom: 16 }}>
             {error}
           </SafeText>
-          <Pressable onPress={handleRetry} className="rounded-full p-4" style={{ backgroundColor: 'rgba(59,130,246,0.15)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.2)' }}>
+          <Pressable onPress={handleRetry} className="rounded-full p-4" style={{ backgroundColor: 'rgba(59,130,246,0.15)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.35)' }}>
             <Ionicons name="refresh" size={20} color="#3B82F6" style={{ marginRight: 8 }} />
             <SafeText style={{ color: '#3B82F6', fontSize: 14 }}>Try Again</SafeText>
           </Pressable>
@@ -183,11 +183,11 @@ export default function OperatorMatchingScreen() {
   }
 
   return (
-    <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e', }}>
+    <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
       <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
       {(activeCountryLabel || activeServiceLabels.length > 0) && (
         <View
-          className="mx-2 mb-3 rounded-2xl border border-tics-amber/20 bg-tics-amber/15 px-3.5 py-2.5 flex-row items-center gap-2"
+          className="mx-1 mt-3 mb-2 rounded-2xl border border-tics-amber/30 bg-tics-amber/15 px-3.5 py-2.5 flex-row items-center gap-2"
         >
           <Ionicons name="funnel-outline" size={14} color="#60A5FA" />
           <SafeText className="font-sharetech flex-1" style={{ color: '#cbd5e1', fontSize: 11 }} numberOfLines={2}>
@@ -198,9 +198,10 @@ export default function OperatorMatchingScreen() {
         </View>
       )}
       <FlatList
+        style={{ flex: 1 }}
         data={orderedResults}
         keyExtractor={(item) => item.operator.id}
-        contentContainerStyle={{ paddingBottom: 130 }}
+        contentContainerStyle={{ paddingTop: 8, paddingBottom: 24 }}
         renderItem={({ item }) => (
           <OperatorCard
             item={item}
@@ -245,11 +246,11 @@ function OperatorCard({
     <View style={{
       marginBottom: 14,
       overflow: 'hidden',
-      borderWidth: selected ? 1 : 0,
-      borderColor: selected ? 'rgba(34,197,94,0.5)' : 'transparent',
+      borderWidth: 1,
+      borderColor: selected ? 'rgba(34,197,94,0.5)' : 'rgba(59,130,246,0.32)',
       backgroundColor: selected ? 'rgba(34,197,94,0.08)' : undefined,
     }}
-    className='rounded-3xl bg-tics-amber/20 border border-tics-amber/10'
+    className='rounded-3xl bg-tics-amber/20'
     >
       <View style={{ flexDirection: 'row', padding: 14, alignItems: 'center' }}>
         {avatar ? (
@@ -398,9 +399,9 @@ function OperatorCard({
             onPress={() => onViewDetails(op.id)}
             style={{
               flex: 1,
-              backgroundColor: 'rgba(255,255,255,0.04)',
+              backgroundColor: 'rgba(255,255,255,0.05)',
               borderWidth: 1,
-              borderColor: 'rgba(255,255,255,0.1)',
+              borderColor: 'rgba(59,130,246,0.35)',
               alignItems: 'center',
             }}
             className='rounded-full p-4 font-sharetech'

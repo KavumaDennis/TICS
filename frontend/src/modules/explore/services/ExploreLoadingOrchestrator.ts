@@ -36,7 +36,6 @@ const SECTION_CONFIGS: Record<ExploreSectionKey, SectionConfig> = {
   nearby:          { key: 'nearby',          priority: 2, ttl: 300_000,   lazy: false, pageSize: 10 },  // 5min
   events:          { key: 'events',          priority: 2, ttl: 1_800_000, lazy: true,  pageSize: 10 },  // 30min
   aiRecommendations: { key: 'aiRecommendations', priority: 2, ttl: 600_000, lazy: true, pageSize: 5 },  // 10min
-  journeyFeed:     { key: 'journeyFeed',     priority: 3, ttl: 600_000,   lazy: true,  pageSize: 10 },  // 10min
   weekendEscapes:  { key: 'weekendEscapes',  priority: 3, ttl: 1_800_000, lazy: true,  pageSize: 5 },   // 30min
   analytics:       { key: 'analytics',       priority: 3, ttl: 300_000,   lazy: true,  pageSize: 0 },
 };
@@ -60,7 +59,6 @@ function getInitialLoadingState(): ExploreLoadingState {
     nearby: createSectionMetadata(SECTION_CONFIGS.nearby),
     events: createSectionMetadata(SECTION_CONFIGS.events),
     aiRecommendations: createSectionMetadata(SECTION_CONFIGS.aiRecommendations),
-    journeyFeed: createSectionMetadata(SECTION_CONFIGS.journeyFeed),
     weekendEscapes: createSectionMetadata(SECTION_CONFIGS.weekendEscapes),
     analytics: createSectionMetadata(SECTION_CONFIGS.analytics),
   };
@@ -260,9 +258,6 @@ export class ExploreLoadingOrchestrator {
           break;
         case 'aiRecommendations':
           data = userId ? await ExploreEngine.loadRecommendations(userId) : [];
-          break;
-        case 'journeyFeed':
-          data = await ExploreEngine.loadJourneyFeed({ pageSize: 10 });
           break;
         case 'weekendEscapes':
           data = location

@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 import { saveItem as callSaveItem, unsaveItem as callUnsaveItem } from '@/src/firebase/callables';
+import { toast } from '@/src/components/ui/ToastProvider';
 
 export type SavedItem = {
   savedId: string;
@@ -123,26 +124,50 @@ export const useSaveStore = create<SaveState>((set, get) => ({
   },
 
   save: async ({ itemId, itemType, tripId, data }) => {
+    const previousItems = get().items;
+    const alreadyExists = previousItems.some((i) => i.itemId === itemId);
+
+    // Doherty Threshold (<100ms): optimistic local insertion immediately on tap
+    if (!alreadyExists) {
+      const optimisticItem: SavedItem = {
+        savedId: `optimistic_${itemId}_${Date.now()}`,
+        uid: listenerUid ?? '',
+        itemId,
+        itemType,
+        tripId,
+        data,
+        tags: [],
+        savedAt: new Date(),
+      };
+      set({ items: [optimisticItem, ...previousItems], error: null });
+    }
+
     try {
       await callSaveItem({ itemId, itemType, tripId, data });
-      // Firestore listener will update the list automatically
+      // Firestore listener will reconcile the server document automatically
     } catch (e: any) {
-      set({ error: e?.message ?? 'Failed to save item.' });
+      // Clean rollback to exact prior snapshot + subtle error toast
+      const msg = e?.message ?? 'Could not save item. Please try again.';
+      set({ items: previousItems, error: msg });
+      toast.error(msg);
       throw e;
     }
   },
 
   unsave: async (itemId) => {
+    const previousItems = get().items;
+    // Optimistic removal from local state
+    set({
+      items: previousItems.filter((i) => i.itemId !== itemId),
+      error: null,
+    });
     try {
-      // Optimistic removal from local state
-      set((state) => ({
-        items: state.items.filter((i) => i.itemId !== itemId),
-      }));
       await callUnsaveItem({ itemId });
     } catch (e: any) {
-      // Revert on failure — restart listener to get actual state
-      set({ error: e?.message ?? 'Failed to unsave item.' });
-      if (listenerUid) get().startListener(listenerUid);
+      // Exact snapshot rollback (no listener teardown) + subtle error toast
+      const msg = e?.message ?? 'Could not remove saved item. Restored.';
+      set({ items: previousItems, error: msg });
+      toast.error(msg);
       throw e;
     }
   },

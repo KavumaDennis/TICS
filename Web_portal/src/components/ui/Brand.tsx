@@ -16,14 +16,14 @@ export default function Brand({ to = '/dashboard', compact = false, markOnly = f
         markOnly ? 'justify-center p-0.5' : 'p-1'
       }`}
     >
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-brand-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-brand-400/35 bg-brand-600">
         <Shield className="h-[18px] w-[18px] text-white" />
       </span>
       {!markOnly && (
         <span className="min-w-0">
-          <span className="block text-[17px] font-semibold leading-none tracking-tight text-ink">TICS</span>
+          <span className="block font-sharetech text-[18px] leading-none tracking-[0.04em] text-ink">TICS</span>
           {!compact && (
-            <span className="mt-1 block text-[10px] font-medium uppercase tracking-[0.14em] text-ink-subtle">
+            <span className="mt-1 block font-sharetech text-[10px] uppercase tracking-[0.16em] text-brand-300/80">
               Operator Console
             </span>
           )}

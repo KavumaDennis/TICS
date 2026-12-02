@@ -19,10 +19,19 @@ import {
   FlatList,
   Linking,
   Share,
+  Text,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, {
+  interpolate,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useDestinationDetail } from '@/src/modules/explore/hooks/useDestinationDetail';
 import { useExploreAnalytics } from '@/src/modules/explore/hooks/useExploreAnalytics';
 import { ExploreScreenSkeleton } from '@/src/modules/explore/components/LoadingSkeleton';
@@ -34,8 +43,10 @@ import {
 } from '@/src/modules/explore/utils';
 import type { Destination } from '@/src/modules/explore/types';
 import { useAlertModal } from '@/src/components/AlertModal';
-import { SafeText } from '@/src/components/responsive/SafeText';
 import { ScreenHeader, StateView, StatusBadge } from '@/src/components/ui/TicsPrimitives';
+import { MorphIcon } from '@/src/components/ui/MorphIcon';
+import { heroOriginStore } from '@/src/motion/heroOriginStore';
+import { DURATION, SPRING_SNAPPY } from '@/src/motion/tokens';
 import { startOperatorMatchForDestination } from '@/src/utils/operatorMatchBridge';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
@@ -91,17 +102,49 @@ export function DestinationDetailScreen({
   } = useDestinationDetail(destinationId);
 
   const analytics = useExploreAnalytics();
-  const { modal: alertModal, showAlert } = useAlertModal();
+  const { modal: alertModal } = useAlertModal();
   const scrollRef = useRef<ScrollView>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [showFullDescription, setShowFullDescription] = useState(false);
-  const [galleryFailedCount, setGalleryFailedCount] = useState(0);
+  const [failedHeroUrls, setFailedHeroUrls] = useState<string[]>([]);
+
+  // Principle 2: Expand the Same Element — spatial entry from tapped DestinationCard
+  const reducedMotion = useReducedMotion();
+  const heroProgress = useSharedValue(1);
+  const originStartY = useSharedValue(0);
+  const originStartScale = useSharedValue(1);
 
   useEffect(() => {
-    setGalleryFailedCount(0);
+    setFailedHeroUrls([]);
     setActiveImageIndex(0);
     setShowFullDescription(false);
-  }, [destinationId]);
+
+    const origin = heroOriginStore.consume(destinationId);
+    if (origin && !reducedMotion) {
+      originStartY.value = Math.max(-160, Math.min(240, origin.y - 40));
+      originStartScale.value = Math.max(0.55, Math.min(0.95, origin.width / Math.max(1, GALLERY_WIDTH)));
+      heroProgress.value = 0;
+      heroProgress.value = withSpring(1, SPRING_SNAPPY);
+    } else if (reducedMotion) {
+      heroProgress.value = withTiming(1, { duration: DURATION.FAST });
+    } else {
+      heroProgress.value = 1;
+    }
+  }, [destinationId, heroProgress, originStartScale, originStartY, reducedMotion]);
+
+  const heroContainerStyle = useAnimatedStyle(() => {
+    if (reducedMotion) return {};
+    return {
+      transform: [
+        { translateY: interpolate(heroProgress.value, [0, 1], [originStartY.value, 0]) },
+        { scale: interpolate(heroProgress.value, [0, 1], [originStartScale.value, 1]) },
+      ],
+    };
+  });
+
+  const markHeroUrlFailed = useCallback((url: string) => {
+    setFailedHeroUrls((prev) => (prev.includes(url) ? prev : [...prev, url]));
+  }, []);
 
   const handleCoordinateJourney = useCallback(() => {
     if (!destination) return;
@@ -124,16 +167,14 @@ export function DestinationDetailScreen({
   }, [destination, router]);
 
   const handleSaveToggle = useCallback(async () => {
-    if (!destination || saving) return;
-    const success = isSaved ? await unsaveDestination() : await saveDestination();
-    if (!success) {
-      showAlert(
-        'Could not update saved places',
-        'Your saved places were not changed. Sign in and try again.',
-        [{ text: 'OK', style: 'primary' }],
-      );
+    if (!destination) return;
+    // Optimistic UI + rollback toast handled inside useDestinationDetail
+    if (isSaved) {
+      await unsaveDestination();
+    } else {
+      await saveDestination();
     }
-  }, [destination, saving, isSaved, saveDestination, unsaveDestination, showAlert]);
+  }, [destination, isSaved, saveDestination, unsaveDestination]);
 
   const handleShare = useCallback(async () => {
     if (!destination) return;
@@ -186,6 +227,8 @@ export function DestinationDetailScreen({
       ].filter((url) => url !== DESTINATION_FALLBACK_IMAGE),
     ),
   );
+  const validHeroUrls = heroUrls.filter((url) => !failedHeroUrls.includes(url));
+  const clampedActiveIndex = Math.min(activeImageIndex, Math.max(validHeroUrls.length - 1, 0));
 
   const locationLine = [
     destination.city && destination.city !== destination.name ? destination.city : null,
@@ -195,36 +238,37 @@ export function DestinationDetailScreen({
     .join(', ');
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1 bg-[#0a0b1e] p-1">
       {/* Floating Header with Safe-Area Top Padding */}
       <View
-        style={{ top: Math.max(insets.top, 8) }}
-        className="absolute left-2 right-2 z-10 flex-row justify-between items-center p-2 bg-[#0a0b1e]/75 border border-white/15 rounded-full"
+        className="absolute left-1 right-1 top-2 z-10 flex-row justify-between items-center p-2 bg-[#0a0b1e]/75 border border-white/5 rounded-full"
       >
         <TouchableOpacity
           onPress={onBack}
           accessibilityLabel="Go back"
-          className="w-11 h-11 justify-center items-center rounded-full border border-white/20 bg-tics-amber/40"
+          className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/70"
         >
           <Ionicons name="chevron-back" size={22} color="#F8FAFC" />
         </TouchableOpacity>
         <View className="flex-row gap-2">
           <TouchableOpacity
             onPress={handleSaveToggle}
-            disabled={saving}
             accessibilityLabel={isSaved ? 'Remove saved destination' : 'Save destination'}
-            className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/40 border border-white/20"
+            className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/70"
           >
-            <Ionicons
-              name={isSaved ? 'bookmark' : 'bookmark-outline'}
+            <MorphIcon
+              active={isSaved}
+              activeName="bookmark"
+              inactiveName="bookmark-outline"
               size={20}
-              color={isSaved ? '#22C55E' : '#F8FAFC'}
+              activeColor="#22C55E"
+              inactiveColor="#F8FAFC"
             />
           </TouchableOpacity>
           <TouchableOpacity
             onPress={handleShare}
             accessibilityLabel="Share destination"
-            className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/40 border border-white/20"
+            className="w-11 h-11 justify-center items-center rounded-full bg-tics-amber/70"
           >
             <Ionicons name="share-social-outline" size={20} color="#F8FAFC" />
           </TouchableOpacity>
@@ -233,72 +277,115 @@ export function DestinationDetailScreen({
 
       <ScrollView
         ref={scrollRef}
+        bounces
+        overScrollMode="always"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: 32, paddingTop: Math.max(insets.top, 8), paddingHorizontal: 8 }}
+        contentContainerStyle={{ paddingBottom: 32, paddingTop: Math.max(insets.top, 8) }}
+        className='px-1'
       >
-        {/* Hero Image Gallery */}
-        <View className="relative">
-          {heroUrls.length > 0 && galleryFailedCount < heroUrls.length ? (
+        {/* Hero Image Gallery — expands smoothly from tapped DestinationCard */}
+        <Animated.View style={heroContainerStyle} className="relative">
+          {validHeroUrls.length > 1 ? (
             <>
               <FlatList
-                data={heroUrls}
+                data={validHeroUrls}
                 horizontal
                 pagingEnabled
+                bounces
+                overScrollMode="always"
                 showsHorizontalScrollIndicator={false}
                 onMomentumScrollEnd={(e) => {
                   const index = Math.round(e.nativeEvent.contentOffset.x / GALLERY_WIDTH);
                   setActiveImageIndex(index);
                 }}
-                keyExtractor={(url, i) => `img-${i}-${url}`}
+                keyExtractor={(url) => url}
                 renderItem={({ item }) => (
                   <FallbackImage
                     uri={item}
+                    subject={{
+                      name: destination.name,
+                      city: destination.city,
+                      country: destination.country,
+                      categories: destination.categories,
+                      coordinates: destination.coordinates,
+                    }}
+                    category={destination.categories?.[0]}
+                    seed={destination.name}
                     style={{ width: GALLERY_WIDTH, height: 288 }}
                     className="rounded-3xl"
                     resizeMode="cover"
-                    onError={() => setGalleryFailedCount((c) => c + 1)}
+                    onError={() => markHeroUrlFailed(item)}
                   />
                 )}
               />
-              {heroUrls.length > 1 && (
-                <View className="absolute bottom-3 left-0 right-0 flex-row justify-center gap-1.5">
-                  {heroUrls.map((_, i) => (
-                    <View
-                      key={i}
-                      className={`h-1.5 rounded-full ${i === activeImageIndex ? 'w-5 bg-white' : 'w-1.5 bg-white/45'}`}
-                    />
-                  ))}
-                </View>
-              )}
+              <View className="absolute bottom-3 left-0 right-0 flex-row justify-center gap-1.5">
+                {validHeroUrls.map((url, i) => (
+                  <View
+                    key={url}
+                    className={`h-1.5 rounded-full ${i === clampedActiveIndex ? 'w-5 bg-white' : 'w-1.5 bg-white/45'}`}
+                  />
+                ))}
+              </View>
             </>
+          ) : validHeroUrls.length === 1 ? (
+            <FallbackImage
+              uri={validHeroUrls[0]}
+              subject={{
+                name: destination.name,
+                city: destination.city,
+                country: destination.country,
+                categories: destination.categories,
+                coordinates: destination.coordinates,
+              }}
+              category={destination.categories?.[0]}
+              seed={destination.name}
+              style={{ width: GALLERY_WIDTH, height: 288 }}
+              className="rounded-3xl"
+              resizeMode="cover"
+              onError={() => markHeroUrlFailed(validHeroUrls[0])}
+            />
           ) : (
-            <FallbackImage uri={null} style={{ width: GALLERY_WIDTH, height: 288 }} className="rounded-3xl" resizeMode="cover" />
+            <FallbackImage
+              uri={null}
+              subject={{
+                name: destination.name,
+                city: destination.city,
+                country: destination.country,
+                categories: destination.categories,
+                coordinates: destination.coordinates,
+              }}
+              category={destination.categories?.[0]}
+              seed={destination.name}
+              style={{ width: GALLERY_WIDTH, height: 288 }}
+              className="rounded-3xl"
+              resizeMode="cover"
+            />
           )}
-        </View>
+        </Animated.View>
 
         {/* Title, Location & Rating */}
         <View className="px-1 mt-4 flex-row items-start justify-between gap-3">
           <View className="flex-1">
-            <SafeText className="text-2xl font-sharetech text-tics-text">{destination.name}</SafeText>
+            <Text className="text-2xl font-sharetech text-tics-text">{destination.name}</Text>
             {locationLine ? (
               <View className="flex-row items-center gap-1.5 mt-1">
                 <Ionicons name="location-outline" size={14} color="#60A5FA" />
-                <SafeText className="text-sm font-sharetech text-tics-muted">{locationLine}</SafeText>
+                <Text className="text-sm font-sharetech text-tics-muted">{locationLine}</Text>
               </View>
             ) : null}
             <View className="flex-row items-center gap-2 mt-2">
               {(destination.rating ?? 0) > 0 && (
                 <View className="flex-row items-center gap-1 bg-amber-500/15 border border-amber-400/30 rounded-full px-2.5 py-0.5">
                   <Ionicons name="star" size={13} color="#FBBF24" />
-                  <SafeText className="text-xs font-sharetech text-amber-300">
+                  <Text className="text-xs font-sharetech text-amber-300">
                     {destination.rating.toFixed(1)}
-                  </SafeText>
+                  </Text>
                 </View>
               )}
               {(destination.reviewCount || 0) > 0 && (
-                <SafeText className="text-xs font-sharetech text-slate-400">
+                <Text className="text-xs font-sharetech text-slate-400">
                   ({destination.reviewCount} reviews)
-                </SafeText>
+                </Text>
               )}
             </View>
           </View>
@@ -330,16 +417,16 @@ export function DestinationDetailScreen({
         {/* Description */}
         {destination.description ? (
           <View className="px-1 mt-4">
-            <SafeText allowUnlimited className="text-sm font-sharetech text-tics-muted leading-6">
+            <Text className="text-sm font-sharetech text-tics-muted leading-6">
               {showFullDescription || destination.description.length <= 220
                 ? destination.description
                 : `${destination.description.slice(0, 220)}…`}
-            </SafeText>
+            </Text>
             {destination.description.length > 220 && (
               <TouchableOpacity onPress={() => setShowFullDescription(!showFullDescription)} className="mt-1.5">
-                <SafeText className="text-tics-blue text-xs font-sharetech">
+                <Text className="text-tics-blue text-xs font-sharetech">
                   {showFullDescription ? 'Show less' : 'Read more'}
-                </SafeText>
+                </Text>
               </TouchableOpacity>
             )}
           </View>
@@ -356,15 +443,15 @@ export function DestinationDetailScreen({
 
         {/* Best Time to Visit */}
         {destination.bestTimeToVisit ? (
-          <View className="px-1 mt-5">
-            <SafeText className="text-base font-sharetech text-tics-text mb-2">Best Time to Visit</SafeText>
-            <View className="flex-row items-center gap-3 bg-white/[0.05] border border-white/10 rounded-2xl p-4">
-              <View className="w-10 h-10 rounded-full bg-amber-500/15 border border-amber-400/30 justify-center items-center">
+          <View className="mt-5">
+            <Text className="text-base font-sharetech text-tics-text mb-2">Best Time to Visit</Text>
+            <View className="flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/15 rounded-2xl p-4">
+              <View className="w-10 h-10 rounded-full bg-amber-500/25 justify-center items-center">
                 <Ionicons name="sunny-outline" size={19} color="#FBBF24" />
               </View>
-              <SafeText className="text-sm font-sharetech text-tics-muted flex-1 leading-5">
+              <Text className="text-sm font-sharetech text-tics-muted flex-1 leading-5">
                 {destination.bestTimeToVisit}
-              </SafeText>
+              </Text>
             </View>
           </View>
         ) : null}
@@ -372,49 +459,49 @@ export function DestinationDetailScreen({
         {/* Weather Overview */}
         {destination.weatherSummary ? (
           <View className="px-1 mt-5">
-            <SafeText className="text-base font-sharetech text-tics-text mb-2">Weather Overview</SafeText>
+            <Text className="text-base font-sharetech text-tics-text mb-2">Weather Overview</Text>
             <View className="flex-row items-center gap-3 bg-tics-blue/10 border border-tics-blue/25 rounded-2xl p-4">
               <View className="w-10 h-10 rounded-full bg-tics-blue/20 justify-center items-center">
                 <Ionicons name="partly-sunny-outline" size={19} color="#60A5FA" />
               </View>
-              <SafeText className="text-sm font-sharetech text-tics-muted flex-1 leading-5">
+              <Text className="text-sm font-sharetech text-tics-muted flex-1 leading-5">
                 {formatWeatherSummary(destination.weatherSummary)}
-              </SafeText>
+              </Text>
             </View>
           </View>
         ) : null}
 
         {/* Destination Highlights (accurate, non-fabricated) */}
         {(destination.bestSeason || (destination.rating ?? 0) > 0 || destination.estimatedBudget) && (
-          <View className="px-1 mt-5">
-            <SafeText className="text-base font-sharetech text-tics-text mb-2">Traveler Summary</SafeText>
-            <View className="bg-tics-amber/15 border border-tics-amber/25 rounded-2xl p-4 flex-row items-start gap-3">
+          <View className="mt-5">
+            <Text className="text-base font-sharetech text-tics-text mb-2">Traveler Summary</Text>
+            <View className="bg-tics-amber/25 border border-tics-amber/15 rounded-2xl p-4 flex-row items-start gap-3">
               <View className="w-9 h-9 rounded-full bg-tics-purple/20 justify-center items-center">
                 <Ionicons name="sparkles-outline" size={17} color="#C4B5FD" />
               </View>
-              <SafeText allowUnlimited className="flex-1 text-sm text-tics-muted font-sharetech leading-5">
+              <Text className="flex-1 text-sm text-tics-muted font-sharetech leading-5">
                 {destination.name}
                 {(destination.rating ?? 0) > 0 ? ` is rated ${destination.rating.toFixed(1)}/5.` : '.'}
                 {destination.bestSeason ? ` Ideal season: ${destination.bestSeason}.` : ''}
                 {destination.estimatedBudget && (destination.estimatedBudget.min > 0 || destination.estimatedBudget.max > 0)
                   ? ` Typical budget: ${destination.estimatedBudget.currency || 'USD'} ${destination.estimatedBudget.min}–${destination.estimatedBudget.max}.`
                   : ''}
-              </SafeText>
+              </Text>
             </View>
           </View>
         )}
 
         {/* Travel Tips */}
         {destination.travelTips && destination.travelTips.length > 0 && (
-          <View className="px-1 mt-5">
-            <SafeText className="text-base font-sharetech text-tics-text mb-2.5">Travel Tips</SafeText>
+          <View className="mt-5">
+            <Text className="text-base font-sharetech text-tics-text mb-2.5">Travel Tips</Text>
             <View className="gap-2.5">
               {destination.travelTips.map((tip, i) => {
                 if (typeof tip === 'string') {
                   return (
-                    <View key={`tip-${i}`} className="flex-row items-start gap-3 bg-white/[0.05] border border-white/10 rounded-2xl p-4">
+                    <View key={`tip-${i}`} className="flex-row items-start gap-3 bg-tics-amber/25 border border-tics-amber/15 rounded-2xl p-4">
                       <Ionicons name="bulb-outline" size={16} color="#60A5FA" style={{ marginTop: 2 }} />
-                      <SafeText className="flex-1 text-sm font-sharetech text-tics-muted leading-5">{tip}</SafeText>
+                      <Text className="flex-1 text-sm font-sharetech text-tics-muted leading-5">{tip}</Text>
                     </View>
                   );
                 }
@@ -423,17 +510,17 @@ export function DestinationDetailScreen({
                   ? tip.category.charAt(0).toUpperCase() + tip.category.slice(1)
                   : 'General';
                 return (
-                  <View key={`tip-${i}`} className="bg-white/[0.05] border border-white/10 rounded-2xl p-4 gap-2">
+                  <View key={`tip-${i}`} className="bg-tics-amber/25 border border-tics-amber/15 rounded-2xl p-4 gap-2">
                     <View className="flex-row items-center justify-between gap-2">
                       <View className="flex-row items-center gap-1.5 flex-1">
                         <Ionicons name="pricetag-outline" size={13} color="#FBBF24" />
-                        <SafeText className="text-xs font-sharetech uppercase text-amber-300" numberOfLines={1}>
+                        <Text className="text-xs font-sharetech uppercase text-amber-300" numberOfLines={1}>
                           {category}
-                        </SafeText>
+                        </Text>
                       </View>
                       <StatusBadge label={badge.label} tone={badge.tone} />
                     </View>
-                    <SafeText className="text-sm font-sharetech text-tics-muted leading-5">{tip.tip}</SafeText>
+                    <Text className="text-sm font-sharetech text-tics-muted leading-5">{tip.tip}</Text>
                   </View>
                 );
               })}
@@ -444,7 +531,7 @@ export function DestinationDetailScreen({
         {/* Nearby Attractions */}
         {destination.nearbyAttractions && destination.nearbyAttractions.length > 0 && (
           <View className="px-1 mt-5">
-            <SafeText className="text-base font-sharetech text-tics-text mb-2.5">Nearby Attractions</SafeText>
+            <Text className="text-base font-sharetech text-tics-text mb-2.5">Nearby Attractions</Text>
             <View className="gap-2.5">
               {destination.nearbyAttractions.map((attr, i) => (
                 <View key={i} className="flex-row items-center gap-3 bg-white/[0.05] border border-white/10 rounded-2xl p-3.5">
@@ -452,11 +539,11 @@ export function DestinationDetailScreen({
                     <Ionicons name="location-outline" size={18} color="#60A5FA" />
                   </View>
                   <View className="flex-1">
-                    <SafeText className="text-sm font-sharetech text-tics-text">{attr.name}</SafeText>
+                    <Text className="text-sm font-sharetech text-tics-text">{attr.name}</Text>
                     {attr.distance ? (
-                      <SafeText className="text-xs font-sharetech text-slate-400 mt-0.5">
+                      <Text className="text-xs font-sharetech text-slate-400 mt-0.5">
                         {attr.distance} km away
-                      </SafeText>
+                      </Text>
                     ) : null}
                   </View>
                 </View>
@@ -468,7 +555,7 @@ export function DestinationDetailScreen({
         {/* Nearby Hotels */}
         {destination.nearbyHotels && destination.nearbyHotels.length > 0 && (
           <View className="px-1 mt-5">
-            <SafeText className="text-base font-sharetech text-tics-text mb-2.5">Nearby Hotels</SafeText>
+            <Text className="text-base font-sharetech text-tics-text mb-2.5">Nearby Hotels</Text>
             <View className="gap-2.5">
               {destination.nearbyHotels.map((hotel, i) => (
                 <View key={i} className="flex-row items-center gap-3 bg-white/[0.05] border border-white/10 rounded-2xl p-3.5">
@@ -476,11 +563,11 @@ export function DestinationDetailScreen({
                     <Ionicons name="bed-outline" size={18} color="#22C55E" />
                   </View>
                   <View className="flex-1">
-                    <SafeText className="text-sm font-sharetech text-tics-text">{hotel.name}</SafeText>
+                    <Text className="text-sm font-sharetech text-tics-text">{hotel.name}</Text>
                     {hotel.rating ? (
                       <View className="flex-row items-center gap-1 mt-0.5">
                         <Ionicons name="star" size={12} color="#FBBF24" />
-                        <SafeText className="text-xs font-sharetech text-amber-300">{hotel.rating}</SafeText>
+                        <Text className="text-xs font-sharetech text-amber-300">{hotel.rating}</Text>
                       </View>
                     ) : null}
                   </View>
@@ -493,14 +580,14 @@ export function DestinationDetailScreen({
         {/* Travel Requirements */}
         {destination.travelRequirements && destination.travelRequirements.length > 0 && (
           <View className="px-1 mt-5">
-            <SafeText className="text-base font-sharetech text-tics-text mb-2.5">Travel Requirements</SafeText>
+            <Text className="text-base font-sharetech text-tics-text mb-2.5">Travel Requirements</Text>
             <View className="bg-white/[0.05] border border-white/10 rounded-2xl p-4 gap-2.5">
               {destination.travelRequirements.map((req, i) => {
                 const reqText = typeof req === 'string' ? req : (req as any)?.title || (req as any)?.description || String(req);
                 return (
                   <View key={i} className="flex-row items-start gap-2.5">
                     <Ionicons name="checkmark-circle-outline" size={17} color="#22C55E" style={{ marginTop: 2 }} />
-                    <SafeText className="flex-1 text-sm font-sharetech text-tics-muted leading-5">{reqText}</SafeText>
+                    <Text className="flex-1 text-sm font-sharetech text-tics-muted leading-5">{reqText}</Text>
                   </View>
                 );
               })}
@@ -511,7 +598,7 @@ export function DestinationDetailScreen({
         {/* Emergency Contacts (Tappable Dial) */}
         {destination.emergencyContacts && destination.emergencyContacts.length > 0 && (
           <View className="px-1 mt-5">
-            <SafeText className="text-base font-sharetech text-tics-text mb-2.5">Emergency Contacts</SafeText>
+            <Text className="text-base font-sharetech text-tics-text mb-2.5">Emergency Contacts</Text>
             <View className="bg-tics-red/10 border border-tics-red/25 rounded-2xl p-4 gap-3">
               {destination.emergencyContacts.map((contact, i) => (
                 <TouchableOpacity
@@ -524,9 +611,9 @@ export function DestinationDetailScreen({
                     <Ionicons name="call-outline" size={17} color="#EF4444" />
                   </View>
                   <View className="flex-1">
-                    <SafeText className="text-sm font-sharetech text-tics-text">{contact.name}</SafeText>
+                    <Text className="text-sm font-sharetech text-tics-text">{contact.name}</Text>
                     {contact.phone ? (
-                      <SafeText className="text-xs font-sharetech text-red-300 mt-0.5">{contact.phone}</SafeText>
+                      <Text className="text-xs font-sharetech text-red-300 mt-0.5">{contact.phone}</Text>
                     ) : null}
                   </View>
                   {contact.phone && <Ionicons name="chevron-forward" size={16} color="#94A3B8" />}
@@ -539,7 +626,7 @@ export function DestinationDetailScreen({
         {/* Related Destinations (Tappable Navigation) */}
         {relatedDestinations.length > 0 && (
           <View className="px-1 mt-5">
-            <SafeText className="text-base font-sharetech text-tics-text mb-2.5">Related Destinations</SafeText>
+            <Text className="text-base font-sharetech text-tics-text mb-2.5">Related Destinations</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View className="flex-row gap-3">
                 {relatedDestinations.map((rel) => (
@@ -554,15 +641,15 @@ export function DestinationDetailScreen({
                       resizeMode="cover"
                     />
                     <View className="p-3">
-                      <SafeText className="text-sm font-sharetech text-tics-text" numberOfLines={1}>
+                      <Text className="text-sm font-sharetech text-tics-text" numberOfLines={1}>
                         {rel.name}
-                      </SafeText>
+                      </Text>
                       {(rel.rating ?? 0) > 0 && (
                         <View className="flex-row items-center gap-1 mt-1">
                           <Ionicons name="star" size={12} color="#FBBF24" />
-                          <SafeText className="text-xs font-sharetech text-amber-300">
+                          <Text className="text-xs font-sharetech text-amber-300">
                             {rel.rating.toFixed(1)}
-                          </SafeText>
+                          </Text>
                         </View>
                       )}
                     </View>
@@ -576,7 +663,7 @@ export function DestinationDetailScreen({
         {/* Upcoming Events (Tappable Navigation) */}
         {events.length > 0 && (
           <View className="px-1 mt-5">
-            <SafeText className="text-base font-sharetech text-tics-text mb-2.5">Upcoming Events</SafeText>
+            <Text className="text-base font-sharetech text-tics-text mb-2.5">Upcoming Events</Text>
             <View className="gap-2.5">
               {events.slice(0, 5).map((event) => (
                 <TouchableOpacity
@@ -584,19 +671,19 @@ export function DestinationDetailScreen({
                   onPress={() => router.push(`/explore/event/${event.id}` as any)}
                   className="bg-white/[0.05] border border-white/12 rounded-2xl p-4"
                 >
-                  <SafeText className="text-sm font-sharetech text-tics-text">{event.title}</SafeText>
+                  <Text className="text-sm font-sharetech text-tics-text">{event.title}</Text>
                   <View className="flex-row items-center gap-2 mt-2">
                     <Ionicons name="calendar-outline" size={14} color="#60A5FA" />
-                    <SafeText className="text-xs font-sharetech text-tics-muted">
+                    <Text className="text-xs font-sharetech text-tics-muted">
                       {new Date(event.startDate).toLocaleDateString('en-US', {
                         month: 'short', day: 'numeric', year: 'numeric',
                       })}
-                    </SafeText>
+                    </Text>
                   </View>
                   {event.venue?.name ? (
                     <View className="flex-row items-center gap-2 mt-1">
                       <Ionicons name="location-outline" size={14} color="#94A3B8" />
-                      <SafeText className="text-xs font-sharetech text-slate-400">{event.venue.name}</SafeText>
+                      <Text className="text-xs font-sharetech text-slate-400">{event.venue.name}</Text>
                     </View>
                   ) : null}
                 </TouchableOpacity>
@@ -608,22 +695,21 @@ export function DestinationDetailScreen({
 
       {/* Bottom Sticky CTA */}
       <View
-        style={{ paddingBottom: Math.max(insets.bottom, 12) }}
-        className="px-3 pt-2 bg-[#0a0b1e] border-t border-white/10 flex-row gap-2"
+        className="p-2 bg-tics-amber/25 border border-tics-amber/15 rounded-full flex-row gap-2"
       >
         <TouchableOpacity
-          className="flex-1 bg-white/[0.06] border border-white/15 rounded-full py-4 flex-row justify-center items-center gap-1.5 active:opacity-85"
+          className="flex-1 bg-white/[0.06] border border-white/15 rounded-full py-6 flex-row justify-center items-center gap-1.5 active:opacity-85"
           onPress={handleFindOperators}
         >
           <Ionicons name="business-outline" size={17} color="#60A5FA" />
-          <SafeText className="text-xs font-sharetech text-tics-text">Find Operators</SafeText>
+          <Text className="text-xs font-sharetech text-tics-text">Find Operators</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          className="flex-1 bg-tics-amber/40 border border-tics-amber/45 rounded-full py-4 flex-row justify-center items-center gap-1.5 active:opacity-85"
+          className="flex-1 bg-tics-amber/40 border border-tics-amber/45 rounded-full py-6 flex-row justify-center items-center gap-1.5 active:opacity-85"
           onPress={handleCoordinateJourney}
         >
           <Ionicons name="navigate-outline" size={17} color="#F8FAFC" />
-          <SafeText className="text-xs font-sharetech text-tics-text">Plan Journey</SafeText>
+          <Text className="text-xs font-sharetech text-tics-text">Plan Journey</Text>
         </TouchableOpacity>
       </View>
       {alertModal}

@@ -20,18 +20,18 @@ export default function PageHeader({
 }: PageHeaderProps) {
   return (
     <header>
-      <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-        <div className="flex min-w-0 items-start gap-3">
+      <div className="flex flex-col gap-4 border border-brand-500/5 bg-[rgba(30,86,205,0.18)] px-5 py-4 md:flex-row md:items-center md:justify-between">
+        <div className="flex min-w-0 items-center gap-3.5">
           {Icon && (
-            <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/[0.07] bg-white/[0.04] text-ink-muted">
-              <Icon className="h-[18px] w-[18px]" />
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-brand-500/30 bg-brand-600/35 text-brand-300">
+              <Icon className="h-[19px] w-[19px]" />
             </span>
           )}
           <div className="min-w-0">
-            {eyebrow && <p className="micro-label mb-1.5">{eyebrow}</p>}
+            {eyebrow && <p className="micro-label mb-1">{eyebrow}</p>}
             <h1 className="page-title truncate">{title}</h1>
             {description && (
-              <p className="mt-1 max-w-2xl text-sm leading-relaxed text-ink-muted">{description}</p>
+              <p className="mt-0.5 max-w-2xl text-sm leading-relaxed text-ink-muted">{description}</p>
             )}
           </div>
         </div>

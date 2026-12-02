@@ -21,11 +21,13 @@ import { Ionicons } from '@expo/vector-icons';
 import type { NearbyPlace } from '@/src/modules/explore/types/nearme';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
+import { MorphIcon } from '@/src/components/ui/MorphIcon';
 
 /* ── Props ──────────────────────────────────────────────────────────────────── */
 
 interface NearMePlaceDetailProps {
   place: NearbyPlace;
+  isSaved?: boolean;
   onClose: () => void;
   onCoordinateJourney: (place: NearbyPlace) => void;
   onSave: (place: NearbyPlace) => void;
@@ -39,6 +41,7 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 function NearMePlaceDetailComponent({
   place,
+  isSaved = false,
   onClose,
   onCoordinateJourney,
   onSave,
@@ -81,6 +84,15 @@ function NearMePlaceDetailComponent({
             (place as unknown as { photoUrl?: string }).photoUrl ||
             null
           }
+          subject={{
+            name: place.name,
+            category: place.category,
+            categories: place.tags,
+            website: place.website,
+            coordinates: place.coordinates,
+          }}
+          category={place.category}
+          seed={place.name}
           className="w-full h-64 rounded-4xl"
           resizeMode="cover"
         />
@@ -101,8 +113,17 @@ function NearMePlaceDetailComponent({
             style={{ width: 46, height: 46 }}
             className="rounded-full bg-tics-amber/50 items-center justify-center"
             onPress={handleSave}
+            accessibilityRole="button"
+            accessibilityLabel={isSaved ? 'Remove saved place' : 'Save place'}
           >
-            <Ionicons name="bookmark-outline" size={20} color="#FFF" />
+            <MorphIcon
+              active={isSaved}
+              activeName="bookmark"
+              inactiveName="bookmark-outline"
+              size={20}
+              activeColor="#22C55E"
+              inactiveColor="#FFF"
+            />
           </TouchableOpacity>
           <TouchableOpacity
             style={{ width: 46, height: 46 }}

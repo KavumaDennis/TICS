@@ -16,7 +16,6 @@ export const FIRESTORE_COLLECTIONS = {
   TRENDING: 'trending',
   SAVED_PLACES: 'savedPlaces',
   SEARCH_HISTORY: 'searchHistory',
-  JOURNEY_FEED: 'journeyFeed',
   NEARBY_PLACES: 'nearbyPlaces',
   EXPLORE_ANALYTICS: 'exploreAnalytics',
 } as const;
@@ -30,7 +29,6 @@ export const CACHE_KEYS = {
   EVENTS: 'explore_events',
   RECENTLY_VIEWED: 'explore_recently_viewed',
   SEARCH_HISTORY: 'explore_search_history',
-  JOURNEY_FEED: 'explore_journey_feed',
   NEARBY: 'explore_nearby',
   WEEKEND_ESCAPES: 'explore_weekend_escapes',
   POPULAR: 'explore_popular',
@@ -71,7 +69,6 @@ export const CACHE_TTL = {
   EVENTS: 6 * 60 * 60 * 1000,            // 6 hours
   RECENTLY_VIEWED: 7 * 24 * 60 * 60 * 1000, // 7 days
   SEARCH_HISTORY: 30 * 24 * 60 * 60 * 1000, // 30 days
-  JOURNEY_FEED: 1 * 60 * 60 * 1000,      // 1 hour
   NEARBY: 30 * 60 * 1000,                // 30 minutes
 } as const;
 

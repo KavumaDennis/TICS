@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Fragment } from 'react';
 import { View } from 'react-native';
-import { SafeText } from '@/src/components/responsive/SafeText';
 
 type Step = {
   label: string;
@@ -18,7 +17,7 @@ const CONNECTOR_HEIGHT = 4;
 
 export default function ProgressTracker({ steps }: ProgressTrackerProps) {
   return (
-    <View className="flex-row items-start p-2 bg-tics-amber/30 rounded-full">
+    <View className="flex-row items-center p-2 bg-tics-amber/30 border border-tics-amber/20 rounded-full">
       {steps.map((s, idx) => {
         const isDone = s.state === 'done';
         const isActive = s.state === 'active';
@@ -38,24 +37,13 @@ export default function ProgressTracker({ steps }: ProgressTrackerProps) {
             ? 'rgba(125,211,252,0.95)'
             : 'rgba(234,242,255,0.60)';
 
-        const labelClasses = [
-          'text-[11px] font-sharetech',
-          isDone
-            ? 'text-tics-green'
-            : isActive
-              ? 'text-sky-300'
-              : 'text-tics-muted',
-        ].join(' ');
-
         return (
           <Fragment key={`${s.label}-${idx}`}>
-            <View className="items-center" style={{ width: 64 }}>
-              <View
-                className={circleClasses}
-                style={{ width: CIRCLE_SIZE, height: CIRCLE_SIZE }}
-              >
-                <Ionicons name={isDone ? 'checkmark' : s.icon} size={18} color={iconColor} />
-              </View>
+            <View
+              className={circleClasses}
+              style={{ width: CIRCLE_SIZE, height: CIRCLE_SIZE }}
+            >
+              <Ionicons name={isDone ? 'checkmark' : s.icon} size={18} color={iconColor} />
             </View>
 
             {idx < steps.length - 1 ? (
@@ -66,8 +54,7 @@ export default function ProgressTracker({ steps }: ProgressTrackerProps) {
                 ].join(' ')}
                 style={{
                   height: CONNECTOR_HEIGHT,
-                  marginTop: CIRCLE_SIZE / 2 - CONNECTOR_HEIGHT / 2,
-                  marginHorizontal: 2,
+                  marginHorizontal: 6,
                 }}
               />
             ) : null}

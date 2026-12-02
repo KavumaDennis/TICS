@@ -33,7 +33,6 @@ export type {
   EmergencyContact,
   Event,
   EventVenue,
-  JourneyFeedItem,
   FeedItemType,
   SearchResult,
   SearchResultType,
@@ -81,7 +80,6 @@ export type { ExploreEngineOptions, PersonalizedSection, ExploreHomeData } from 
 export { useExplore } from './hooks/useExplore';
 export { useSearch } from './hooks/useSearch';
 export { useNearby } from './hooks/useNearby';
-export { useJourneyFeed } from './hooks/useJourneyFeed';
 export { useDestinationDetail } from './hooks/useDestinationDetail';
 export { useExploreAnalytics } from './hooks/useExploreAnalytics';
 export { useSearchHistory } from './hooks/useSearchHistory';
@@ -111,7 +109,6 @@ export {
 export { ExploreHomeScreen } from './screens/ExploreHomeScreen';
 export { CategoryScreen } from './screens/CategoryScreen';
 export { SearchScreen } from './screens/SearchScreen';
-export { JourneyFeedScreen } from './screens/JourneyFeedScreen';
 export { DestinationDetailScreen } from './screens/DestinationDetailScreen';
 export { EventDetailScreen } from './screens/EventDetailScreen';
 export { NearMeScreen } from './screens/NearMeScreen';

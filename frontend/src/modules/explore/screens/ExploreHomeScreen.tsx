@@ -31,7 +31,6 @@ import type { ExploreLoadingState } from '@/src/modules/explore/hooks/useExplore
 import type {
   ExploreCategory,
   Destination,
-  JourneyFeedItem,
   Event,
   WeekendEscape,
   NearbyItem,
@@ -45,13 +44,13 @@ import { useSaveStore } from '@/src/store/saveStore';
 import { useTripStore } from '@/src/store/tripStore';
 import { useAlertModal } from '@/src/components/AlertModal';
 import { HeaderIconButton, ScreenHeader, StateView } from '@/src/components/ui/TicsPrimitives';
+import { MaskReveal } from '@/src/components/ui/MaskReveal';
 
 interface ExploreHomeScreenProps {
   onNavigateToSearch: (initialQuery?: string) => void;
   onNavigateToCategory: (category: ExploreCategory) => void;
   onNavigateToDestination: (destination: Destination) => void;
   onNavigateToEvent: (eventId: string) => void;
-  onNavigateToJourneyFeed: () => void;
   onNavigateToNearby: () => void;
   onNavigateToAIDiscovery: () => void;
   onNavigateToWeekendEscapes: () => void;
@@ -65,7 +64,6 @@ export function ExploreHomeScreen({
   onNavigateToCategory,
   onNavigateToDestination,
   onNavigateToEvent,
-  onNavigateToJourneyFeed,
   onNavigateToNearby,
   onNavigateToAIDiscovery,
   onNavigateToWeekendEscapes,
@@ -79,7 +77,6 @@ export function ExploreHomeScreen({
     popular,
     featured,
     recommendations,
-    journeyFeed,
     recentlyViewed,
     events,
     nearby,
@@ -293,16 +290,22 @@ export function ExploreHomeScreen({
         }
       />
       <ScrollView
+        bounces
+        overScrollMode="always"
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingHorizontal: 4, paddingBottom: 100 }}
+        contentContainerStyle={{ paddingHorizontal: 4 }}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={handleRefresh} tintColor="#3B82F6" />
         }
       >
-        {/* 1. Smart Search (Hero Section) */}
+        {/* 1. Smart Search (Hero Section — Principle 5: Masked reveal) */}
         <View className="bg-[#0a0b1e] pb-3 px-1">
-          <SafeText className="text-tics-text text-3xl px-1 font-sharetech">Discover Your</SafeText>
-          <SafeText className="text-tics-blue text-3xl px-1 mb-2 font-sharetech">Next Adventure</SafeText>
+          <MaskReveal direction="up" distance={20}>
+            <SafeText className="text-tics-text text-3xl px-1 font-sharetech">Discover Your</SafeText>
+          </MaskReveal>
+          <MaskReveal direction="up" distance={20} delay={60}>
+            <SafeText className="text-tics-blue text-3xl px-1 mb-2 font-sharetech">Next Adventure</SafeText>
+          </MaskReveal>
 
           <SearchBar
             onSearch={handleSearch}
@@ -373,19 +376,16 @@ export function ExploreHomeScreen({
             <SectionHeader title="Trending Right Now" subtitle="Most popular destinations right now" />
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 4, paddingVertical: 4 }}>
               {trending.map((dest) => (
-                <View key={dest.id} className="relative">
-                  <DestinationCard
-                    destination={dest}
-                    onPress={handleDestinationPress}
-                    onCoordinatePress={handleCoordinateJourney}
-                    onSavePress={handleSaveDestination}
-                    isSaved={isSaved(dest.id)}
-                    compact
-                  />
-                  <View className="absolute top-2 right-4">
-                    <TrendingBadge type="trending" size="small" />
-                  </View>
-                </View>
+                <DestinationCard
+                  key={dest.id}
+                  destination={dest}
+                  onPress={handleDestinationPress}
+                  onCoordinatePress={handleCoordinateJourney}
+                  onSavePress={handleSaveDestination}
+                  isSaved={isSaved(dest.id)}
+                  compact
+                  badge={<TrendingBadge type="trending" size="small" />}
+                />
               ))}
             </ScrollView>
           </View>
@@ -430,7 +430,7 @@ export function ExploreHomeScreen({
             <SectionHeader title="AI Discovery" subtitle="Personalized for you" onViewAll={onNavigateToAIDiscovery} />
             {aiSections.slice(0, 3).map((section) => (
               <View key={section.id} className="mb-4">
-                <SafeText className="text-tics-text text-base font-semibold mb-2 px-2 font-sharetech">{section.title}</SafeText>
+                <SafeText className="text-tics-text text-lg font-sharetech mb-2 px-2">{section.title}</SafeText>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 4, paddingVertical: 4 }}>
                   {section.recommendations.slice(0, 5).map((rec) => (
                     <Pressable
@@ -440,6 +440,13 @@ export function ExploreHomeScreen({
                     >
                       <FallbackImage
                         uri={rec.imageUrl}
+                        subject={{
+                          name: rec.title,
+                          category: rec.category,
+                          coordinates: rec.coordinates,
+                        }}
+                        category={rec.category}
+                        seed={rec.title}
                         className="w-full h-28 rounded-[17px]"
                         resizeMode="cover"
                       />
@@ -498,27 +505,25 @@ export function ExploreHomeScreen({
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 4, paddingVertical: 4 }}>
               {recommendations.map((rec) => (
                 rec.destination && (
-                  <View key={rec.id} className="relative">
-                    <DestinationCard
-                      destination={rec.destination}
-                      onPress={handleDestinationPress}
-                      onCoordinatePress={handleCoordinateJourney}
-                      onSavePress={handleSaveDestination}
-                      isSaved={isSaved(rec.destination.id)}
-                      compact
-                    />
-
-                    {rec.reason && (
-                      <View className="absolute top-2 right-4">
-                        <View className=" bg-orange-500 rounded-md px-2 py-1 self-start">
-                          <SafeText className="text-white self-start text-[10px] font-sharetech" numberOfLines={1}>{rec.reason}</SafeText>
+                  <DestinationCard
+                    key={rec.id}
+                    destination={rec.destination}
+                    onPress={handleDestinationPress}
+                    onCoordinatePress={handleCoordinateJourney}
+                    onSavePress={handleSaveDestination}
+                    isSaved={isSaved(rec.destination.id)}
+                    compact
+                    badge={
+                      rec.reason ? (
+                        <View className="bg-orange-500/90 rounded-full px-2 py-0.5 max-w-full">
+                          <SafeText className="text-white text-[10px] font-sharetech" numberOfLines={1}>
+                            {rec.reason}
+                          </SafeText>
                         </View>
-                      </View>
-                    )}
-                  </View>
-
+                      ) : undefined
+                    }
+                  />
                 )
-
               ))}
             </ScrollView>
           </View>
@@ -566,7 +571,7 @@ export function ExploreHomeScreen({
                     compact
                   />
                   {event.trending && (
-                    <View className="absolute top-2 right-2">
+                    <View pointerEvents="none" className="absolute top-2 left-2">
                       <TrendingBadge type="event" size="small" />
                     </View>
                   )}
@@ -611,57 +616,7 @@ export function ExploreHomeScreen({
           </View>
         ) : null}
 
-        {/* 10. Journey Feed */}
-        {journeyFeed.length > 0 ? (
-          <View className="mb-5">
-            <SectionHeader title="Journey Feed" subtitle="Discover what's happening" onViewAll={onNavigateToJourneyFeed} />
-            {journeyFeed.slice(0, 5).map((item) => (
-              <TouchableOpacity
-                key={item.id}
-                className="mx-1 p-2 mb-3 rounded-4xl overflow-hidden bg-tics-amber/25 border border-tics-amber/10"
-                onPress={() => {
-                  analytics.trackFeedItemViewed(item.id, item.type);
-                  if (item.eventId) {
-                    onNavigateToEvent(item.eventId);
-                  } else {
-                    onNavigateToDestination({ id: item.destinationId, name: item.title } as Destination);
-                  }
-                }}
-                activeOpacity={0.9}
-              >
-                <FallbackImage
-                  uri={item.imageUrl}
-                  className="w-full h-[160] rounded-[26px]"
-                  resizeMode="cover"
-                />
-                {item.badge && (
-                  <View className="absolute top-4 left-5">
-                    <TrendingBadge type={item.badge.icon as any} size="small" />
-                  </View>
-                )}
-                <View className="mt-1.5">
-                  <SafeText className="text-tics-text text-base mb-1 font-sharetech" numberOfLines={1}>{item.title}</SafeText>
-                  <SafeText className="text-gray-400 text-[13px] leading-[18px] mb-2.5 font-sharetech" numberOfLines={2}>{item.description}</SafeText>
-                  <TouchableOpacity
-                    className="bg-tics-amber/35 border border-tics-amber/20 rounded-full py-6 items-center"
-                    onPress={() => handleCoordinateJourney({ id: item.destinationId, name: item.title, destinationId: item.destinationId } as any)}
-                  >
-                    <SafeText className="text-white text-[13px] font-semibold font-sharetech">{item.cta.label || 'Coordinate Journey'}</SafeText>
-                  </TouchableOpacity>
-                </View>
-              </TouchableOpacity>
-            ))}
-          </View>
-        ) : sectionLoading?.journeyFeed ? (
-          <View className="mb-5 px-4">
-            <View className="bg-gray-800/50 rounded-lg h-6 w-40 mb-3" />
-            {[1, 2].map((i) => (
-              <View key={i} className="bg-gray-800/50 rounded-2xl h-40 mb-3" />
-            ))}
-          </View>
-        ) : null}
-
-        {/* 11. Continue Exploring */}
+        {/* 10. Continue Exploring */}
         {recentlyViewed.length > 0 ? (
           <View className="mb-5">
             <SectionHeader title="Continue Exploring" subtitle="Pick up where you left off" />

@@ -7,29 +7,44 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { memo, useCallback, useEffect, useState } from 'react';
+import React, { memo, useCallback, useMemo, useRef } from 'react';
 import {
   View,
-  Image,
   TouchableOpacity,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { NearbyPlace } from '@/src/modules/explore/types/nearme';
-import { toImageSource } from '@/src/modules/explore/utils';
+import { resolveDestinationImages } from '@/src/modules/explore/utils';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { MorphIcon } from '@/src/components/ui/MorphIcon';
+import { captureViewOrigin } from '@/src/motion/heroOriginStore';
+import { haptics } from '@/src/motion/haptics';
 
-function NearMeCardImage({ imageUrl }: { imageUrl?: string; name: string }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    setFailed(false);
-  }, [imageUrl]);
+function NearMeCardImage({ place }: { place: NearbyPlace }) {
+  const urls = useMemo(
+    () => resolveDestinationImages(place as unknown as Record<string, unknown>),
+    [place],
+  );
+  const subject = useMemo(
+    () => ({
+      name: place.name,
+      category: place.category,
+      categories: place.tags,
+      website: place.website,
+      coordinates: place.coordinates,
+    }),
+    [place],
+  );
   return (
-    <Image
-      source={toImageSource(failed ? null : imageUrl)}
+    <FallbackImage
+      uri={urls[0] ?? null}
+      fallbackUris={urls.slice(1)}
+      subject={subject}
+      category={place.category}
+      seed={place.name}
       className="w-full h-full rounded-[24px]"
-      onError={() => {
-        if (!failed) setFailed(true);
-      }}
+      resizeMode="cover"
     />
   );
 }
@@ -95,21 +110,37 @@ function NearMeCardComponent({
     ? `${Math.round(place.distance * 1000)}m`
     : `${place.distance.toFixed(1)}km`;
 
-  const handlePress = useCallback(() => onPress(place), [onPress, place]);
-  const handleCoordinate = useCallback(() => onCoordinateJourney(place), [onCoordinateJourney, place]);
+  const cardRef = useRef<View | null>(null);
+
+  const handlePress = useCallback(() => {
+    haptics.light();
+    captureViewOrigin(
+      cardRef,
+      { key: place.id, borderRadius: 28, imageUri: place.imageUrl },
+      () => onPress(place),
+    );
+  }, [onPress, place]);
+  const handleCoordinate = useCallback(() => {
+    haptics.light();
+    onCoordinateJourney(place);
+  }, [onCoordinateJourney, place]);
   const handleSave = useCallback(() => onSave(place), [onSave, place]);
-  const handleShare = useCallback(() => onShare(place), [onShare, place]);
+  const handleShare = useCallback(() => {
+    haptics.light();
+    onShare(place);
+  }, [onShare, place]);
 
   return (
-    <TouchableOpacity
-      className="mx-1 p-2 mb-4 rounded-4xl overflow-hidden bg-tics-amber/25 border border-tics-amber/10 "
-      onPress={handlePress}
-      activeOpacity={0.9}
-    >
+    <View ref={cardRef} collapsable={false}>
+      <TouchableOpacity
+        className="mx-1 p-2 mb-4 rounded-4xl overflow-hidden bg-tics-amber/25 border border-tics-amber/10 "
+        onPress={handlePress}
+        activeOpacity={0.9}
+      >
       {/* Hero Image — shared contract: remote → {uri}, missing/failed →
           deterministic LOCAL bundled asset (never a blank tile). */}
       <View className="relative h-44">
-        <NearMeCardImage imageUrl={place.imageUrl} name={place.name} />
+        <NearMeCardImage place={place} />
         {/* Gradient overlay */}
         <View className="absolute inset-0 bg-black/30 rounded-[28px]" />
 
@@ -203,8 +234,17 @@ function NearMeCardComponent({
           <TouchableOpacity
             className="p-6 rounded-full bg-white/[0.08] items-center justify-center"
             onPress={handleSave}
+            accessibilityRole="button"
+            accessibilityLabel={isSaved ? 'Remove saved place' : 'Save place'}
           >
-            <Ionicons name={isSaved ? 'bookmark' : 'bookmark-outline'} size={18} color={isSaved ? '#F59E0B' : '#F8FAFC'} />
+            <MorphIcon
+              active={isSaved}
+              activeName="bookmark"
+              inactiveName="bookmark-outline"
+              size={18}
+              activeColor="#F59E0B"
+              inactiveColor="#F8FAFC"
+            />
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -229,7 +269,8 @@ function NearMeCardComponent({
           </View>
         )}
       </View>
-    </TouchableOpacity>
+      </TouchableOpacity>
+    </View>
   );
 }
 

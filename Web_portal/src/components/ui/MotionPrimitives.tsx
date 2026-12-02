@@ -116,7 +116,7 @@ export function SegmentedMeter({
 
   return (
     <div
-      className={`card overflow-hidden border-white/[0.08] bg-navy-800/75 px-4 py-3.5 sm:px-5 ${className}`}
+      className={`card overflow-hidden border-brand-500/25 bg-[rgba(30,86,205,0.14)] px-4 py-3.5 sm:px-5 ${className}`}
     >
       {/* Animated multi-segment hairline progress bar */}
       <div
@@ -176,8 +176,8 @@ export function SegmentedMeter({
                   onMouseLeave={() => setHoveredId(null)}
                   className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-[background-color,border-color,opacity,transform] duration-150 ${
                     isFocused
-                      ? 'border-white/20 bg-white/[0.09] text-ink'
-                      : 'border-transparent bg-white/[0.03] text-ink-muted hover:border-white/10 hover:bg-white/[0.06] hover:text-ink'
+                      ? 'border-brand-400/50 bg-brand-600/30 text-white'
+                      : 'border-brand-500/20 bg-white/[0.04] text-ink-muted hover:border-brand-400/40 hover:bg-brand-600/20 hover:text-ink'
                   } ${isDimmed ? 'opacity-45' : 'opacity-100'} ${seg.onClick ? 'cursor-pointer active:scale-95' : ''}`}
                 >
                   <span className={`h-2 w-2 rounded-full ${seg.dotColor ?? seg.color}`} />
@@ -227,10 +227,10 @@ export function SpringSwitch({
       role="switch"
       aria-checked={checked}
       onClick={() => onChange(!checked)}
-      className={`inline-flex items-center gap-2.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-[border-color,background-color,transform] duration-200 ease-out-quint active:scale-[0.97] ${
+      className={`inline-flex items-center gap-2.5 border px-3 py-1.5 font-sharetech text-xs transition-[border-color,background-color,transform] duration-200 ease-out-quint active:scale-[0.97] ${
         checked
-          ? 'border-success-500/35 bg-success-500/15 text-ink'
-          : 'border-white/10 bg-white/[0.035] text-ink-muted hover:border-white/[0.16] hover:text-ink'
+          ? 'border-success-500/40 bg-success-500/20 text-white'
+          : 'border-brand-500/30 bg-white/[0.05] text-ink-muted hover:border-brand-400/50 hover:text-ink'
       } ${className}`}
     >
       <span

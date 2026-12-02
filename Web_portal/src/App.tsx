@@ -23,14 +23,14 @@ function AppContent() {
   useEffect(() => { checkAuth(); }, []);
   if (!initialized) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-navy-950">
+      <div className="flex min-h-screen items-center justify-center bg-navy-900">
         <div className="flex flex-col items-center gap-4" role="status" aria-live="polite">
-          <div className="flex h-11 w-11 animate-pulse-dot items-center justify-center rounded-xl bg-brand-600 text-white">
+          <div className="flex h-12 w-12 animate-pulse-dot items-center justify-center rounded-full border border-brand-400/35 bg-brand-600 text-white">
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M12 3l7 3v5c0 4.4-3 8.4-7 10-4-1.6-7-5.6-7-10V6l7-3z" strokeLinejoin="round" />
             </svg>
           </div>
-          <p className="text-sm text-ink-muted">Connecting to your operator console…</p>
+          <p className="font-sharetech text-sm text-ink-muted">Connecting to your operator console…</p>
         </div>
       </div>
     );

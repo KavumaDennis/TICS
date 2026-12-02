@@ -31,10 +31,13 @@ export function TrendingBadge({ type = 'trending', size = 'small' }: TrendingBad
 
   return (
     <View
-      className={`${config.bgColor} rounded-full ${isSmall ? 'px-2 py-0.5' : 'px-2.5 py-1'} flex-row items-center gap-1`}
+      className={`${config.bgColor} rounded-full ${isSmall ? 'px-2 py-0.5' : 'px-2.5 py-1'} flex-row items-center gap-1 max-w-full`}
     >
       <Ionicons name={config.icon} size={isSmall ? 10 : 12} color="#FFFFFF" />
-      <SafeText className={`text-white ${isSmall ? 'text-[10px]' : 'text-xs'} font-sharetech`}>
+      <SafeText
+        numberOfLines={1}
+        className={`text-white ${isSmall ? 'text-[10px]' : 'text-xs'} font-sharetech shrink`}
+      >
         {config.label}
       </SafeText>
     </View>

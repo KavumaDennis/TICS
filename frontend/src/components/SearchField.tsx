@@ -1,17 +1,26 @@
 /**
  * SearchField.tsx
  * ─────────────────────────────────────────────────────────────────────────────
- * Shared search input used across the app.
- * Visual source of truth: the "Discover Your Next Adventure" hero search bar
- * on ExploreHomeScreen (dark pill, blue hairline border, amber circular action).
- * Every in-app search field renders this component so the treatment stays
- * identical wherever the user searches.
+ * Shared search input upgraded with:
+ *  - Frequency of Use (Principle 7): instant 65ms focus glow ring
+ *  - Fitts's Law (Principle 8): ≥44×44pt hit targets on clear & submit controls
+ *  - Subtle haptic confirmation on clear / submit
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import type { ComponentProps, ReactNode } from 'react';
-import { ActivityIndicator, Keyboard, TextInput, TouchableOpacity, View } from 'react-native';
+import { type ComponentProps, type ReactNode } from 'react';
+import { ActivityIndicator, Keyboard, TextInput, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
+
+import { haptics } from '@/src/motion/haptics';
+import { DURATION, makeHitSlop } from '@/src/motion/tokens';
 
 type IoniconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -25,6 +34,7 @@ interface SearchFieldProps {
   /** Fired when the clear button is pressed. Defaults to clearing the text. */
   onClear?: () => void;
   onFocus?: () => void;
+  onBlur?: () => void;
   autoFocus?: boolean;
   editable?: boolean;
   loading?: boolean;
@@ -38,6 +48,8 @@ interface SearchFieldProps {
   testID?: string;
 }
 
+const CLEAR_HIT_SLOP = makeHitSlop(28, 28);
+
 export function SearchField({
   value,
   onChangeText,
@@ -45,6 +57,7 @@ export function SearchField({
   onSubmit,
   onClear,
   onFocus,
+  onBlur,
   autoFocus = false,
   editable = true,
   loading = false,
@@ -56,8 +69,12 @@ export function SearchField({
   containerClassName = '',
   testID,
 }: SearchFieldProps) {
+  const reducedMotion = useReducedMotion();
+  const focusProgress = useSharedValue(0);
+
   const submitDisabled = disabled || loading || (Boolean(onSubmit) && !value.trim());
   const handleSubmit = () => {
+    haptics.light();
     if (onSubmit) {
       if (value.trim()) onSubmit();
     } else {
@@ -65,9 +82,18 @@ export function SearchField({
     }
   };
 
+  const containerStyle = useAnimatedStyle(() => ({
+    borderColor: interpolateColor(
+      focusProgress.value,
+      [0, 1],
+      ['rgba(59, 130, 246, 0.30)', 'rgba(96, 165, 250, 0.85)'],
+    ),
+  }));
+
   return (
-    <View
-      className={`flex-row items-center gap-2.5 bg-[#121332] rounded-full px-1.5 py-1.5 border border-[#3B82F6]/30 ${containerClassName}`}
+    <Animated.View
+      style={containerStyle}
+      className={`flex-row items-center gap-2.5 bg-[#121332] rounded-full px-1.5 py-1.5 border ${containerClassName}`}
     >
       <TextInput
         testID={testID}
@@ -76,7 +102,18 @@ export function SearchField({
         placeholderTextColor="#6B7280"
         value={value}
         onChangeText={onChangeText}
-        onFocus={onFocus}
+        onFocus={() => {
+          focusProgress.value = withTiming(1, {
+            duration: reducedMotion ? 0 : DURATION.FAST,
+          });
+          onFocus?.();
+        }}
+        onBlur={() => {
+          focusProgress.value = withTiming(0, {
+            duration: reducedMotion ? 0 : DURATION.FAST,
+          });
+          onBlur?.();
+        }}
         onSubmitEditing={handleSubmit}
         returnKeyType={returnKeyType}
         autoCapitalize="none"
@@ -85,7 +122,17 @@ export function SearchField({
         editable={editable && !loading}
       />
       {value.length > 0 && (
-        <TouchableOpacity onPress={() => (onClear ? onClear() : onChangeText(''))} className="p-1">
+        <TouchableOpacity
+          onPress={() => {
+            haptics.selection();
+            if (onClear) onClear();
+            else onChangeText('');
+          }}
+          hitSlop={CLEAR_HIT_SLOP}
+          accessibilityRole="button"
+          accessibilityLabel="Clear search"
+          className="p-1.5"
+        >
           <Ionicons name="close-circle" size={20} color="#9CA3AF" />
         </TouchableOpacity>
       )}
@@ -93,6 +140,9 @@ export function SearchField({
       <TouchableOpacity
         onPress={handleSubmit}
         disabled={submitDisabled}
+        hitSlop={4}
+        accessibilityRole="button"
+        accessibilityLabel="Submit search"
         style={{ width: 46, height: 46 }}
         className={`flex items-center justify-center bg-tics-amber/25 rounded-full ${submitDisabled ? 'opacity-60' : 'active:opacity-80'}`}
       >
@@ -102,7 +152,7 @@ export function SearchField({
           <Ionicons name={submitIcon} size={20} color={submitIconColor} />
         )}
       </TouchableOpacity>
-    </View>
+    </Animated.View>
   );
 }
 

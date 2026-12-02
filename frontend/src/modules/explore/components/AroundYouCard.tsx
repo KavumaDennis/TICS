@@ -6,16 +6,16 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useEffect, useState } from 'react';
-import { View, Image, TouchableOpacity } from 'react-native';
+import React, { useMemo } from 'react';
+import { View, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { NearbyItem } from '@/src/modules/explore/types';
 import {
   formatRating,
   formatDistance,
-  toImageSource,
-  resolveDestinationImage,
+  resolveDestinationImages,
 } from '@/src/modules/explore/utils';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import { SafeText } from '@/src/components/responsive/SafeText';
 
 interface AroundYouCardProps {
@@ -25,12 +25,26 @@ interface AroundYouCardProps {
 }
 
 export function AroundYouCard({ place, onPress }: AroundYouCardProps) {
-  const [failed, setFailed] = useState(false);
-  const rawUrl = place.imageUrl || resolveDestinationImage(place as any) || null;
-  useEffect(() => {
-    setFailed(false);
-  }, [rawUrl]);
-  const source = toImageSource(failed ? null : rawUrl);
+  const urls = useMemo(
+    () => resolveDestinationImages(place as unknown as Record<string, unknown>),
+    [place],
+  );
+  const subject = useMemo(() => {
+    const p = place as any;
+    return {
+      name: place.name,
+      country: place.country,
+      type: place.type,
+      category: place.type,
+      categories: place.tags,
+      website: place.website,
+      wikidata: p.metadata?.wikidata,
+      wikipedia: p.metadata?.wikipedia,
+      wikimediaCommons: p.metadata?.wikimediaCommons,
+      directImage: p.metadata?.directImage,
+      coordinates: place.coordinates,
+    };
+  }, [place]);
 
   return (
     <TouchableOpacity
@@ -38,12 +52,14 @@ export function AroundYouCard({ place, onPress }: AroundYouCardProps) {
       onPress={() => onPress(place)}
       activeOpacity={0.85}
     >
-      <Image
-        source={source}
+      <FallbackImage
+        uri={urls[0] ?? null}
+        fallbackUris={urls.slice(1)}
+        subject={subject}
+        category={place.type}
+        seed={place.name}
         className="w-full h-full"
-        onError={() => {
-          if (!failed) setFailed(true);
-        }}
+        resizeMode="cover"
       />
       <View className="absolute bottom-1 left-1 right-1 p-2.5 bg-[#0a0b1e]/85 border border-tics-amber/40 rounded-2xl">
         <SafeText className="text-tics-text text-sm font-sharetech" numberOfLines={1}>

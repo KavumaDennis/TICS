@@ -244,7 +244,7 @@ export function CategoryScreen({
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={() => loadData(true)} tintColor="#3B82F6" />
         }
-        contentContainerStyle={{ paddingHorizontal: 8, paddingBottom: 32 }}
+        contentContainerStyle={{ paddingBottom: 32 }}
       >
         {category.description ? (
           <View className="px-2 pb-2">
@@ -329,7 +329,7 @@ export function CategoryScreen({
               <TouchableOpacity
                 key={event.id}
                 onPress={() => router.push(`/explore/event/${event.id}` as any)}
-                className="mx-1 mb-3 p-4 bg-white/[0.05] border border-white/12 rounded-3xl"
+                className="mx-1 mb-3 p-4 bg-tics-amber/25 border border-tics-amber/10 rounded-4xl"
               >
                 <SafeText className="text-base text-tics-text font-sharetech">{event.title}</SafeText>
                 <View className="flex-row items-center gap-3 mt-1.5">

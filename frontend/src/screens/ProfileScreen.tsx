@@ -194,7 +194,7 @@ export default function ProfileScreen() {
         <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[17px]">Travel Dashboard</SafeText>
       </View>
 
-      <ScrollView className="mt-2 px-1" contentContainerStyle={{ paddingBottom: 24, gap: 14 }} showsVerticalScrollIndicator={false}>
+      <ScrollView className="mt-2 px-1" contentContainerStyle={{ paddingBottom: 10, gap: 14 }} showsVerticalScrollIndicator={false}>
         {/* ── Profile Header Card ── */}
         <Pressable onPress={() => router.push('/account/edit')} className="active:opacity-90">
           <Card accent="purple" className="px-5 py-5">

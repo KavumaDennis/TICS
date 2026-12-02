@@ -32,9 +32,10 @@ import { greetingFromEmailOrName, ticsDisplayName } from '@/src/utils/displayNam
 import { useTripStatus } from '@/src/hooks/useTripStatus';
 import { useTripType } from '@/src/hooks/useTripType';
 import { getTripStatus } from '@/src/utils/tripStatus';
-import PopularDestinations from '@/src/components/PopularDestinations';
 import DestinationInsights from '@/src/components/DestinationInsights';
+import UgandaWildlifeHeroCarousel from '@/src/components/UgandaWildlifeHeroCarousel';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { MaskReveal } from '@/src/components/ui/MaskReveal';
 
 const CONTENT_PADDING = 16; // px-2 on both sides
 
@@ -79,7 +80,7 @@ const CarouselItem = memo(function CarouselItem({ t, alertsByTripId, recsByTripI
   const accentColor = 'blue';
 
   return (
-    <View>
+    <MaskReveal direction="up" distance={14} triggerKey={t.id}>
       <Pressable
         onPress={onPress}
         style={{ width: "100%" }}
@@ -169,7 +170,7 @@ const CarouselItem = memo(function CarouselItem({ t, alertsByTripId, recsByTripI
           </View>
         </Card>
       </Pressable>
-    </View>
+    </MaskReveal>
   );
 });
 
@@ -429,41 +430,44 @@ export default function DashboardScreen() {
 
     return (
       <>
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber ml-1">
+        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-lg font-sharetech ml-1">
           Quick Actions
         </SafeText>
-        <View className="flex-row flex-wrap gap-3 justify-between mt-3">
+        <View className="flex-col flex-wrap gap-3 justify-between mt-3">
           {actions.map((action) => {
             const IconComponent = action.iconFamily === 'MaterialCommunityIcons' ? MaterialCommunityIcons : Ionicons;
             return (
               <Pressable
                 key={action.key}
-                style={{ width: '48%' }}
+                style={{ width: '100%' }}
                 onPress={action.onPress}
                 disabled={action.disabled}
-                className="active:opacity-90"
+                className="active:opacity-90 flex-1"
               >
                 <View
-                  className={`p-3 rounded-3xl bg-tics-amber/35 border border-tics-amber/20 ${action.disabled ? 'opacity-50' : ''}`}
+                  className={`p-3 rounded-full flex-row items-center gap-3 bg-tics-amber/35 border border-tics-amber/20 ${action.disabled ? 'opacity-50' : ''}`}
                   style={{
                     borderWidth: 1,
                     borderColor: action.bgColor.replace('0.15', '0.1'),
                   }}
                 >
                   <View
-                    className="w-11 h-11 mb-2 rounded-full items-center justify-center"
+                    className="w-11 h-11 rounded-full items-center justify-center"
                     style={{
                       backgroundColor: action.color.replace(')', ',0.2)').replace('rgb', 'rgba'),
                     }}
                   >
                     <IconComponent name={action.icon as any} size={20} color="#fff" />
                   </View>
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-tics-text py-3">
-                    {action.label}
-                  </SafeText>
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-tics-muted">
-                    {action.subtitle}
-                  </SafeText>
+                  <View>
+                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-tics-text">
+                      {action.label}
+                    </SafeText>
+                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-tics-muted">
+                      {action.subtitle}
+                    </SafeText>
+                  </View>
+
                 </View>
               </Pressable>
             );
@@ -475,7 +479,7 @@ export default function DashboardScreen() {
 
   return (
     <View className="flex-1 pb-4 p-1">
-      <View className="rounded-4xl bg-tics-amber/35 border border-tics-amber/20 p-5">
+      <UgandaWildlifeHeroCarousel>
         <View className="flex-row items-start justify-between">
           <View className="flex-1">
             <SafeText
@@ -495,7 +499,7 @@ export default function DashboardScreen() {
             <Pressable
               onPress={() => router.push('/alerts-center' as any)}
               style={{ width: 46, height: 46 }}
-              className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20"
+              className="items-center justify-center rounded-full bg-black/40 border border-white/20"
             >
               <Ionicons name="notifications-outline" size={20} color="#fff" />
               {activeAlerts > 0 && showLiveAlerts ? (
@@ -505,7 +509,7 @@ export default function DashboardScreen() {
             <Pressable
               onPress={() => router.push('/profile' as any)}
               style={{ width: 46, height: 46 }}
-              className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/20 overflow-hidden"
+              className="items-center justify-center rounded-full bg-black/40 border border-white/20 overflow-hidden"
             >
               {profilePhotoURL ? (
                 <View style={{ width: 46, height: 46, overflow: 'hidden' }}>
@@ -522,14 +526,14 @@ export default function DashboardScreen() {
             style={{
               fontFamily: 'ShareTech_400Regular',
             }}
-            className="text-tics-muted mt-1">
+            className="text-white/80 mt-1">
             Here&apos;s your travel overview
           </SafeText>
         </View>
         <View className="">
           <DestinationInsights />
         </View>
-      </View>
+      </UgandaWildlifeHeroCarousel>
 
       <ScrollView className="px-1 mt-3" showsVerticalScrollIndicator={false}>
         {!uid ? (
@@ -736,14 +740,14 @@ export default function DashboardScreen() {
                 fontFamily: 'ShareTech_400Regular',
               }}
               className="text-tics-amber ml-1 text-[22px]">Add your trip</SafeText>
-            <SafeText
+            <Text
               style={{
                 fontFamily: 'ShareTech_400Regular',
                 fontSize: 13,
               }}
               className="mt-2 ml-1 text-tics-muted text-[12px] leading-5">
               Sync from email, import a booking, or enter manually to unlock monitoring.
-            </SafeText>
+            </Text>
             <Pressable
               onPress={() => router.push('/trip/add' as any)} className="mt-5 rounded-full p-6 bg-tics-amber/35 border border-tics-amber/20">
               <SafeText
@@ -851,11 +855,7 @@ export default function DashboardScreen() {
               ))}
             </View>
           </Card>
-        ) : (
-          <View>
-            <PopularDestinations />
-          </View>
-        )}
+        ) : null}
 
 
 

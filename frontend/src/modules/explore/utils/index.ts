@@ -91,6 +91,70 @@ export const DESTINATION_FALLBACK_ASSET: number = require(
   '../../../../assets/images/destination-fallback.jpg'
 );
 
+/**
+ * Category-aware bundled local fallback assets (already in frontend/assets/images/).
+ * Used ONLY as the final tier when every remote source in the cascading image
+ * waterfall fails or the device is offline — guarantees cards are never blank
+ * and don't all show the exact same placeholder photo.
+ */
+/* eslint-disable @typescript-eslint/no-require-imports */
+const WILDLIFE_FALLBACK_ASSETS: number[] = [
+  require('../../../../assets/images/uganda/uganda-elephants.jpg'),
+  require('../../../../assets/images/uganda/uganda-lion.jpg'),
+  require('../../../../assets/images/uganda/uganda-giraffes.jpg'),
+  require('../../../../assets/images/uganda/uganda-gorilla.jpg'),
+  require('../../../../assets/images/uganda/uganda-crane.jpg'),
+];
+
+const GENERAL_FALLBACK_ASSETS: number[] = [
+  require('../../../../assets/images/slide1.jpg'),
+  require('../../../../assets/images/slide2.jpg'),
+  require('../../../../assets/images/slide3.jpg'),
+  require('../../../../assets/images/slide4.jpg'),
+  require('../../../../assets/images/slide5.jpg'),
+  require('../../../../assets/images/slide6.jpg'),
+  require('../../../../assets/images/slide7.jpg'),
+  require('../../../../assets/images/slide8.jpg'),
+  require('../../../../assets/images/slide9.jpg'),
+  DESTINATION_FALLBACK_ASSET,
+];
+/* eslint-enable @typescript-eslint/no-require-imports */
+
+/** Compliant User-Agent required by Wikimedia so Android OkHttp/Glide does not get HTTP 403. */
+export const WIKIMEDIA_IMAGE_HEADERS: Record<string, string> = {
+  'User-Agent': 'TICS-Explore/1.0 (https://tics.app; contact@tics.app)',
+};
+
+export function isWikimediaUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return /^https?:\/\/[^/]*\.(wikimedia|wikipedia)\.org\//i.test(url.trim());
+}
+
+function stableHash(input: string): number {
+  let hash = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    hash = ((hash << 5) - hash + input.charCodeAt(i)) | 0;
+  }
+  return Math.abs(hash);
+}
+
+/**
+ * Pick a deterministic, category-appropriate local bundled asset so wildlife /
+ * game parks get wildlife imagery and different cards show varied travel photos
+ * even when offline.
+ */
+export function getCategoryFallbackAsset(
+  category?: string | null,
+  seed?: string | null
+): number {
+  const cat = (category || '').toLowerCase();
+  const idxSeed = stableHash(`${cat}|${seed || 'tics'}`);
+  if (/(wildlife|safari|national[_ ]?park|game[_ ]?park|zoo|nature|reserve|forest|park)/i.test(cat)) {
+    return WILDLIFE_FALLBACK_ASSETS[idxSeed % WILDLIFE_FALLBACK_ASSETS.length];
+  }
+  return GENERAL_FALLBACK_ASSETS[idxSeed % GENERAL_FALLBACK_ASSETS.length];
+}
+
 /** Strings that look like URLs but are actually null/undefined artifacts. */
 const INVALID_URL_VALUES = new Set(['', 'undefined', 'null', 'none', 'n/a']);
 
@@ -127,17 +191,79 @@ function firebaseStorageToHttps(gsUrl: string): string | null {
 }
 
 /**
- * CENTRAL IMAGE SOURCE CONTRACT (React Native <Image>):
- *   remote URL   → source={{ uri }}
+ * CENTRAL IMAGE SOURCE CONTRACT (React Native / expo-image):
+ *   remote URL   → source={{ uri, headers? }} (adds Wikimedia User-Agent so Android never gets 403)
  *   local asset  → source={number} (Metro module from require())
- * Never mix the two shapes. Non-HTTP/empty candidates resolve to the
- * deterministic LOCAL bundled fallback (works offline, after `expo start -c`).
+ * Never mix the two shapes. Non-HTTP/empty candidates resolve to a deterministic
+ * LOCAL bundled fallback (works offline, after `expo start -c`).
  */
-export function toImageSource(candidate: string | null | undefined): ImageSourcePropType {
+export function toImageSource(
+  candidate: string | null | undefined,
+  category?: string | null,
+  seed?: string | null
+): ImageSourcePropType {
   if (candidate && /^https?:\/\//i.test(candidate.trim())) {
-    return { uri: candidate.trim() };
+    const uri = candidate.trim();
+    if (isWikimediaUrl(uri)) {
+      return { uri, headers: WIKIMEDIA_IMAGE_HEADERS };
+    }
+    return { uri };
+  }
+  if (category || seed) {
+    return getCategoryFallbackAsset(category, seed);
   }
   return DESTINATION_FALLBACK_ASSET;
+}
+
+/**
+ * CENTRALIZED MULTI-IMAGE RESOLVER.
+ * Extracts EVERY valid, deduplicated remote image URL from a destination/place
+ * record so render components can cascade through backup URLs if #1 fails.
+ */
+export function resolveDestinationImages(
+  destination: Record<string, unknown> | null | undefined
+): string[] {
+  if (!destination || typeof destination !== 'object') return [];
+  const d = destination as Record<string, any>;
+  const collected: string[] = [];
+
+  const push = (raw: unknown) => {
+    if (!isValidImageUrl(raw)) return;
+    let url = (raw as string).trim();
+    if (/^gs:\/\//i.test(url)) {
+      const https = firebaseStorageToHttps(url);
+      if (!https) return;
+      url = https;
+    }
+    if (!collected.includes(url)) collected.push(url);
+  };
+
+  const pushList = (list: unknown) => {
+    if (!Array.isArray(list)) {
+      push(list);
+      return;
+    }
+    for (const item of list) {
+      if (typeof item === 'string') push(item);
+      else if (item && typeof item === 'object') {
+        push(item.url ?? item.uri ?? item.src ?? item.downloadUrl ?? item.imageUrl);
+      }
+    }
+  };
+
+  push(d.coverImage);
+  push(d.imageUrl);
+  push(d.image);
+  push(d.photoUrl);
+  push(d.photo);
+  push(d.heroImage);
+  pushList(d.images);
+  pushList(d.imageUrls);
+  pushList(d.photos);
+  pushList(d.gallery);
+  push(d.thumbnail);
+
+  return collected;
 }
 
 /**
@@ -154,40 +280,8 @@ export function toImageSource(candidate: string | null | undefined): ImageSource
 export function resolveDestinationImage(
   destination: Record<string, unknown> | null | undefined
 ): string | null {
-  if (!destination || typeof destination !== 'object') return null;
-  const d = destination as Record<string, any>;
-
-  const candidates: unknown[] = [
-    d.images?.[0]?.url,
-    d.images?.[0]?.uri,
-    d.images?.find?.((im: any) => im?.url)?.url,
-    Array.isArray(d.photos) ? d.photos[0]?.url : undefined,
-    Array.isArray(d.photos) ? d.photos[0] : undefined,
-    typeof d.photos === 'string' ? d.photos : undefined,
-    d.imageUrl,
-    d.image,
-    d.photoUrl,
-    d.photo,
-    d.coverImage,
-    d.heroImage,
-    d.thumbnail,
-  ];
-
-  for (const raw of candidates) {
-    if (!isValidImageUrl(raw)) continue;
-    let url = (raw as string).trim();
-    if (/^gs:\/\//i.test(url)) {
-      const https = firebaseStorageToHttps(url);
-      if (!https) continue;
-      url = https;
-    }
-    return url;
-  }
-
-  // Misses are expected for enrichment-dependent records — toImageSource()
-  // renders the local bundled fallback. Per-render logging here produced
-  // massive log spam; re-enable temporarily if debugging image fields.
-  return null;
+  const all = resolveDestinationImages(destination);
+  return all[0] ?? null;
 }
 
 /**

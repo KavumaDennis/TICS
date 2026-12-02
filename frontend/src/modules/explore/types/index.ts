@@ -255,30 +255,6 @@ export type FeedItemType =
   | 'travel_tip'
   | 'road_condition';
 
-export interface JourneyFeedItem {
-  id: string;
-  type: FeedItemType;
-  title: string;
-  description: string;
-  imageUrl: string;
-  destinationId: string;
-  eventId: string | null;
-  source: 'destination' | 'event' | 'alert' | 'recommendation' | 'weather' | 'traffic';
-  priority: number;
-  expiryDate: Date | null;
-  cta: {
-    label: string;
-    action: 'coordinate_journey' | 'view_destination' | 'view_event' | 'view_alert';
-  };
-  metadata: Record<string, unknown>;
-  badge?: {
-    label: string;
-    icon: string;
-    color: string;
-  };
-  createdAt: Date;
-}
-
 /* ── Search Types ───────────────────────────────────────────────────────────── */
 
 export type SearchResultType =
@@ -443,7 +419,6 @@ export interface ExploreState {
   popular: Destination[];
   featured: Destination[];
   recommendations: ExploreRecommendation[];
-  journeyFeed: JourneyFeedItem[];
   recentlyViewed: Destination[];
   nearby: NearbyItem[];
   events: Event[];
@@ -471,6 +446,5 @@ export interface ExploreSectionsState {
   popular: SectionState<Destination>;
   events: SectionState<Event>;
   weekendEscapes: SectionState<WeekendEscape>;
-  journeyFeed: SectionState<JourneyFeedItem>;
   continueExploring: SectionState<Destination>;
 }

@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
+import { toast } from '@/src/components/ui/ToastProvider';
 
 export type Alert = {
   id: string;
@@ -156,27 +157,54 @@ export const useAlertStore = create<AlertState>((set, get) => ({
 
   markAlertRead: async (alertId) => {
     if (!alertId) return;
-    const db = getFirebaseFirestore();
-    await updateDoc(doc(db, 'alerts', alertId), { read: true });
-    set((state) => {
-      const nextByTrip: Record<string, Alert[]> = {};
-      for (const [tid, list] of Object.entries(state.alertsByTripId)) {
-        nextByTrip[tid] = list.map((a) => (a.id === alertId ? { ...a, read: true } : a));
-      }
-      return {
-        alertsByTripId: nextByTrip,
-        userAlerts: state.userAlerts.map((a) => (a.id === alertId ? { ...a, read: true } : a)),
-      };
+    const prevByTrip = get().alertsByTripId;
+    const prevUserAlerts = get().userAlerts;
+
+    // Optimistic update (<16ms)
+    const nextByTrip: Record<string, Alert[]> = {};
+    for (const [tid, list] of Object.entries(prevByTrip)) {
+      nextByTrip[tid] = list.map((a) => (a.id === alertId ? { ...a, read: true } : a));
+    }
+    set({
+      alertsByTripId: nextByTrip,
+      userAlerts: prevUserAlerts.map((a) => (a.id === alertId ? { ...a, read: true } : a)),
     });
+
+    try {
+      const db = getFirebaseFirestore();
+      await updateDoc(doc(db, 'alerts', alertId), { read: true });
+    } catch (e: any) {
+      set({ alertsByTripId: prevByTrip, userAlerts: prevUserAlerts });
+      toast.error(e?.message ?? 'Could not mark alert as read.');
+      throw e;
+    }
   },
 
   markAllRead: async (tripId) => {
-    const db = getFirebaseFirestore();
-    const alerts = get().alertsByTripId[tripId] ?? [];
-    await Promise.all(
-      alerts
-        .filter((a) => !a.read)
-        .map((a) => updateDoc(doc(db, 'alerts', a.id), { read: true }))
-    );
+    const prevByTrip = get().alertsByTripId;
+    const prevUserAlerts = get().userAlerts;
+    const alerts = prevByTrip[tripId] ?? [];
+    const unreadIds = new Set(alerts.filter((a) => !a.read).map((a) => a.id));
+    if (unreadIds.size === 0) return;
+
+    // Optimistic update (<16ms)
+    set({
+      alertsByTripId: {
+        ...prevByTrip,
+        [tripId]: alerts.map((a) => ({ ...a, read: true })),
+      },
+      userAlerts: prevUserAlerts.map((a) => (unreadIds.has(a.id) ? { ...a, read: true } : a)),
+    });
+
+    try {
+      const db = getFirebaseFirestore();
+      await Promise.all(
+        Array.from(unreadIds).map((id) => updateDoc(doc(db, 'alerts', id), { read: true })),
+      );
+    } catch (e: any) {
+      set({ alertsByTripId: prevByTrip, userAlerts: prevUserAlerts });
+      toast.error(e?.message ?? 'Could not mark alerts read. Restored.');
+      throw e;
+    }
   },
 }));

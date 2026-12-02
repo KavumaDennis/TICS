@@ -27,7 +27,6 @@ import type {
   WeekendEscape,
   NearbyItem,
   ExploreRecommendation,
-  JourneyFeedItem,
 } from '@/src/modules/explore/types';
 import type {
   ExploreLoadingState,
@@ -44,7 +43,6 @@ export interface ExploreSectionData {
   nearby: NearbyItem[];
   events: Event[];
   aiRecommendations: ExploreRecommendation[];
-  journeyFeed: JourneyFeedItem[];
   weekendEscapes: WeekendEscape[];
 }
 
@@ -76,7 +74,6 @@ const INITIAL_DATA: ExploreSectionData = {
   nearby: [],
   events: [],
   aiRecommendations: [],
-  journeyFeed: [],
   weekendEscapes: [],
 };
 
@@ -112,7 +109,6 @@ export function useProgressiveExplore(
       nearby: [],
       events: [],
       aiRecommendations: [],
-      journeyFeed: [],
       weekendEscapes: [],
     };
   }

@@ -16,7 +16,7 @@ export default function TripCard({ trip, onPress }: { trip: Trip; onPress: () =>
     <Pressable onPress={onPress} className="active:opacity-85">
       <Card
         accent="blue"
-        className={`flex-row items-center justify-between p-4 rounded-4xl bg-tics-amber/25 border border-tics-amber/10
+        className={`flex-row items-center justify-between p-4 rounded-3xl bg-tics-amber/25 border border-tics-amber/10
           }`}
       >
         <View className='flex-row flex-1 min-w-0 items-center gap-5'>

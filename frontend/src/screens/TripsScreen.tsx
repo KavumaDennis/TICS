@@ -134,7 +134,7 @@ export default function TripsScreen() {
                 <View className="flex-row items-center justify-between">
                   <SafeText
                     style={{ fontFamily: 'ShareTech_400Regular' }}
-                    className="text-tics-amber text-[16px]"
+                    className="text-tics-text text-lg font-sharetech"
                   >
                     Completed Trips ({completedTrips.length})
                   </SafeText>

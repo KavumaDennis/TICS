@@ -54,14 +54,14 @@ function LiveClock() {
 
   return (
     <div
-      className="hidden items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 md:inline-flex"
+      className="hidden items-center gap-2 border border-brand-500/30 bg-brand-600/20 px-3.5 py-1.5 md:inline-flex"
       aria-label="Live operations clock"
     >
       <span className="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-success-400" />
-      <span className="hidden text-[10px] font-semibold tracking-[0.08em] text-ink-subtle xl:inline">
+      <span className="hidden font-sharetech text-[10px] tracking-[0.1em] text-brand-300 xl:inline">
         {dayStr}
       </span>
-      <span className="hidden text-ink-subtle/40 xl:inline">·</span>
+      <span className="hidden text-brand-400/50 xl:inline">·</span>
       <span className="font-data text-xs text-ink">{timeStr}</span>
     </div>
   );
@@ -123,7 +123,7 @@ function OperatorPanel({ collapsed, onCollapse }: { collapsed: boolean; onCollap
           to="/profile"
           title={displayName}
           aria-label={`Open profile for ${displayName}`}
-          className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-500/15 text-xs font-semibold text-brand-300 ring-1 ring-inset ring-brand-500/25 transition-colors hover:bg-brand-500/25"
+          className="flex h-9 w-9 items-center justify-center bg-brand-500/15 text-xs font-semibold text-brand-300 ring-1 ring-inset ring-brand-500/25 transition-colors hover:bg-brand-500/25"
         >
           {initials}
         </Link>
@@ -141,16 +141,16 @@ function OperatorPanel({ collapsed, onCollapse }: { collapsed: boolean; onCollap
     <div>
       <Link
         to="/profile"
-        className="group flex items-center gap-2.5 rounded-lg p-2 transition-colors hover:bg-white/[0.05]"
+        className="group flex items-center gap-2.5 border border-brand-500/20 bg-brand-600/15 p-2 transition-colors hover:border-brand-400/40 hover:bg-brand-600/25"
       >
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-500/15 text-xs font-semibold text-brand-300 ring-1 ring-inset ring-brand-500/25">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center border border-brand-400/35 bg-brand-600/35 font-sharetech text-xs text-white">
           {initials}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium text-ink">{displayName}</span>
+          <span className="block truncate font-sharetech text-[13px] text-ink">{displayName}</span>
           <span className="block truncate text-2xs text-ink-subtle">{operator?.email}</span>
         </span>
-        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-subtle transition-transform group-hover:translate-x-0.5" />
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-brand-300 transition-transform group-hover:translate-x-0.5" />
       </Link>
       <div className="mt-1 flex items-center gap-1">
         <button
@@ -181,9 +181,9 @@ function MobileTabBar({ onMore }: { onMore: () => void }) {
   return (
     <nav
       aria-label="Primary mobile"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.07] bg-navy-900/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
+      className="fixed inset-x-2 bottom-2 z-40 rounded-full border border-brand-500/30 bg-navy-800/95 p-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] shadow-float lg:hidden"
     >
-      <div className="grid grid-cols-5">
+      <div className="grid grid-cols-5 gap-1">
         {MOBILE_TABS.map((tab) => {
           const Icon = tab.icon;
           const active = isActivePath(location.pathname, tab.path);
@@ -192,11 +192,13 @@ function MobileTabBar({ onMore }: { onMore: () => void }) {
               key={tab.path}
               to={tab.path}
               aria-current={active ? 'page' : undefined}
-              className={`flex min-h-[56px] flex-col items-center justify-center gap-1 text-[10px] font-medium transition-colors ${
-                active ? 'text-brand-300' : 'text-ink-subtle hover:text-ink-muted'
+              className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-full border font-sharetech text-[10px] transition-colors ${
+                active
+                  ? 'border-brand-500/35 bg-brand-600/35 text-white'
+                  : 'border-transparent text-ink-subtle hover:text-ink-muted'
               }`}
             >
-              <Icon className="h-[20px] w-[20px]" strokeWidth={active ? 2.1 : 1.8} />
+              <Icon className="h-[19px] w-[19px]" strokeWidth={active ? 2.1 : 1.8} />
               {tab.label}
             </Link>
           );
@@ -204,9 +206,9 @@ function MobileTabBar({ onMore }: { onMore: () => void }) {
         <button
           type="button"
           onClick={onMore}
-          className="flex min-h-[56px] flex-col items-center justify-center gap-1 text-[10px] font-medium text-ink-subtle transition-colors hover:text-ink-muted"
+          className="flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-full border border-transparent font-sharetech text-[10px] text-ink-subtle transition-colors hover:text-ink-muted"
         >
-          <Menu className="h-[20px] w-[20px]" strokeWidth={1.8} />
+          <Menu className="h-[19px] w-[19px]" strokeWidth={1.8} />
           More
         </button>
       </div>
@@ -251,9 +253,9 @@ function MobileDrawer({ open, onClose }: { open: boolean; onClose: () => void })
         role="dialog"
         aria-modal="true"
         aria-label="Navigation menu"
-        className="absolute inset-y-0 right-0 flex w-[320px] max-w-[88vw] flex-col border-l border-white/[0.07] bg-navy-900 shadow-float animate-slide-in-right"
+        className="absolute inset-y-0 right-0 flex w-[320px] max-w-[88vw] flex-col border-l border-brand-500/25 bg-navy-900 shadow-float animate-slide-in-right"
       >
-        <div className="flex h-14 items-center justify-between border-b border-white/[0.06] px-4">
+        <div className="flex h-16 items-center justify-between border-b border-brand-500/15 px-4">
           <Brand compact />
           <button ref={closeRef} onClick={onClose} aria-label="Close menu" className="icon-btn">
             <X className="h-4 w-4" />
@@ -289,20 +291,20 @@ function MobileDrawer({ open, onClose }: { open: boolean; onClose: () => void })
           ))}
         </div>
 
-        <div className="border-t border-white/[0.06] p-3">
+        <div className="border-t border-brand-500/15 p-3">
           <Link
             to="/profile"
             onClick={onClose}
-            className="flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-white/[0.05]"
+            className="flex items-center gap-3 rounded-full border border-brand-500/20 bg-brand-600/15 p-2 transition-colors hover:border-brand-400/40 hover:bg-brand-600/25"
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-500/15 text-xs font-semibold text-brand-300 ring-1 ring-inset ring-brand-500/25">
+            <span className="flex h-9 w-9 items-center justify-center rounded-full border border-brand-400/35 bg-brand-600/35 font-sharetech text-xs text-white">
               {initialsOf(displayName)}
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-ink">{displayName}</span>
+              <span className="block truncate font-sharetech text-sm text-ink">{displayName}</span>
               <span className="block truncate text-xs text-ink-subtle">{operator?.email}</span>
             </span>
-            <ChevronRight className="h-4 w-4 text-ink-subtle" />
+            <ChevronRight className="h-4 w-4 text-brand-300" />
           </Link>
           <button
             onClick={() => void signOut()}
@@ -376,34 +378,34 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
       <div className="mx-auto flex min-h-screen w-full max-w-[1728px]">
         <aside
-          className={`sticky top-0 hidden h-screen shrink-0 flex-col border-r border-white/[0.06] bg-navy-800/50 transition-[width] duration-200 lg:flex ${
+          className={`sticky top-0 hidden h-screen shrink-0 flex-col border border-brand-500/5 bg-[rgba(30,86,205,0.14)] transition-[width] duration-200 lg:flex ${
             collapsed ? 'w-[76px]' : 'w-[264px]'
           }`}
         >
           <div
-            className={`flex h-14 shrink-0 items-center border-b border-white/[0.06] ${
-              collapsed ? 'justify-center px-2' : 'justify-between px-3.5'
+            className={`flex h-16 shrink-0 items-center border-b border-brand-500/15 ${
+              collapsed ? 'justify-center px-2' : 'justify-between px-4'
             }`}
           >
             {collapsed ? <Brand markOnly /> : <Brand />}
           </div>
           <SidebarNav collapsed={collapsed} />
-          <div className="border-t border-white/[0.06] p-2.5">
+          <div className="b p-2.5">
             <OperatorPanel collapsed={collapsed} onCollapse={toggleCollapsed} />
           </div>
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-navy-950/80 backdrop-blur-xl">
-            <div className="flex h-14 items-center gap-3 px-4 sm:px-6 lg:px-8">
+          <header className="sticky top-0 z-30 bg-navy-900/95">
+            <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-8">
               <div className="flex items-center lg:hidden">
                 <Brand compact />
               </div>
 
               <div className="hidden min-w-0 items-center gap-1.5 lg:flex" aria-current="page">
-                <span className="text-xs text-ink-subtle">{currentGroup ?? 'Operator Console'}</span>
-                <ChevronRight className="h-3 w-3 text-ink-subtle/70" />
-                <span className="truncate text-[13px] font-medium text-ink">
+                <span className="font-sharetech text-xs uppercase tracking-[0.08em] text-brand-300/75">{currentGroup ?? 'Operator Console'}</span>
+                <ChevronRight className="h-3 w-3 text-brand-400/60" />
+                <span className="truncate font-sharetech text-[14px] text-ink">
                   {currentItem?.label ?? 'Overview'}
                 </span>
               </div>
@@ -412,11 +414,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 <button
                   type="button"
                   onClick={() => setPaletteOpen(true)}
-                  className="group flex min-h-[34px] items-center gap-2.5 rounded-full border border-white/[0.09] bg-white/[0.035] px-3.5 text-xs text-ink-subtle shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition-[border-color,background-color,color,transform] duration-150 hover:border-white/[0.18] hover:bg-white/[0.06] hover:text-ink-muted active:scale-[0.98]"
+                  className="group flex min-h-[36px] items-center gap-2.5 border border-brand-500/35 bg-navy-700/85 px-4 text-xs text-ink-subtle transition-[border-color,background-color,color,transform] duration-150 hover:border-brand-400/60 hover:bg-brand-600/20 hover:text-ink active:scale-[0.98]"
                   aria-label="Search pages and actions"
                 >
-                  <Search className="h-3.5 w-3.5 transition-colors group-hover:text-brand-300" />
-                  <span className="hidden sm:inline">Search travelers, trips, drivers...</span>
+                  <Search className="h-3.5 w-3.5 text-brand-400 transition-colors group-hover:text-brand-300" />
+                  <span className="hidden font-sharetech sm:inline">Search travelers, trips, drivers...</span>
                   <span className="kbd hidden sm:inline-flex">/</span>
                 </button>
 

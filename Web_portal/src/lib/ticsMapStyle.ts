@@ -1,9 +1,9 @@
 /**
  * ticsMapStyle.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * Custom Google Maps API styling matching the TICS matte dark-navy palette
- * (navy-950 #05070f, navy-900 #070a14, navy-800 #0b0f1f, navy-700 #111728,
- * navy-500 #232d47, brand-400 #60a5fa, ink-subtle #8b96ae).
+ * Custom Google Maps API styling matching the TICS mobile & portal matte dark-navy
+ * palette (navy-900 #0a0b1e, navy-800 #0d1028, navy-700 #121332, brand-600 #1e56cd,
+ * brand-400 #60a5fa, ink-subtle #94a3b8).
  *
  * Also provides a resilient Google Maps JS API loader that gracefully falls
  * back if the API key is missing, offline, or hits a referrer/API restriction.
@@ -17,9 +17,9 @@ export interface TicsMapStyleRule {
 }
 
 export const TICS_GOOGLE_MAP_STYLES: TicsMapStyleRule[] = [
-  { elementType: 'geometry', stylers: [{ color: '#0b0f1f' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#070a14' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#8b96ae' }] },
+  { elementType: 'geometry', stylers: [{ color: '#0d1028' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#0a0b1e' }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#94a3b8' }] },
   {
     featureType: 'administrative',
     elementType: 'geometry.stroke',
@@ -127,7 +127,7 @@ export const TICS_GOOGLE_MAP_STYLES: TicsMapStyleRule[] = [
   {
     featureType: 'water',
     elementType: 'geometry',
-    stylers: [{ color: '#05070f' }],
+    stylers: [{ color: '#070817' }],
   },
   {
     featureType: 'water',
@@ -137,7 +137,7 @@ export const TICS_GOOGLE_MAP_STYLES: TicsMapStyleRule[] = [
   {
     featureType: 'water',
     elementType: 'labels.text.stroke',
-    stylers: [{ color: '#05070f' }],
+    stylers: [{ color: '#070817' }],
   },
 ];
 

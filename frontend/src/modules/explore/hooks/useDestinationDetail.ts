@@ -9,10 +9,12 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { toast } from '@/src/components/ui/ToastProvider';
+import { haptics } from '@/src/motion/haptics';
 import { ExploreService } from '@/src/modules/explore/services';
 import { DestinationCache } from '@/src/modules/explore/services/discovery/DestinationCache';
 import { FirestoreExploreRepository } from '@/src/modules/explore/services/firestore/FirestoreExploreRepository';
-import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
+import { isExploreFirestoreMode, isOpenStreetMapEnabled } from '@/src/modules/explore/config/exploreConfig';
 import { OpenStreetMapProvider } from '@/src/modules/explore/services/discovery/providers/OpenStreetMapProvider';
 import { toDestination } from '@/src/modules/explore/services/discovery/DestinationAggregator';
 import {
@@ -53,7 +55,7 @@ export function useDestinationDetail(
   const [relatedDestinations, setRelatedDestinations] = useState<Destination[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const saving = false;
   const [isSaved, setIsSaved] = useState(false);
 
   const user = useAuthStore((s: any) => s.user);
@@ -144,7 +146,7 @@ export function useDestinationDetail(
         let liveDest: Destination | null = null;
         try {
           if (
-            !isExploreFirestoreMode() &&
+            isOpenStreetMapEnabled() &&
             /^tics:openstreetmap:|^escape_tics:openstreetmap:/.test(destinationId)
           ) {
             const osmId = destinationId.replace(/^escape_/, '');
@@ -194,29 +196,43 @@ export function useDestinationDetail(
     await loadDestination();
   }, [loadDestination]);
 
-  /* ── Save / Unsave ────────────────────────────────────────────────────────── */
+  /* ── Save / Unsave (Doherty Threshold: Optimistic UI + Clean Rollback) ────── */
 
   const saveDestination = useCallback(async (): Promise<boolean> => {
     if (!userId) return false;
-    setSaving(true);
-    const success = await ExploreService.saveDestination(userId, destinationId, destination);
-    if (success) {
-      setIsSaved(true);
-      ExploreService.trackAnalyticsEvent(userId, 'destination_saved', { destinationId });
+    haptics.success();
+    setIsSaved(true);
+    try {
+      const success = await ExploreService.saveDestination(userId, destinationId, destination);
+      if (success) {
+        ExploreService.trackAnalyticsEvent(userId, 'destination_saved', { destinationId });
+        return true;
+      }
+      setIsSaved(false);
+      toast.error('Could not save destination. Please try again.');
+      return false;
+    } catch {
+      setIsSaved(false);
+      toast.error('Could not save destination. Please try again.');
+      return false;
     }
-    setSaving(false);
-    return success;
   }, [userId, destinationId, destination]);
 
   const unsaveDestination = useCallback(async (): Promise<boolean> => {
     if (!userId) return false;
-    setSaving(true);
-    const success = await ExploreService.unsaveDestination(userId, destinationId);
-    if (success) {
-      setIsSaved(false);
+    haptics.light();
+    setIsSaved(false);
+    try {
+      const success = await ExploreService.unsaveDestination(userId, destinationId);
+      if (success) return true;
+      setIsSaved(true);
+      toast.error('Could not remove saved destination. Restored.');
+      return false;
+    } catch {
+      setIsSaved(true);
+      toast.error('Could not remove saved destination. Restored.');
+      return false;
     }
-    setSaving(false);
-    return success;
   }, [userId, destinationId]);
 
   return {

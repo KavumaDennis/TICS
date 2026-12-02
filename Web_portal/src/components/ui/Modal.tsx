@@ -104,9 +104,9 @@ export default function Modal({
         tabIndex={-1}
         className={`modal-panel ${SIZES[size]}`}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.06] px-5 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-brand-500/20 px-5 py-4">
           <div className="min-w-0">
-            <h2 id={titleId} className="text-[15px] font-semibold text-ink">
+            <h2 id={titleId} className="font-sharetech text-[17px] text-ink">
               {title}
             </h2>
             {description && (
@@ -115,7 +115,7 @@ export default function Modal({
               </p>
             )}
           </div>
-          <button type="button" onClick={onClose} aria-label="Close dialog" className="icon-btn -mr-2 -mt-1.5">
+          <button type="button" onClick={onClose} aria-label="Close dialog" className="icon-btn -mr-2 -mt-1">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -123,7 +123,7 @@ export default function Modal({
         {children && <div className="px-5 py-4">{children}</div>}
 
         {footer && (
-          <div className="flex flex-wrap justify-end gap-2 border-t border-white/[0.06] bg-navy-900/40 px-5 py-3.5">
+          <div className="flex flex-wrap justify-end gap-2 border-t border-brand-500/20 bg-navy-900/50 px-5 py-3.5">
             {footer}
           </div>
         )}

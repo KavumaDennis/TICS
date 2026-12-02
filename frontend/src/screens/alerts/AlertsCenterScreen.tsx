@@ -24,6 +24,9 @@ import { useTripStatus } from '@/src/hooks/useTripStatus';
 import { useAlertModal } from '@/src/components/AlertModal';
 import { refreshTripMonitoring } from '@/src/firebase/callables';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { MorphIcon } from '@/src/components/ui/MorphIcon';
+import { toast } from '@/src/components/ui/ToastProvider';
+import { haptics } from '@/src/motion/haptics';
 import { useNotificationStore } from '@/src/store/notificationStore';
 import {
   FilterChip,
@@ -61,6 +64,42 @@ const CATEGORY_ICONS: Record<string, IoniconName> = {
   transport: 'car-outline',
   general: 'information-circle-outline',
 };
+
+const STATUS_OPTIONS: {
+  key: AlertStatusFilter;
+  label: string;
+  icon: IoniconName;
+  color: string;
+}[] = [
+  { key: 'all', label: 'All', icon: 'layers-outline', color: '#93C5FD' },
+  { key: 'active', label: 'Active', icon: 'pulse-outline', color: '#EF4444' },
+  { key: 'unread', label: 'Unread', icon: 'mail-unread-outline', color: '#60A5FA' },
+  { key: 'resolved', label: 'Resolved', icon: 'checkmark-done-outline', color: '#94A3B8' },
+];
+
+const SEVERITY_OPTIONS: {
+  key: AlertSeverityFilter;
+  label: string;
+  icon: IoniconName;
+  color: string;
+  bg: string;
+}[] = [
+  { key: 'all', label: 'All', icon: 'funnel-outline', color: '#93C5FD', bg: 'rgba(30,86,205,0.40)' },
+  { key: 'critical', label: 'Critical', icon: 'alert-circle-outline', color: '#EF4444', bg: 'rgba(239,68,68,0.38)' },
+  { key: 'warning', label: 'Warning', icon: 'warning-outline', color: '#F59E0B', bg: 'rgba(245,158,11,0.38)' },
+  { key: 'info', label: 'Info', icon: 'information-circle-outline', color: '#60A5FA', bg: 'rgba(59,130,246,0.40)' },
+];
+
+const CATEGORY_OPTIONS: {
+  key: AlertCategoryFilter;
+  label: string;
+  icon: IoniconName;
+}[] = [
+  { key: 'all', label: 'All', icon: 'apps-outline' },
+  { key: 'flight', label: 'Flight', icon: 'airplane-outline' },
+  { key: 'weather', label: 'Weather', icon: 'cloud-outline' },
+  { key: 'transport', label: 'Transport', icon: 'car-outline' },
+];
 
 function severityMeta(sev: Alert['severity'] | string, isResolved: boolean): {
   tone: SemanticTone;
@@ -126,6 +165,7 @@ export default function AlertsCenterScreen() {
   const [severityFilter, setSeverityFilter] = useState<AlertSeverityFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<AlertCategoryFilter>('all');
   const [sortBy, setSortBy] = useState<AlertSortOption>('severity');
+  const [openDropdown, setOpenDropdown] = useState<'status' | 'filters' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [markingRead, setMarkingRead] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -203,12 +243,9 @@ export default function AlertsCenterScreen() {
     setMarkingRead(true);
     try {
       await useAlertStore.getState().markAllRead(trip.id);
-    } catch (e: any) {
-      showRefreshAlert(
-        'Could not mark alerts read',
-        e?.message ?? 'Your alerts were not updated. Please try again.',
-        [{ text: 'OK', style: 'primary' }],
-      );
+      toast.success('All alerts marked as read');
+    } catch {
+      // Optimistic rollback + subtle error toast handled inside alertStore
     } finally {
       setMarkingRead(false);
     }
@@ -219,10 +256,31 @@ export default function AlertsCenterScreen() {
     setSeverityFilter('all');
     setCategoryFilter('all');
     setSortBy('severity');
+    setOpenDropdown(null);
   };
 
   const hasActiveFilters =
     statusFilter !== 'all' || severityFilter !== 'all' || categoryFilter !== 'all';
+
+  const activeSecondaryCount =
+    (severityFilter !== 'all' ? 1 : 0) + (categoryFilter !== 'all' ? 1 : 0);
+
+  const activeStatusMeta =
+    STATUS_OPTIONS.find((opt) => opt.key === statusFilter) ?? STATUS_OPTIONS[0];
+
+  const secondaryFilterLabel = useMemo(() => {
+    const parts: string[] = [];
+    if (severityFilter !== 'all') {
+      const sev = SEVERITY_OPTIONS.find((o) => o.key === severityFilter);
+      if (sev) parts.push(sev.label);
+    }
+    if (categoryFilter !== 'all') {
+      const cat = CATEGORY_OPTIONS.find((o) => o.key === categoryFilter);
+      if (cat) parts.push(cat.label);
+    }
+    if (parts.length > 0) return parts.join(' · ');
+    return sortBy === 'severity' ? 'Filter · Severity' : 'Filter · Newest';
+  }, [severityFilter, categoryFilter, sortBy]);
 
   const counts = useMemo(() => {
     const active = uniqueAlerts.filter((a) => isAlertEffectivelyActive(a, tripEnded)).length;
@@ -302,42 +360,323 @@ export default function AlertsCenterScreen() {
         </ScrollView>
       )}
 
-      {/* Status filter row */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={{ maxHeight: 46 }}
-        contentContainerStyle={{ paddingHorizontal: 10, paddingVertical: 4, gap: 8, alignItems: 'center' }}
-      >
-        <FilterChip label="All" count={counts.all} active={statusFilter === 'all'} onPress={() => setStatusFilter('all')} />
-        <FilterChip label="Active" count={counts.active} active={statusFilter === 'active'} tone="warning" icon="pulse-outline" onPress={() => setStatusFilter('active')} />
-        <FilterChip label="Unread" count={counts.unread} active={statusFilter === 'unread'} tone="info" icon="mail-unread-outline" onPress={() => setStatusFilter('unread')} />
-        <FilterChip label="Resolved" count={counts.resolved} active={statusFilter === 'resolved'} tone="neutral" icon="checkmark-done-outline" onPress={() => setStatusFilter('resolved')} />
-      </ScrollView>
+      {/* 50/50 Dual Dropdown Filter Bar */}
+      <View className="mx-2 mt-1 mb-2 flex-row gap-2">
+        {/* Left 50%: Status dropdown (All, Active, Unread, Resolved) */}
+        <Pressable
+          onPress={() => {
+            haptics.selection();
+            setOpenDropdown((prev) => (prev === 'status' ? null : 'status'));
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Filter by alert status"
+          accessibilityState={{ expanded: openDropdown === 'status' }}
+          style={{
+            minHeight: 44,
+            backgroundColor:
+              openDropdown === 'status' || statusFilter !== 'all'
+                ? 'rgba(30,86,205,0.30)'
+                : 'rgba(255,255,255,0.05)',
+          }}
+          className="flex-1 flex-row items-center justify-between rounded-full px-3.5 py-2.5 active:opacity-85"
+        >
+          <View className="flex-row items-center gap-2 flex-1 mr-1">
+            <Ionicons name={activeStatusMeta.icon} size={15} color={activeStatusMeta.color} />
+            <SafeText
+              style={{
+                fontFamily: 'ShareTech_400Regular',
+                color: statusFilter === 'active' ? '#EF4444' : '#F8FAFC',
+              }}
+              className="text-[12px] flex-shrink"
+              numberOfLines={1}
+            >
+              {activeStatusMeta.label}
+            </SafeText>
+            <View className="rounded-full px-1.5 py-0.5 bg-white/10">
+              <SafeText
+                style={{ fontFamily: 'ShareTech_400Regular', color: '#CBD5E1' }}
+                className="text-[10px]"
+              >
+                {counts[statusFilter]}
+              </SafeText>
+            </View>
+          </View>
+          <MorphIcon
+            active={openDropdown === 'status'}
+            activeName="chevron-up"
+            inactiveName="chevron-down"
+            size={15}
+            activeColor="#93C5FD"
+            inactiveColor="#94A3B8"
+            pulseOnActivate={false}
+          />
+        </Pressable>
 
-      {/* Severity + Category + Sort filter row */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={{ maxHeight: 44 }}
-        contentContainerStyle={{ paddingHorizontal: 10, paddingBottom: 4, gap: 8, alignItems: 'center' }}
-      >
-        <FilterChip label="Critical" active={severityFilter === 'critical'} tone="critical" icon="alert-circle-outline" onPress={() => setSeverityFilter(severityFilter === 'critical' ? 'all' : 'critical')} />
-        <FilterChip label="Warning" active={severityFilter === 'warning'} tone="warning" icon="warning-outline" onPress={() => setSeverityFilter(severityFilter === 'warning' ? 'all' : 'warning')} />
-        <FilterChip label="Info" active={severityFilter === 'info'} tone="info" icon="information-circle-outline" onPress={() => setSeverityFilter(severityFilter === 'info' ? 'all' : 'info')} />
-        <View className="w-px h-5 bg-white/10 mx-0.5" />
-        <FilterChip label="Flight" active={categoryFilter === 'flight'} icon="airplane-outline" onPress={() => setCategoryFilter(categoryFilter === 'flight' ? 'all' : 'flight')} />
-        <FilterChip label="Weather" active={categoryFilter === 'weather'} icon="cloud-outline" onPress={() => setCategoryFilter(categoryFilter === 'weather' ? 'all' : 'weather')} />
-        <FilterChip label="Transport" active={categoryFilter === 'transport'} icon="car-outline" onPress={() => setCategoryFilter(categoryFilter === 'transport' ? 'all' : 'transport')} />
-        <View className="w-px h-5 bg-white/10 mx-0.5" />
-        <FilterChip
-          label={sortBy === 'severity' ? 'Sort: Severity' : 'Sort: Newest'}
-          active
-          tone="neutral"
-          icon="swap-vertical-outline"
-          onPress={() => setSortBy(sortBy === 'severity' ? 'newest' : 'severity')}
-        />
-      </ScrollView>
+        {/* Right 50%: Severity, Category & Sort dropdown */}
+        <Pressable
+          onPress={() => {
+            haptics.selection();
+            setOpenDropdown((prev) => (prev === 'filters' ? null : 'filters'));
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Filter by severity, category, and sort order"
+          accessibilityState={{ expanded: openDropdown === 'filters' }}
+          style={{
+            minHeight: 44,
+            backgroundColor:
+              openDropdown === 'filters' || activeSecondaryCount > 0
+                ? 'rgba(30,86,205,0.30)'
+                : 'rgba(255,255,255,0.05)',
+          }}
+          className="flex-1 flex-row items-center justify-between rounded-full px-3.5 py-2.5 active:opacity-85"
+        >
+          <View className="flex-row items-center gap-2 flex-1 mr-1">
+            <Ionicons
+              name="options-outline"
+              size={15}
+              color={activeSecondaryCount > 0 ? '#60A5FA' : '#94A3B8'}
+            />
+            <SafeText
+              style={{ fontFamily: 'ShareTech_400Regular', color: '#F8FAFC' }}
+              className="text-[12px] flex-shrink"
+              numberOfLines={1}
+            >
+              {secondaryFilterLabel}
+            </SafeText>
+            {activeSecondaryCount > 0 && (
+              <View className="rounded-full px-1.5 py-0.5 bg-tics-blue/30">
+                <SafeText
+                  style={{ fontFamily: 'ShareTech_400Regular', color: '#93C5FD' }}
+                  className="text-[10px]"
+                >
+                  {activeSecondaryCount}
+                </SafeText>
+              </View>
+            )}
+          </View>
+          <MorphIcon
+            active={openDropdown === 'filters'}
+            activeName="chevron-up"
+            inactiveName="chevron-down"
+            size={15}
+            activeColor="#93C5FD"
+            inactiveColor="#94A3B8"
+            pulseOnActivate={false}
+          />
+        </Pressable>
+      </View>
+
+      {/* Status Dropdown Menu */}
+      {openDropdown === 'status' && (
+        <View
+          className="mx-2 mb-2 rounded-3xl p-2 bg-tics-amber/25 border border-tics-amber/15"
+        >
+          {STATUS_OPTIONS.map((opt, idx) => {
+            const selected = statusFilter === opt.key;
+            return (
+              <Pressable
+                key={opt.key}
+                onPress={() => {
+                  setStatusFilter(opt.key);
+                  setOpenDropdown(null);
+                }}
+                className="flex-row items-center justify-between px-3.5 py-4 rounded-full active:opacity-80"
+                style={{
+                  backgroundColor: selected ? 'rgba(30,86,205,0.28)' : 'transparent',
+                  marginTop: idx > 0 ? 4 : 0,
+                }}
+              >
+                <View className="flex-row items-center gap-2.5">
+                  <Ionicons name={opt.icon} size={16} color={opt.color} />
+                  <SafeText
+                    style={{
+                      fontFamily: 'ShareTech_400Regular',
+                      color: opt.key === 'active' ? '#EF4444' : selected ? '#FFFFFF' : '#E2E8F0',
+                    }}
+                    className="text-[13px]"
+                  >
+                    {opt.label}
+                  </SafeText>
+                </View>
+                <View className="flex-row items-center gap-2">
+                  <View className="rounded-full px-2 py-0.5 bg-white/10">
+                    <SafeText
+                      style={{ fontFamily: 'ShareTech_400Regular', color: '#CBD5E1' }}
+                      className="text-[11px]"
+                    >
+                      {counts[opt.key]}
+                    </SafeText>
+                  </View>
+                  {selected && <Ionicons name="checkmark" size={16} color="#60A5FA" />}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+
+      {/* Severity, Category & Sort Dropdown Menu */}
+      {openDropdown === 'filters' && (
+        <View
+          className="mx-2 mb-2 rounded-3xl p-3.5 bg-tics-amber/25 border border-tics-amber/15 gap-3.5"
+        >
+          {/* Severity */}
+          <View>
+            <SafeText
+              style={{ fontFamily: 'ShareTech_400Regular', color: '#94A3B8', letterSpacing: 0.8 }}
+              className="text-[10px] uppercase mb-2 ml-1"
+            >
+              Severity
+            </SafeText>
+            <View className="flex-row flex-wrap gap-2">
+              {SEVERITY_OPTIONS.map((opt) => {
+                const selected = severityFilter === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setSeverityFilter(opt.key)}
+                    className="flex-row items-center gap-1.5 rounded-full mb-2 px-3 py-2 active:opacity-80"
+                    style={{
+                      backgroundColor: selected ? opt.bg : 'rgba(255,255,255,0.05)',
+                      // borderColor: selected ? opt.border : 'rgba(59,130,246,0.40)',
+                    }}
+                  >
+                    <Ionicons
+                      name={opt.icon}
+                      size={13}
+                      color={selected ? opt.color : '#94A3B8'}
+                    />
+                    <SafeText
+                      style={{
+                        fontFamily: 'ShareTech_400Regular',
+                        color: selected ? '#F8FAFC' : '#CBD5E1',
+                      }}
+                      className="text-[12px]"
+                    >
+                      {opt.label}
+                    </SafeText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Category */}
+          <View>
+            <SafeText
+              style={{ fontFamily: 'ShareTech_400Regular', color: '#94A3B8', letterSpacing: 0.8 }}
+              className="text-[10px] uppercase mb-2 ml-1"
+            >
+              Category
+            </SafeText>
+            <View className="flex-row flex-wrap gap-2">
+              {CATEGORY_OPTIONS.map((opt) => {
+                const selected = categoryFilter === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setCategoryFilter(opt.key)}
+                    className="flex-row items-center gap-1.5 rounded-full mb-2 px-3 py-2 active:opacity-80"
+                    style={{
+                      backgroundColor: selected ? 'rgba(30,86,205,0.45)' : 'rgba(255,255,255,0.05)',
+                    }}
+                  >
+                    <Ionicons
+                      name={opt.icon}
+                      size={13}
+                      color={selected ? '#93C5FD' : '#94A3B8'}
+                    />
+                    <SafeText
+                      style={{
+                        fontFamily: 'ShareTech_400Regular',
+                        color: selected ? '#F8FAFC' : '#CBD5E1',
+                      }}
+                      className="text-[12px]"
+                    >
+                      {opt.label}
+                    </SafeText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Sort */}
+          <View>
+            <SafeText
+              style={{ fontFamily: 'ShareTech_400Regular', color: '#94A3B8', letterSpacing: 0.8 }}
+              className="text-[10px] uppercase mb-2 ml-1"
+            >
+              Sort By
+            </SafeText>
+            <View className="flex-row gap-2">
+              {(
+                [
+                  { key: 'severity', label: 'Severity', icon: 'alert-circle-outline' },
+                  { key: 'newest', label: 'Newest', icon: 'time-outline' },
+                ] as { key: AlertSortOption; label: string; icon: IoniconName }[]
+              ).map((opt) => {
+                const selected = sortBy === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setSortBy(opt.key)}
+                    className="flex-1 flex-row items-center justify-center gap-1.5 rounded-full py-4 active:opacity-80"
+                    style={{
+                      backgroundColor: selected ? 'rgba(30,86,205,0.35)' : 'rgba(255,255,255,0.05)',
+                    }}
+                  >
+                    <Ionicons
+                      name={opt.icon}
+                      size={14}
+                      color={selected ? '#93C5FD' : '#94A3B8'}
+                    />
+                    <SafeText
+                      style={{
+                        fontFamily: 'ShareTech_400Regular',
+                        color: selected ? '#F8FAFC' : '#CBD5E1',
+                      }}
+                      className="text-[12px]"
+                    >
+                      {opt.label}
+                    </SafeText>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* Dropdown Footer */}
+          <View className="flex-row items-center justify-between pt-2">
+            <Pressable
+              onPress={() => {
+                setSeverityFilter('all');
+                setCategoryFilter('all');
+                setSortBy('severity');
+              }}
+              className="px-3 py-1.5 rounded-full bg-white/[0.06]"
+            >
+              <SafeText
+                style={{ fontFamily: 'ShareTech_400Regular', color: '#94A3B8' }}
+                className="text-[11px]"
+              >
+                Reset
+              </SafeText>
+            </Pressable>
+            <Pressable
+              onPress={() => setOpenDropdown(null)}
+              className="px-5 py-2 rounded-full bg-tics-amber/35 border border-tics-amber/40"
+            >
+              <SafeText
+                style={{ fontFamily: 'ShareTech_400Regular', color: '#F8FAFC' }}
+                className="text-[12px]"
+              >
+                Done
+              </SafeText>
+            </Pressable>
+          </View>
+        </View>
+      )}
 
       {/* Summary & Bulk Action bar */}
       <View className="mx-2 mt-1 mb-2 px-3 py-2 flex-row items-center justify-between bg-white/[0.04] border border-white/10 rounded-full">
@@ -398,8 +737,7 @@ export default function AlertsCenterScreen() {
           <View className="mb-1">
             <View className="flex-row items-center justify-between px-1 mb-2">
               <View className="flex-row items-center gap-1.5">
-                <Ionicons name="notifications-outline" size={14} color="#93C5FD" />
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-tics-blue uppercase tracking-wider">
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-lg font-sharetech">
                   Coordination Updates
                 </SafeText>
               </View>
@@ -425,7 +763,7 @@ export default function AlertsCenterScreen() {
                     router.push(`/operator/recovery-trip/${String(n.data.tripId)}` as any);
                   }
                 }}
-                className="mb-2 rounded-3xl border border-tics-amber/25 bg-white/[0.05] p-3.5 flex-row items-start gap-3 active:opacity-80"
+                className="mb-2 rounded-3xl bg-tics-amber/25 border border-tics-amber/15 p-3.5 flex-row items-center gap-3 active:opacity-80"
               >
                 <View
                   style={{
@@ -546,7 +884,7 @@ export default function AlertsCenterScreen() {
                             e.stopPropagation();
                             router.push(`/operator/recovery-trip/${trip.id}` as any);
                           }}
-                          className="flex-row items-center gap-1 rounded-full bg-tics-amber/35 border border-tics-amber/40 px-3 py-1"
+                          className="flex-row items-center gap-1 rounded-full bg-tics-amber/25 border border-tics-amber/15 px-3 py-1"
                         >
                           <Ionicons name="shield-checkmark-outline" size={12} color="#F8FAFC" />
                           <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-white">

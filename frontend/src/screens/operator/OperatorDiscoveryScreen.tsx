@@ -237,7 +237,7 @@ export default function OperatorDiscoveryScreen() {
               style={{
                 backgroundColor: active ? 'rgba(34,197,94,0.22)' : 'rgba(255,255,255,0.05)',
                 borderWidth: 1,
-                borderColor: active ? 'rgba(34,197,94,0.5)' : 'rgba(255,255,255,0.12)',
+                borderColor: active ? 'rgba(34,197,94,0.5)' : 'rgba(59,130,246,0.32)',
                 maxHeight: 38,
               }}
               accessibilityRole="button"
@@ -272,7 +272,7 @@ export default function OperatorDiscoveryScreen() {
               style={{
                 backgroundColor: active ? 'rgba(59,130,246,0.28)' : 'rgba(255,255,255,0.05)',
                 borderWidth: 1,
-                borderColor: active ? 'rgba(59,130,246,0.55)' : 'rgba(255,255,255,0.12)',
+                borderColor: active ? 'rgba(59,130,246,0.65)' : 'rgba(59,130,246,0.32)',
                 maxHeight: 42
               }}
               accessibilityRole="button"
@@ -304,11 +304,12 @@ export default function OperatorDiscoveryScreen() {
         </View>
       ) : (
         <FlatList
+          style={{ flex: 1 }}
           data={visibleOperators}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={{ paddingBottom: 120, gap: 12 }}
+          contentContainerStyle={{ paddingBottom: 24, gap: 12 }}
           ListEmptyComponent={
-            <View className='rounded-4xl p-8 items-center' style={{ borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.04)' }}>
+            <View className='rounded-4xl p-8 items-center' style={{ borderWidth: 1, borderColor: 'rgba(59,130,246,0.30)', backgroundColor: 'rgba(255,255,255,0.04)' }}>
               <Ionicons name="business-outline" size={40} color="rgba(248,250,252,0.15)" />
               <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 14, marginTop: 12 }}>
                 No operators match
@@ -357,7 +358,7 @@ function OperatorCard({
 
   return (
     <View
-      className="rounded-3xl bg-tics-amber/20 border border-tics-amber/10 p-4">
+      className="rounded-3xl bg-tics-amber/20 border border-tics-amber/30 p-4">
       {galleryCount > 0 && cover && (
         <Pressable
           onPress={onViewProfile}
@@ -432,7 +433,7 @@ function OperatorCard({
         <Pressable
           onPress={onViewProfile}
           className="rounded-full flex-1 py-6 items-center"
-          style={{ backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.2)' }}
+          style={{ backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.35)' }}
         >
           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 12 }}>View profile</SafeText>
         </Pressable>

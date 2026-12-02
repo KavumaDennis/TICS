@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Users,
@@ -248,6 +248,7 @@ export default function LiveMapPage() {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const markerLayerRef = useRef<L.LayerGroup | null>(null);
   const hasFittedRef = useRef(false);
+  const backfilledCanonicalIdsRef = useRef<Set<string>>(new Set());
 
   /* ── Clock for stale labels ── */
   useEffect(() => {
@@ -272,6 +273,7 @@ export default function LiveMapPage() {
       (snap) => {
         const seen = new Set<string>();
         const items: Relationship[] = [];
+        const existingDocIds = new Set(snap.docs.map((d) => d.id));
 
         snap.docs.forEach((docSnap) => {
           const data = docSnap.data();
@@ -283,11 +285,16 @@ export default function LiveMapPage() {
           seen.add(key);
           items.push({ id: docSnap.id, key, travelerId, tripId });
 
-          // Auto-backfill legacy random-ID travelerOperators links to canonical
-          // `${travelerId}_${operator.uid}` so Firestore rules (`hasActiveOperatorLink`)
-          // grant live & last-known travelerLocations reads for legacy travelers too.
+          // Backfill legacy random-ID travelerOperators links to canonical
+          // `${travelerId}_${operator.uid}` AT MOST ONCE so we never trigger
+          // a repeated setDoc -> onSnapshot write loop.
           const canonicalId = `${travelerId}_${operator.uid}`;
-          if (docSnap.id !== canonicalId) {
+          if (
+            docSnap.id !== canonicalId &&
+            !existingDocIds.has(canonicalId) &&
+            !backfilledCanonicalIdsRef.current.has(canonicalId)
+          ) {
+            backfilledCanonicalIdsRef.current.add(canonicalId);
             setDoc(
               doc(db, 'travelerOperators', canonicalId),
               {
@@ -304,7 +311,15 @@ export default function LiveMapPage() {
           }
         });
 
-        setRelationships(items);
+        setRelationships((prev) => {
+          if (
+            prev.length === items.length &&
+            prev.every((p, idx) => p.key === items[idx].key && p.id === items[idx].id)
+          ) {
+            return prev;
+          }
+          return items;
+        });
         setLoadError(null);
         setLoading(false);
       },
@@ -582,22 +597,27 @@ export default function LiveMapPage() {
     [travelers, selectedKey],
   );
 
-  // Smoothly focus the map whenever the operator selects a traveler with coordinates.
+  // Smoothly focus the map only when the selected traveler or their coordinates change
+  // (not on the 15s freshness clock tick).
+  const selectedTravelerKey = selectedTraveler?.key ?? null;
+  const selectedTravelerLat = selectedTraveler?.lat;
+  const selectedTravelerLng = selectedTraveler?.lng;
+
   useEffect(() => {
-    if (!selectedTraveler || selectedTraveler.lat == null || selectedTraveler.lng == null) return;
+    if (!selectedTravelerKey || selectedTravelerLat == null || selectedTravelerLng == null) return;
     if (mapEngine === 'google' && googleMapRef.current) {
-      googleMapRef.current.panTo({ lat: selectedTraveler.lat, lng: selectedTraveler.lng });
+      googleMapRef.current.panTo({ lat: selectedTravelerLat, lng: selectedTravelerLng });
       if ((googleMapRef.current.getZoom?.() ?? 0) < 13) {
         googleMapRef.current.setZoom(13);
       }
       return;
     }
     if (mapRef.current) {
-      mapRef.current.setView([selectedTraveler.lat, selectedTraveler.lng], Math.max(mapRef.current.getZoom(), 13), {
+      mapRef.current.setView([selectedTravelerLat, selectedTravelerLng], Math.max(mapRef.current.getZoom(), 13), {
         animate: true,
       });
     }
-  }, [selectedTraveler, mapEngine]);
+  }, [selectedTravelerKey, selectedTravelerLat, selectedTravelerLng, mapEngine]);
 
   const filterOptions = useMemo(
     () => [
@@ -691,7 +711,7 @@ export default function LiveMapPage() {
             center: { lat: DEFAULT_CENTER[0], lng: DEFAULT_CENTER[1] },
             zoom: 8,
             styles: TICS_GOOGLE_MAP_STYLES,
-            backgroundColor: '#070a14',
+            backgroundColor: '#0a0b1e',
             mapTypeControl: false,
             streetViewControl: false,
             fullscreenControl: false,
@@ -973,7 +993,7 @@ export default function LiveMapPage() {
       />
 
       {presenceError && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-warning-500/25 bg-warning-500/10 px-3.5 py-3 text-xs text-warning-300">
+        <div className="flex items-start gap-2.5  border border-warning-500/25 bg-warning-500/10 px-3.5 py-3 text-xs text-warning-300">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
             {presenceError} Enable Realtime Database and set the database URL so online / background
@@ -983,7 +1003,7 @@ export default function LiveMapPage() {
       )}
 
       {loadError && (
-        <div className="flex items-start gap-2.5 rounded-xl border border-danger-500/25 bg-danger-500/10 px-3.5 py-3 text-xs text-danger-300">
+        <div className="flex items-start gap-2.5  border border-danger-500/25 bg-danger-500/10 px-3.5 py-3 text-xs text-danger-300">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>{loadError}</span>
         </div>
@@ -997,17 +1017,17 @@ export default function LiveMapPage() {
         <StatCard label="Active journeys" value={stats.activeJourneys} icon={Car} tone="warning" hint="Trip or ride in progress" />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_380px] xl:items-start">
         {/* Map */}
-        <div className="relative overflow-hidden rounded-2xl border border-white/[0.07] bg-navy-800 shadow-card">
+        <div className="relative overflow-hidden  border border-white/[0.07] bg-navy-800 shadow-card xl:sticky xl:top-20">
           <div
             ref={mapContainerRef}
-            className="z-0 h-[420px] w-full sm:h-[480px] xl:h-[calc(100vh-410px)] xl:min-h-[520px]"
+            className="z-0 h-[420px] w-full sm:h-[480px] xl:h-[calc(100vh-380px)] xl:min-h-[540px]"
           />
 
           {loading && (
             <div className="absolute inset-0 z-[500] flex items-center justify-center bg-navy-900/60 backdrop-blur-[2px]">
-              <span className="flex items-center gap-2 rounded-full border border-white/10 bg-navy-900/90 px-4 py-2 text-xs font-medium text-ink-muted">
+              <span className="flex items-center gap-2 border border-white/10 bg-navy-900/90 px-4 py-2 text-xs font-medium text-ink-muted">
                 <RefreshCw className="h-3.5 w-3.5 animate-spin text-brand-400" />
                 Loading traveller positions…
               </span>
@@ -1016,7 +1036,7 @@ export default function LiveMapPage() {
 
           {!loading && stats.total === 0 && (
             <div className="pointer-events-none absolute inset-x-0 bottom-6 z-[500] flex justify-center">
-              <span className="rounded-full border border-white/10 bg-navy-900/90 px-4 py-2 text-xs text-ink-muted shadow-raised backdrop-blur">
+              <span className="border border-white/10 bg-navy-900/90 px-4 py-2 text-xs text-ink-muted shadow-raised backdrop-blur">
                 No travellers are currently assigned to your operation.
               </span>
             </div>
@@ -1024,13 +1044,13 @@ export default function LiveMapPage() {
 
           {!loading && stats.total > 0 && pinnableCount(filteredTravelers) === 0 && (
             <div className="pointer-events-none absolute inset-x-0 bottom-6 z-[500] flex justify-center">
-              <span className="rounded-full border border-white/10 bg-navy-900/90 px-4 py-2 text-xs text-ink-muted shadow-raised backdrop-blur">
+              <span className="border border-white/10 bg-navy-900/90 px-4 py-2 text-xs text-ink-muted shadow-raised backdrop-blur">
                 No positions to plot — travellers appear once they share live location.
               </span>
             </div>
           )}
 
-          <div className="pointer-events-none absolute right-3 top-3 z-[400] flex max-w-[calc(100%-4.5rem)] flex-wrap items-center justify-end gap-x-3 gap-y-1 rounded-xl border border-white/10 bg-navy-900/85 px-3 py-1.5 shadow-raised backdrop-blur">
+          <div className="pointer-events-none absolute right-3 top-3 z-[400] flex max-w-[calc(100%-4.5rem)] flex-wrap items-center justify-end gap-x-3 gap-y-1  border border-white/10 bg-navy-900/85 px-3 py-1.5 shadow-raised backdrop-blur">
             <LegendItem color="bg-success-500" label="Online + GPS" pulse />
             <LegendItem color="bg-ink-subtle" label="Last known" />
             <LegendItem color="bg-brand-400" label="Cluster" />
@@ -1038,7 +1058,11 @@ export default function LiveMapPage() {
         </div>
 
         {/* Sidebar */}
-        <aside className="flex min-w-0 flex-col gap-4">
+        <aside
+          className={`flex min-w-0 flex-col gap-4 ${
+            selectedTraveler ? '' : 'xl:h-[calc(100vh-380px)] xl:min-h-[540px]'
+          }`}
+        >
           {selectedTraveler && (
             <div className="card animate-fade-up">
               <div className="mb-3 flex items-start justify-between gap-3">
@@ -1057,7 +1081,7 @@ export default function LiveMapPage() {
                 <button
                   onClick={() => setSelectedKey(null)}
                   aria-label="Clear selection"
-                  className="rounded-full p-1.5 text-ink-subtle transition-colors hover:bg-white/[0.06] hover:text-ink"
+                  className="p-1.5 text-ink-subtle transition-colors hover:bg-white/[0.06] hover:text-ink"
                 >
                   <XCircle className="h-4 w-4" />
                 </button>
@@ -1066,7 +1090,7 @@ export default function LiveMapPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <span className={presenceBadge(selectedTraveler.presence.state)}>
                   <span
-                    className={`h-1.5 w-1.5 rounded-full ${
+                    className={`h-1.5 w-1.5 ${
                       selectedTraveler.presence.state === 'online'
                         ? 'animate-pulse-dot bg-success-400'
                         : selectedTraveler.presence.state === 'background'
@@ -1088,7 +1112,7 @@ export default function LiveMapPage() {
               </div>
 
               {selectedTraveler.flightDisruption?.requiresPickupAdjustment && (
-                <div className="mt-3 rounded-xl border border-warning-500/30 bg-warning-500/10 p-3">
+                <div className="mt-3  border border-warning-500/30 bg-warning-500/10 p-3">
                   <div className="flex items-start gap-2">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning-400" />
                     <div className="min-w-0 flex-1">
@@ -1253,7 +1277,7 @@ export default function LiveMapPage() {
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label="Message driver on WhatsApp"
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-success-500/25 bg-success-500/10 px-3 py-2 text-xs font-medium text-success-400 transition-colors hover:bg-success-500/20"
+                    className="inline-flex min-h-[36px] items-center gap-1.5  border border-success-500/25 bg-success-500/10 px-3 py-2 text-xs font-medium text-success-400 transition-colors hover:bg-success-500/20"
                   >
                     <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
                   </a>
@@ -1263,7 +1287,7 @@ export default function LiveMapPage() {
           )}
 
           <div className="card flex min-h-0 flex-1 flex-col">
-            <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
               <h2 className="section-title text-base">Travellers</h2>
               <span className="text-xs tabular-nums text-ink-subtle">
                 {filteredTravelers.length} / {travelers.length}
@@ -1275,7 +1299,7 @@ export default function LiveMapPage() {
               onChange={setSearch}
               placeholder="Search name, email or destination"
               label="Search travellers"
-              className="mb-3"
+              className="mb-3 shrink-0"
             />
 
             <FilterTabs
@@ -1283,14 +1307,14 @@ export default function LiveMapPage() {
               value={filter}
               onChange={setFilter}
               label="Filter travellers"
-              className="mb-3"
+              className="mb-3 flex w-full shrink-0"
             />
 
             {loading ? (
-              <div className="space-y-2" aria-hidden="true">
+              <div className="flex-1 space-y-2 overflow-hidden" aria-hidden="true">
                 {[0, 1, 2, 3].map((i) => (
-                  <div key={i} className="flex items-center gap-3 rounded-xl p-2.5">
-                    <Skeleton className="h-9 w-9 rounded-full" />
+                  <div key={i} className="flex items-center gap-3  p-2.5">
+                    <Skeleton className="h-9 w-9" />
                     <div className="flex-1 space-y-1.5">
                       <Skeleton className="h-3 w-2/3" />
                       <Skeleton className="h-2.5 w-1/2" />
@@ -1307,11 +1331,15 @@ export default function LiveMapPage() {
                     ? 'Travellers assigned to your operation will appear here.'
                     : 'Try a different search term or filter.'
                 }
-                className="border-0 bg-transparent px-2 py-8"
+                className="flex flex-1 flex-col justify-center border-0 bg-transparent px-2 py-8"
               />
             ) : (
               <div
-                className="-mr-1 max-h-[380px] space-y-1 overflow-y-auto pr-1 xl:max-h-[calc(100vh-560px)]"
+                className={`-mr-1 space-y-1.5 overflow-y-auto pr-1 ${
+                  selectedTraveler
+                    ? 'max-h-[380px] min-h-[220px]'
+                    : 'max-h-[420px] min-h-[240px] flex-1 xl:min-h-0 xl:max-h-none'
+                }`}
                 aria-label="Travellers on the live map"
               >
                 {filteredTravelers.map((traveler) => {
@@ -1321,21 +1349,23 @@ export default function LiveMapPage() {
                       key={traveler.key}
                       onClick={() => setSelectedKey(isSelected ? null : traveler.key)}
                       aria-pressed={isSelected}
-                      className={`flex w-full items-start justify-between gap-2 rounded-xl border p-2.5 text-left transition-colors ${
+                      className={`flex w-full items-start justify-between gap-2  border p-2.5 text-left transition-colors ${
                         isSelected
                           ? 'border-brand-500/40 bg-brand-500/10'
                           : 'border-transparent hover:border-white/[0.08] hover:bg-white/[0.03]'
                       }`}
                     >
-                      <span className="flex min-w-0 items-start gap-2.5">
+                      <span className="flex min-w-0 flex-1 items-start gap-2.5">
                         <TravelerAvatar traveler={traveler} />
-                        <span className="min-w-0">
+                        <span className="min-w-0 flex-1">
                           <span className="block truncate text-sm font-medium text-ink">
                             {traveler.travelerName}
                           </span>
-                          <span className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-ink-subtle">
+                          <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-ink-subtle">
                             <MapPinned className="h-3 w-3 shrink-0" />
-                            {traveler.tripDestination || 'No destination on file'}
+                            <span className="truncate">
+                              {traveler.tripDestination || 'No destination on file'}
+                            </span>
                           </span>
                           <span className="mt-1 flex flex-wrap items-center gap-1.5">
                             <span className={locationBadge(traveler)}>{locationLabel(traveler)}</span>
@@ -1383,10 +1413,12 @@ export default function LiveMapPage() {
               </div>
             )}
 
-            <p className="mt-3 flex items-center gap-1.5 border-t border-white/[0.06] pt-3 text-[11px] text-ink-subtle">
-              <Radio className="h-3 w-3 shrink-0" />
-              Presence comes from Realtime Database; positions are published by the traveller app only
-              while it is open.
+            <p className="mt-3 flex shrink-0 items-start gap-2 border-t border-white/[0.06] pt-3 text-[11px] leading-relaxed text-ink-subtle">
+              <Radio className="mt-0.5 h-3 w-3 shrink-0" />
+              <span>
+                Presence comes from Realtime Database; positions are published by the traveller app only
+                while it is open.
+              </span>
             </p>
           </div>
         </aside>
@@ -1477,7 +1509,7 @@ function TravelerAvatar({ traveler, size = 'md' }: { traveler: TravelerLive; siz
 
   return (
     <span
-      className={`relative flex ${dimension} shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/[0.08] bg-navy-800 font-semibold text-ink-muted`}
+      className={`relative flex ${dimension} shrink-0 items-center justify-center overflow-hidden border border-white/[0.08] bg-navy-800 font-semibold text-ink-muted`}
     >
       {traveler.photoURL && !imgFailed ? (
         <img
@@ -1505,38 +1537,36 @@ function TravelerAvatar({ traveler, size = 'md' }: { traveler: TravelerLive; siz
  * Scoped marker styles. Leaflet's divIcon HTML lives outside React, so these
  * rules are injected with the page rather than relying on Tailwind utilities.
  */
-function LiveMapStyles() {
-  return (
-    <style>{`
-      .leaflet-container { background: #070a14 !important; }
+const LIVE_MAP_CSS = `
+      .leaflet-container { background: #0a0b1e !important; }
       .tics-dark-tiles {
         filter: invert(100%) hue-rotate(196deg) brightness(0.84) contrast(1.08) saturate(1.15);
       }
       .leaflet-control-zoom {
-        border: 1px solid rgba(255,255,255,0.12) !important;
-        border-radius: 10px !important;
+        border: 1px solid rgba(59,130,246,0.35) !important;
+        border-radius: 999px !important;
         overflow: hidden;
         box-shadow: 0 4px 12px rgba(0,0,0,0.45) !important;
       }
       .leaflet-control-zoom a {
-        background: #111728 !important;
+        background: #121332 !important;
         color: #cbd5e1 !important;
-        border-bottom: 1px solid rgba(255,255,255,0.08) !important;
+        border-bottom: 1px solid rgba(59,130,246,0.22) !important;
       }
       .leaflet-control-zoom a:hover {
-        background: #1b2338 !important;
-        color: #f5f7fb !important;
+        background: #1e56cd !important;
+        color: #f8fafc !important;
       }
       .leaflet-control-attribution {
-        background: rgba(7,10,20,0.75) !important;
-        color: #8b96ae !important;
+        background: rgba(10,11,30,0.82) !important;
+        color: #94a3b8 !important;
       }
       .leaflet-control-attribution a { color: #93c5fd !important; }
       .tics-pin-icon, .tics-cluster-icon { background: transparent; border: 0; }
       .tics-pin { position: relative; width: 100%; height: 100%; display: grid; place-items: center; }
       .tics-pin-dot {
         position: relative; width: 14px; height: 14px; border-radius: 999px;
-        background: var(--pin-color); border: 2.5px solid #f5f7fb;
+        background: var(--pin-color); border: 2.5px solid #f8fafc;
         box-shadow: 0 2px 6px rgba(0,0,0,0.45);
       }
       .tics-pin.is-selected .tics-pin-dot {
@@ -1545,7 +1575,7 @@ function LiveMapStyles() {
       }
       .tics-pin-halo { position: absolute; inset: 0; border-radius: 999px; display: none; }
       .tics-pin.is-live .tics-pin-halo {
-        display: block; background: rgba(16,185,129,0.22);
+        display: block; background: rgba(34,197,94,0.24);
         animation: tics-map-pulse 1.8s ease-out infinite;
       }
       .tics-pin.is-selected .tics-pin-halo { display: none; }
@@ -1556,10 +1586,12 @@ function LiveMapStyles() {
       }
       .tics-cluster {
         width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center;
-        background: #2563eb; color: #f5f7fb; font-size: 12px; font-weight: 700;
-        border: 2.5px solid #f5f7fb; box-shadow: 0 4px 10px rgba(0,0,0,0.45);
+        background: #1e56cd; color: #f8fafc; font-size: 12px; font-weight: 700;
+        border: 2.5px solid #f8fafc; box-shadow: 0 4px 10px rgba(0,0,0,0.45);
       }
-      .tics-cluster.is-live { background: #059669; }
-    `}</style>
-  );
-}
+      .tics-cluster.is-live { background: #16a34a; }
+`;
+
+const LiveMapStyles = memo(function LiveMapStyles() {
+  return <style>{LIVE_MAP_CSS}</style>;
+});

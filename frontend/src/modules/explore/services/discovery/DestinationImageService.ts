@@ -1,33 +1,41 @@
 /**
  * DestinationImageService.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * Fetches accurate, real photos for destinations that come from Firestore
- * (the "Firestore fallback" destinations in the Explore pipeline). Curated
- * Firestore `Destination` docs frequently ship without `images[]`, which makes
- * the Explore screen fall back to a generic Unsplash placeholder.
+ * Zero-cost multi-tier cascading image resolution algorithm for TICS Explore.
  *
- * This service resolves a real photo per destination using a PRIMARY
- * keyless Wikimedia (Wikipedia/Commons) source, with a Google Places fallback
- * for when billing is enabled:
- *   1. Wikimedia Commons/Wikipedia — geosearch by coordinates → page thumbnail
- *      (accurate, free, no API key, no billing).
- *   2. Google Places `place/textsearch` + `place/photo` → hotlinkable photo URL
- *      (only when the Places API key has billing enabled).
+ * Designed so EVERY place type (curated global destinations, game parks,
+ * museums, schools/universities, local restaurants, hotels, landmarks) gets an
+ * accurate photo with automatic cascading fallback — at $0 API cost:
  *
- * Design goals:
- *   - NON-BLOCKING / best effort: never throws; returns the existing image or
- *     leaves the placeholder in place on any failure.
- *   - Concurrency-limited pool so we never hammer the Places API.
- *   - Deduped (single in-flight request per destination name).
- *   - Cached in-memory + persisted to AsyncStorage so repeat renders and app
- *     restarts don't re-fetch (default 30-day TTL).
+ *   Tier 0: Direct OSM / metadata tags (`image`, `wikimedia_commons`, `wikidata` P18, `wikipedia`)
+ *   Tier 1: Unsplash API (free tier — auto-active when EXPO_PUBLIC_UNSPLASH_ACCESS_KEY is set)
+ *   Tier 2: Exact Wikipedia / Wikidata entity photo (accuracy-verified, rejects flags/maps/logos)
+ *   Tier 3: Official place website OpenGraph (`og:image` / `twitter:image` — great for local restaurants/schools/hotels)
+ *   Tier 4: Wikimedia Commons (GPS-verified name search + tight-radius geosearch)
+ *   Tier 5: Pexels API exact place match (uses existing EXPO_PUBLIC_PEXELS_API_KEY, alt-text verified)
+ *   Tier 6: Street-level geo-imagery — Mapillary API v4 (free token) + Panoramax (keyless & free)
+ *   Tier 7: Openverse CC photos (keyless, token-verified) → Pexels category-matched real photo
+ *   Tier 8 (in UI): Category-aware bundled local assets (offline-safe, never blank)
+ *
+ * Crucially, this service returns an ORDERED LIST of candidate URLs
+ * (`resolveImageCandidates`) rather than a single URL. If candidate #1 fails
+ * to render at runtime (403, 404, timeout), `FallbackImage` automatically
+ * cascades to candidate #2, #3, etc. before ever touching a local fallback.
+ *
+ * Performance & reliability:
+ *   - Non-blocking & never throws.
+ *   - Shared global concurrency pool (max 8 in-flight lookups across all sections).
+ *   - In-flight deduplication per canonical place key.
+ *   - 2-layer cache: in-memory + AsyncStorage (`@tics/destination_images/v3`, 30-day TTL).
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { fetchDestinationImage } from '@/src/services/PexelsService';
+import {
+  isGooglePlacePhotosEnabled,
+  isRemoteImageEnrichmentEnabled,
+} from '@/src/modules/explore/config/exploreConfig';
 import { googlePlacesAvailable } from './providers/config';
-import { isRemoteImageEnrichmentEnabled } from '@/src/modules/explore/config/exploreConfig';
 import type {
   Destination,
   NearbyItem,
@@ -36,56 +44,149 @@ import type {
 
 /* ── Endpoints & constants ─────────────────────────────────────────────────── */
 
-// Wikimedia (keyless) — reliable regardless of Google billing status.
 const WIKI_API_BASE = 'https://en.wikipedia.org/w/api.php';
-const WIKI_REST_BASE = 'https://en.wikipedia.org/w/api/rest_v1';
+const WIKI_REST_BASE = 'https://en.wikipedia.org/api/rest_v1';
+const WIKIDATA_API_BASE = 'https://www.wikidata.org/w/api.php';
+const COMMONS_API_BASE = 'https://commons.wikimedia.org/w/api.php';
+const UNSPLASH_SEARCH_BASE = 'https://api.unsplash.com/search/photos';
+const PEXELS_SEARCH_BASE = 'https://api.pexels.com/v1/search';
+const MAPILLARY_IMAGES_BASE = 'https://graph.mapillary.com/images';
+const PANORAMAX_SEARCH_BASE = 'https://api.panoramax.xyz/api/search';
+const OPENVERSE_SEARCH_BASE = 'https://api.openverse.org/v1/images/';
 
-// Google Places — used only as a last-resort fallback.
+// Google Places — ONLY used if explicitly enabled via EXPO_PUBLIC_TICS_ENABLE_GOOGLE_PLACE_PHOTOS=true.
 const PLACES_TEXT_SEARCH_BASE =
   'https://maps.googleapis.com/maps/api/place/textsearch/json';
 const PLACE_DETAILS_BASE =
   'https://maps.googleapis.com/maps/api/place/details/json';
 const PLACE_PHOTO_BASE = 'https://maps.googleapis.com/maps/api/place/photo';
 
-// Max desired image width for both sources.
-const IMAGE_MAX_WIDTH = 800; // px — sharp for cards, keeps transfers light
-// Per-request timeout for image lookups. A single subject can chain up to 4
-// requests (wiki-geo → wiki-name → pexels → openverse), so a 5s per-request
-// timeout meant a worst case of 20s PER DESTINATION — the enrichment window
-// truncated most of the batch and cards rendered without images. 3s keeps
-// the chain responsive (worst case 12s/subject, typical <1s).
-const REQUEST_TIMEOUT_MS = 3_000;
-const CONCURRENCY_LIMIT = 8; // max simultaneous image lookups
+const IMAGE_MAX_WIDTH = 800;
+const REQUEST_TIMEOUT_MS = 4_500;
+const WEBSITE_TIMEOUT_MS = 3_500;
+const CONCURRENCY_LIMIT = 8;
+const TARGET_CANDIDATES = 2; // Collect up to 2 accurate remote backups for runtime failover
 
-// Persistent (AsyncStorage) cache.
-// v2: invalidates entries resolved by the old accuracy-uncontrolled chain
-// (Openverse hits could be wrong-place photos; Commons is now authoritative).
-const STORAGE_KEY = '@tics/destination_images/v2';
+// Persistent cache (v3: stores ordered candidate arrays + source provenance).
+const STORAGE_KEY = '@tics/destination_images/v3';
 const STORAGE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const USER_AGENT = 'TICS-Explore/1.0 (https://tics.app; contact@tics.app)';
 
-// Sentinel recorded when a lookup genuinely returned nothing, so we don't
-// re-query the same unhappy destination repeatedly within a session.
-const MISS = '__MISS__';
+const BAD_TITLE_RE =
+  /(map|logo|icon|flag|coat[_ -]of[_ -]arms|plan|diagram|chart|graph|seal|stamp|banner|emblem|crest|locator|blank|silhouette|placeholder|favicon|sprite)/i;
+const BAD_URL_RE =
+  /(\.svg(\?|$)|\.ico(\?|$)|\.gif(\?|$)|favicon|sprite|pixel|1x1|blank|spacer|default-avatar|gravatar)/i;
+const OK_MIME_RE = /^(image\/(jpeg|jpg|png|webp))/i;
 
-/* ── Caches ─────────────────────────────────────────────────────────────────── */
+const GENERIC_TOKENS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'near',
+  'park',
+  'garden',
+  'gardens',
+  'centre',
+  'center',
+  'hotel',
+  'hotels',
+  'lodge',
+  'resort',
+  'restaurant',
+  'cafe',
+  'coffee',
+  'museum',
+  'beach',
+  'house',
+  'club',
+  'bar',
+  'pub',
+  'shop',
+  'store',
+  'mall',
+  'market',
+  'school',
+  'primary',
+  'secondary',
+  'high',
+  'college',
+  'university',
+  'institute',
+  'academy',
+  'national',
+  'international',
+  'city',
+  'town',
+  'road',
+  'street',
+  'avenue',
+  'place',
+  'square',
+  'building',
+  'tower',
+  'hall',
+  'view',
+  'point',
+  'pointe',
+  'grand',
+  'royal',
+  'new',
+  'old',
+]);
+
+/* ── Types ──────────────────────────────────────────────────────────────────── */
+
+export type ImageResolutionTier =
+  | 'osm_direct'
+  | 'unsplash'
+  | 'wikidata_wikipedia'
+  | 'website_og'
+  | 'wikimedia_commons'
+  | 'pexels_exact'
+  | 'mapillary'
+  | 'panoramax'
+  | 'openverse'
+  | 'pexels_category'
+  | 'google_places';
+
+export interface ResolvedImageCandidate {
+  url: string;
+  source: ImageResolutionTier;
+}
+
+/** Shape accepted by the cascading resolver (backwards-compatible with Destination & NearbyItem). */
+export interface ImageSubject {
+  name?: string | null;
+  city?: string | null;
+  country?: string | null;
+  category?: string | null;
+  categories?: string[] | null;
+  type?: string | null;
+  website?: string | null;
+  wikidata?: string | null;
+  wikipedia?: string | null;
+  wikimediaCommons?: string | null;
+  directImage?: string | null;
+  coordinates?: { lat: number; lng: number } | null;
+}
 
 interface PersistentEntry {
-  url: string;
+  urls: string[];
+  sources?: ImageResolutionTier[];
   ts: number;
 }
 
-const memoryCache = new Map<string, string>(); // key -> real URL or MISS
-const inFlight = new Map<string, Promise<string | null>>(); // request dedup
+/* ── Caches & Concurrency Gate ─────────────────────────────────────────────── */
+
+const memoryCache = new Map<string, string[]>(); // key -> ordered candidate URLs ([] = verified miss)
+const inFlight = new Map<string, Promise<string[]>>();
+const categoryPexelsPoolCache = new Map<string, string[]>();
 
 let persistentCache: Record<string, PersistentEntry> = {};
 let persistenceLoaded = false;
 let persistScheduled = false;
-
-/* ── Global concurrency gate ──────────────────────────────────────────────────
- * Every image lookup across ALL sections shares this single pool, so parallel
- * enrichment of nearby + trending + popular + weekend escapes can never exceed
- * CONCURRENCY_LIMIT in-flight requests to Wikimedia/Google. This avoids
- * hammering the (free & rate-limited) Wikipedia API on first load. */
 
 let activeRequests = 0;
 const waiters: Array<() => void> = [];
@@ -108,55 +209,168 @@ function acquireSlot(): Promise<() => void> {
   });
 }
 
-function getApiKey(): string {
+/* ── Env key accessors (static dot-access for Expo Metro inlining) ─────────── */
+
+function getUnsplashKey(): string {
+  return process.env.EXPO_PUBLIC_UNSPLASH_ACCESS_KEY || '';
+}
+
+function getPexelsKey(): string {
+  return process.env.EXPO_PUBLIC_PEXELS_API_KEY || '';
+}
+
+function getMapillaryToken(): string {
+  return process.env.EXPO_PUBLIC_MAPILLARY_ACCESS_TOKEN || '';
+}
+
+function getGooglePlacesKey(): string {
   return process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY || '';
 }
 
-/* ── Small helpers ──────────────────────────────────────────────────────────── */
-
-/** Minimal shape we need to resolve an image for a destination-like object. */
-interface ImageSubject {
-  name?: string | null;
-  city?: string | null;
-  country?: string | null;
-  coordinates?: { lat: number; lng: number } | null;
-}
+/* ── Pure helpers ───────────────────────────────────────────────────────────── */
 
 function buildKey(subject: ImageSubject): string {
   const name = (subject?.name || '').trim().toLowerCase();
   const place = (subject?.city || subject?.country || '').trim().toLowerCase();
+  const cat = (
+    subject?.category ||
+    subject?.type ||
+    subject?.categories?.[0] ||
+    ''
+  )
+    .trim()
+    .toLowerCase();
   if (!name) return '';
-  return place ? `${name}|${place}` : name;
-}
-
-function buildQuery(subject: ImageSubject): string {
-  return [subject?.name, subject?.city, subject?.country]
-    .filter(Boolean)
-    .join(', ')
-    .trim();
+  if (place) return `${name}|${place}`;
+  if (subject?.coordinates && Number.isFinite(subject.coordinates.lat)) {
+    return `${name}|${subject.coordinates.lat.toFixed(2)},${subject.coordinates.lng.toFixed(2)}`;
+  }
+  return cat ? `${name}|${cat}` : name;
 }
 
 function hasUsableUrl(url?: string | null): boolean {
-  return !!url && /^https?:\/\//.test(url);
+  return !!url && /^https?:\/\//i.test(url.trim()) && !BAD_URL_RE.test(url.trim());
 }
 
-function buildPhotoUrl(photoReference: string): string | null {
-  const key = getApiKey();
-  if (!key || !photoReference) return null;
-  return `${PLACE_PHOTO_BASE}?maxwidth=${IMAGE_MAX_WIDTH}&photoreference=${encodeURIComponent(
-    photoReference
-  )}&key=${key}`;
-}
-
-/** Set a destination's primary image URL, tolerating a missing/odd `images[]`. */
-function ensureImage(dest: Destination, url: string): void {
-  if (!dest || !url) return;
-  if (!Array.isArray(dest.images) || dest.images.length === 0) {
-    dest.images = [{ url, caption: '', credit: '' }];
-    return;
+function cleanImageUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  if (BAD_URL_RE.test(trimmed)) return null;
+  try {
+    const u = new URL(trimmed);
+    u.searchParams.delete('utm_source');
+    u.searchParams.delete('utm_campaign');
+    u.searchParams.delete('utm_content');
+    return u.toString();
+  } catch {
+    return null;
   }
-  dest.images[0] = { ...(dest.images[0] || {}), url };
 }
+
+function extractCoords(subject: ImageSubject): { lat: number; lng: number } | null {
+  const c = subject?.coordinates;
+  if (
+    c &&
+    typeof c.lat === 'number' &&
+    typeof c.lng === 'number' &&
+    Number.isFinite(c.lat) &&
+    Number.isFinite(c.lng) &&
+    !(c.lat === 0 && c.lng === 0)
+  ) {
+    return { lat: c.lat, lng: c.lng };
+  }
+  return null;
+}
+
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+}
+
+function significantTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !GENERIC_TOKENS.has(t));
+}
+
+function matchesSubjectTokens(haystack: string, name: string): boolean {
+  const tokens = significantTokens(name);
+  if (tokens.length === 0) return true;
+  const lower = haystack.toLowerCase();
+  const hits = tokens.filter((tok) => lower.includes(tok)).length;
+  // Require ALL significant tokens for 1–2 token names (prevents "Mama Sarah
+  // Kitchen" from falsely matching "Sarah Bush Lincoln") and ≥70% for longer names.
+  const required = tokens.length <= 2 ? tokens.length : Math.ceil(tokens.length * 0.7);
+  return hits >= required;
+}
+
+function stableHash(input: string): number {
+  let h = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    h = ((h << 5) - h + input.charCodeAt(i)) | 0;
+  }
+  return Math.abs(h);
+}
+
+function inferPrimaryCategory(subject: ImageSubject): string {
+  const raw = [
+    subject.category,
+    subject.type,
+    ...(subject.categories || []),
+    subject.name,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  if (/(wildlife|safari|game[_ ]?park|national[_ ]?park|zoo|reserve|sanctuary|gorilla|chimpanzee)/i.test(raw)) {
+    return 'wildlife';
+  }
+  if (/(restaurant|bistro|grill|kitchen|diner|eatery|food|steakhouse|pizzeria|bakery)/i.test(raw)) {
+    return 'restaurant';
+  }
+  if (/(cafe|coffee|espresso|roastery|tea[_ ]?house)/i.test(raw)) {
+    return 'cafe';
+  }
+  if (/(university|college|school|academy|campus|institute|polytechnic)/i.test(raw)) {
+    return 'school';
+  }
+  if (/(museum|gallery|art[_ ]?gallery|heritage|exhibit|monument|palace|cathedral|temple|mosque|church|historic|castle|fort)/i.test(raw)) {
+    return 'museum';
+  }
+  if (/(hotel|lodge|resort|inn|hostel|guest[_ ]?house|motel|accommodation|stay|villa|camp)/i.test(raw)) {
+    return 'hotel';
+  }
+  if (/(beach|island|coast|bay|lagoon|shore|ocean|sea)/i.test(raw)) {
+    return 'beach';
+  }
+  if (/(waterfall|falls|lake|river|mountain|hill|volcano|crater|forest|canyon|valley|viewpoint|botanical|park|garden|nature)/i.test(raw)) {
+    return 'nature';
+  }
+  if (/(bar|pub|club|nightlife|lounge|cinema|theatre|theater|stadium|arena|entertainment)/i.test(raw)) {
+    return 'nightlife';
+  }
+  if (/(mall|market|shopping|craft|bazaar|plaza)/i.test(raw)) {
+    return 'shopping';
+  }
+  return 'landmark';
+}
+
+function isLocalPoiCategory(category: string): boolean {
+  return ['restaurant', 'cafe', 'school', 'hotel', 'nightlife', 'shopping', 'museum'].includes(
+    category
+  );
+}
+
 /* ── Persistence ────────────────────────────────────────────────────────────── */
 
 async function ensurePersistenceLoaded(): Promise<void> {
@@ -178,25 +392,29 @@ function schedulePersist(): void {
     try {
       await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(persistentCache));
     } catch {
-      // non-critical — cache will simply not persist this round
+      // non-critical
     }
-  }, 400);
+  }, 450);
 }
 
-/* ── Network layer: Wikimedia (primary) + Google Places (fallback) ──────────── */
+/* ── Network helpers ────────────────────────────────────────────────────────── */
 
-async function fetchFromUrl(url: string): Promise<any | null> {
+async function fetchJson(
+  url: string,
+  extraHeaders: Record<string, string> = {},
+  timeoutMs = REQUEST_TIMEOUT_MS
+): Promise<any | null> {
   if (!url) return null;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
       headers: {
         'Accept-Language': 'en',
-        // Wikipedia is far more lenient with a descriptive User-Agent and
-        // returns "too many requests" to generic ones under burst traffic.
-        'User-Agent': 'TICS-Explore/1.0 (React Native; contact: tics@example.com)',
+        Accept: 'application/json',
+        'User-Agent': USER_AGENT,
+        ...extraHeaders,
       },
     });
     if (!res.ok) return null;
@@ -208,239 +426,499 @@ async function fetchFromUrl(url: string): Promise<any | null> {
   }
 }
 
-/** Drop the `utm_*` marketing params Wikimedia appends to thumbnail URLs. */
-function cleanImageUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
+async function fetchHtmlHead(url: string): Promise<string | null> {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), WEBSITE_TIMEOUT_MS);
   try {
-    const u = new URL(url);
-    u.searchParams.delete('utm_source');
-    u.searchParams.delete('utm_campaign');
-    u.searchParams.delete('utm_content');
-    return u.toString();
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
+        'User-Agent': USER_AGENT,
+      },
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType && !/text\/html|application\/xhtml/i.test(contentType)) {
+      return null;
+    }
+    const text = await res.text();
+    // Only inspect the <head> / opening chunk for speed.
+    return text.slice(0, 48_000);
   } catch {
-    return url;
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-/**
- * PRIMARY image source — Wikimedia/Wikipedia, keyless and billing-free.
- * Strategy:
- *   1. geosearch by the destination's coordinates → the geographically
- *      nearest Wikipedia page's lead image (most accurate for Firestore
- *      destinations, which carry coordinates).
- *   2. If no coordinates (or no geo match), search Wikipedia by name → the
- *      top page's lead image.
- */
-async function fetchWikimediaImage(
-  subject: ImageSubject
-): Promise<string | null> {
-  const coords =
-    subject?.coordinates &&
-    typeof subject.coordinates.lat === 'number' &&
-    typeof subject.coordinates.lng === 'number'
-      ? { lat: subject.coordinates.lat, lng: subject.coordinates.lng }
-      : null;
+/* ── Tier 0: Direct OSM / Wikidata / Commons Metadata ──────────────────────── */
 
-  // 1) Geographically-linked image via coordinates.
-  if (coords) {
-    const params = new URLSearchParams({
-      action: 'query',
-      generator: 'geosearch',
-      ggscoord: `${coords.lat}|${coords.lng}`,
-      ggsradius: '10000', // 10 km (Wikipedia's max allowed radius)
-      ggslimit: '6',
-      prop: 'pageimages',
-      piprop: 'thumbnail',
-      pithumbsize: String(IMAGE_MAX_WIDTH),
-      format: 'json',
-      origin: '*',
-    });
-    const data = await fetchFromUrl(`${WIKI_API_BASE}?${params.toString()}`);
-    const pages = data?.query?.pages as Record<string, any> | undefined;
-    if (pages) {
-      const match = Object.values(pages).find(
-        (p: any) => p?.thumbnail?.source
-      );
-      const thumb = (match as any)?.thumbnail?.source;
-      if (thumb) return cleanImageUrl(thumb);
+async function resolveCommonsFileTitle(fileTitle: string): Promise<string | null> {
+  const cleanTitle = fileTitle.trim().replace(/^File:/i, '');
+  if (!cleanTitle || BAD_TITLE_RE.test(cleanTitle)) return null;
+  const params = new URLSearchParams({
+    action: 'query',
+    titles: `File:${cleanTitle}`,
+    prop: 'imageinfo',
+    iiprop: 'url|mime',
+    iiurlwidth: String(IMAGE_MAX_WIDTH),
+    format: 'json',
+    origin: '*',
+  });
+  const data = await fetchJson(`${COMMONS_API_BASE}?${params.toString()}`);
+  const pages = Object.values((data?.query?.pages || {}) as Record<string, any>);
+  const ii = pages[0]?.imageinfo?.[0];
+  if (!ii) return null;
+  if (ii.mime && !OK_MIME_RE.test(ii.mime)) return null;
+  return cleanImageUrl(ii.thumburl || ii.url);
+}
+
+async function fetchWikidataP18(wikidataId: string): Promise<string | null> {
+  const qid = wikidataId.trim().toUpperCase();
+  if (!/^Q\d+$/.test(qid)) return null;
+  const params = new URLSearchParams({
+    action: 'wbgetentities',
+    ids: qid,
+    props: 'claims',
+    format: 'json',
+    origin: '*',
+  });
+  const data = await fetchJson(`${WIKIDATA_API_BASE}?${params.toString()}`);
+  const fileName: string | undefined =
+    data?.entities?.[qid]?.claims?.P18?.[0]?.mainsnak?.datavalue?.value;
+  if (!fileName) return null;
+  return resolveCommonsFileTitle(fileName);
+}
+
+async function fetchWikipediaSummaryByTag(wikiTag: string): Promise<string | null> {
+  const trimmed = wikiTag.trim();
+  if (!trimmed) return null;
+  // Format may be "en:Uganda Museum" or plain "Uganda Museum"
+  const colonIdx = trimmed.indexOf(':');
+  const lang = colonIdx > 0 && colonIdx <= 3 ? trimmed.slice(0, colonIdx) : 'en';
+  const title = colonIdx > 0 && colonIdx <= 3 ? trimmed.slice(colonIdx + 1) : trimmed;
+  if (!title) return null;
+  const summary = await fetchJson(
+    `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`
+  );
+  const thumb = summary?.thumbnail?.source || summary?.originalimage?.source;
+  if (!thumb || BAD_TITLE_RE.test(thumb)) return null;
+  return cleanImageUrl(thumb);
+}
+
+async function fetchTier0DirectMetadata(subject: ImageSubject): Promise<string[]> {
+  const out: string[] = [];
+  if (hasUsableUrl(subject.directImage)) {
+    const cleaned = cleanImageUrl(subject.directImage);
+    if (cleaned) out.push(cleaned);
+  }
+  if (subject.wikimediaCommons) {
+    const val = subject.wikimediaCommons.trim();
+    if (/^File:/i.test(val) || /\.(jpe?g|png|webp)$/i.test(val)) {
+      const url = await resolveCommonsFileTitle(val);
+      if (url && !out.includes(url)) out.push(url);
     }
   }
+  if (subject.wikidata && out.length < TARGET_CANDIDATES) {
+    const url = await fetchWikidataP18(subject.wikidata);
+    if (url && !out.includes(url)) out.push(url);
+  }
+  if (subject.wikipedia && out.length < TARGET_CANDIDATES) {
+    const url = await fetchWikipediaSummaryByTag(subject.wikipedia);
+    if (url && !out.includes(url)) out.push(url);
+  }
+  return out;
+}
 
-  // 2) Fall back to searching by the destination name. Famous places almost
-  //    always have a Wikipedia page; try progressively simpler variants.
+/* ── Tier 1: Unsplash API (Free Tier, Landmark/Place Relevance Guarded) ─────── */
+
+async function fetchUnsplashImage(subject: ImageSubject): Promise<string[]> {
+  const key = getUnsplashKey();
   const name = (subject?.name || '').trim();
-  if (name) {
-    const variants = Array.from(new Set([
-      name,
-      name.replace(/\s*\(.*\)\s*$/, '').trim(), // "Kampala (city)" → "Kampala"
-      name.replace(/^(the|a|an)\s+/i, '').trim(),
-    ])).filter((v) => v.length >= 2);
+  if (!key || name.length < 3) return [];
+
+  const placeCtx = [subject.city, subject.country].filter(Boolean).join(' ').trim();
+  const query = placeCtx && !name.toLowerCase().includes(placeCtx.toLowerCase())
+    ? `${name} ${placeCtx}`
+    : name;
+
+  const params = new URLSearchParams({
+    query,
+    per_page: '5',
+    orientation: 'landscape',
+    content_filter: 'high',
+  });
+  const data = await fetchJson(`${UNSPLASH_SEARCH_BASE}?${params.toString()}`, {
+    Authorization: `Client-ID ${key}`,
+  });
+  const results = (data?.results || []) as Array<{
+    urls?: { regular?: string; small?: string };
+    alt_description?: string | null;
+    description?: string | null;
+    slug?: string | null;
+  }>;
+
+  const hits: string[] = [];
+  for (const r of results) {
+    const url = cleanImageUrl(r?.urls?.regular || r?.urls?.small);
+    if (!url) continue;
+    const haystack = `${r.description || ''} ${r.alt_description || ''} ${r.slug || ''}`;
+    if (!matchesSubjectTokens(haystack, name)) continue;
+    if (!hits.includes(url)) hits.push(url);
+    if (hits.length >= 2) break;
+  }
+  return hits;
+}
+
+/* ── Tier 2: Exact Wikipedia / Wikidata Entity Search ───────────────────────── */
+
+async function fetchWikipediaPageThumbnail(title: string): Promise<string | null> {
+  if (!title) return null;
+  // Use MediaWiki pageimages at 800px (crisper than REST summary's 330px thumb).
+  const params = new URLSearchParams({
+    action: 'query',
+    titles: title,
+    prop: 'pageimages',
+    piprop: 'thumbnail|original',
+    pithumbsize: String(IMAGE_MAX_WIDTH),
+    redirects: '1',
+    format: 'json',
+    origin: '*',
+  });
+  const data = await fetchJson(`${WIKI_API_BASE}?${params.toString()}`);
+  const pages = Object.values((data?.query?.pages || {}) as Record<string, any>);
+  const thumb = pages[0]?.thumbnail?.source || pages[0]?.original?.source;
+  if (thumb && !BAD_TITLE_RE.test(thumb)) {
+    const valid = cleanImageUrl(thumb);
+    if (valid) return valid;
+  }
+  // Fallback to REST summary if pageimages returned nothing.
+  const summary = await fetchJson(
+    `${WIKI_REST_BASE}/page/summary/${encodeURIComponent(title)}`
+  );
+  const restThumb = summary?.thumbnail?.source || summary?.originalimage?.source;
+  if (restThumb && !BAD_TITLE_RE.test(restThumb)) {
+    return cleanImageUrl(restThumb);
+  }
+  return null;
+}
+
+async function fetchWikipediaEntityImage(subject: ImageSubject): Promise<string | null> {
+  const name = (subject?.name || '').trim();
+  const coords = extractCoords(subject);
+  const category = inferPrimaryCategory(subject);
+
+  // 1) Exact name first, then name + context — prevents "Uganda Museum Kampala"
+  //    or "Cafe Javas Kampala" from falsely matching the generic "Kampala" article.
+  if (name.length >= 2) {
+    const placeCtx = [subject.city, subject.country].filter(Boolean).join(' ').trim();
+    const cleaned = name.replace(/\s*\(.*\)\s*$/, '').trim();
+    const variants = Array.from(
+      new Set([
+        cleaned,
+        cleaned.replace(/^(the|a|an)\s+/i, '').trim(),
+        placeCtx && !name.toLowerCase().includes(placeCtx.toLowerCase())
+          ? `${cleaned} ${placeCtx}`
+          : '',
+      ])
+    ).filter((v) => v.length >= 2);
 
     for (const variant of variants) {
       const sParams = new URLSearchParams({
         action: 'query',
         list: 'search',
         srsearch: variant,
-        srlimit: '1',
+        srlimit: '3',
         format: 'json',
         origin: '*',
       });
-      const sData = await fetchFromUrl(`${WIKI_API_BASE}?${sParams.toString()}`);
-      const title = sData?.query?.search?.[0]?.title;
-      if (!title) continue;
-      const summary = await fetchFromUrl(
-        `${WIKI_REST_BASE}/page/summary/${encodeURIComponent(title)}`
-      );
-      const thumb = summary?.thumbnail?.source || summary?.originalimage?.source;
-      if (thumb) return cleanImageUrl(thumb);
+      const sData = await fetchJson(`${WIKI_API_BASE}?${sParams.toString()}`);
+      const results = (sData?.query?.search || []) as Array<{
+        title?: string;
+      }>;
+      for (const hit of results) {
+        const title = hit?.title;
+        if (!title) continue;
+        // Strict TITLE-only verification (never match on snippet alone, which
+        // would falsely map "Cafe Javas" to the "Kampala" article).
+        if (!matchesSubjectTokens(title, cleaned)) continue;
+        const thumb = await fetchWikipediaPageThumbnail(title);
+        if (thumb) return thumb;
+      }
+    }
+  }
+
+  // 2) Tight geosearch fallback ONLY for geographic/landmark places (not random local cafés).
+  if (coords && !isLocalPoiCategory(category)) {
+    const params = new URLSearchParams({
+      action: 'query',
+      generator: 'geosearch',
+      ggscoord: `${coords.lat}|${coords.lng}`,
+      ggsradius: '2500',
+      ggslimit: '5',
+      prop: 'pageimages',
+      piprop: 'thumbnail',
+      pithumbsize: String(IMAGE_MAX_WIDTH),
+      format: 'json',
+      origin: '*',
+    });
+    const data = await fetchJson(`${WIKI_API_BASE}?${params.toString()}`);
+    const pages = Object.values((data?.query?.pages || {}) as Record<string, any>);
+    for (const p of pages) {
+      const thumb = p?.thumbnail?.source;
+      if (!thumb || BAD_TITLE_RE.test(thumb)) continue;
+      if (name && !matchesSubjectTokens(p?.title || '', name)) continue;
+      const valid = cleanImageUrl(thumb);
+      if (valid) return valid;
     }
   }
 
   return null;
 }
 
-/**
- * PRIMARY ACCURACY SOURCE — Wikimedia Commons search (keyless, hotlink-safe).
- * Commons hosts *every* uploaded photo of a place, not just the Wikipedia
- * article's lead image, so coverage is far broader than the Wikipedia REST
- * summary lookup. Supports both geosearch (accurate for coordinate-bearing
- * destinations) and plain name search. All returned URLs are
- * upload.wikimedia.org / thumb.wikimedia.org — proven to render in RN <Image>.
- */
-async function fetchCommonsImage(
-  subject: ImageSubject
-): Promise<string | null> {
-  const name = (subject?.name || '').trim();
-  const coords =
-    subject?.coordinates &&
-    typeof subject.coordinates.lat === 'number' &&
-    typeof subject.coordinates.lng === 'number'
-      ? { lat: subject.coordinates.lat, lng: subject.coordinates.lng }
-      : null;
-  if (!name && !coords) return null;
+/* ── Tier 3: Official Website OpenGraph (`og:image` / `twitter:image`) ─────── */
 
-  // Titles that are never the photo a traveller wants.
-  const BAD_TITLE = /(map|logo|icon|flag|coat[_ -]of[_ -]arms|plan|diagram|chart|graph|seal|stamp|banner)/i;
-  const OK_MIME = /^(image\/(jpeg|png)|image\/jpg)/i;
+function extractMetaImageFromHtml(html: string, baseUrl: string): string | null {
+  // Match <meta property="og:image" content="..."> or <meta name="twitter:image" content="...">
+  // handling either attribute ordering and single/double quotes.
+  const metaTagRe = /<meta\s+[^>]*>/gi;
+  let match: RegExpExecArray | null;
+  const candidates: string[] = [];
+
+  while ((match = metaTagRe.exec(html)) !== null) {
+    const tag = match[0];
+    const isOgOrTwitter =
+      /(?:property|name)\s*=\s*["'](?:og:image(?::secure_url)?|twitter:image(?::src)?)["']/i.test(
+        tag
+      );
+    if (!isOgOrTwitter) continue;
+    const contentMatch = /content\s*=\s*["']([^"']+)["']/i.exec(tag);
+    if (contentMatch?.[1]) {
+      candidates.push(contentMatch[1].trim());
+    }
+  }
+
+  for (const raw of candidates) {
+    try {
+      const resolved = new URL(raw, baseUrl).toString();
+      if (BAD_URL_RE.test(resolved) || BAD_TITLE_RE.test(resolved)) continue;
+      const cleaned = cleanImageUrl(resolved);
+      if (cleaned) return cleaned;
+    } catch {
+      // ignore malformed URL
+    }
+  }
+  return null;
+}
+
+async function fetchWebsiteOgImage(subject: ImageSubject): Promise<string | null> {
+  const rawWebsite = (subject?.website || '').trim();
+  if (!rawWebsite) return null;
+  const normalizedUrl = /^https?:\/\//i.test(rawWebsite)
+    ? rawWebsite
+    : `https://${rawWebsite}`;
+  const html = await fetchHtmlHead(normalizedUrl);
+  if (!html) return null;
+  return extractMetaImageFromHtml(html, normalizedUrl);
+}
+
+/* ── Tier 4: Wikimedia Commons (GPS-Verified Search + Tight Geosearch) ─────── */
+
+async function fetchCommonsImage(subject: ImageSubject): Promise<string | null> {
+  const name = (subject?.name || '').trim();
+  const coords = extractCoords(subject);
+  const category = inferPrimaryCategory(subject);
+  if (!name && !coords) return null;
 
   const attempt = async (
     params: URLSearchParams,
-    opts: { requireGpsNear?: { lat: number; lng: number } } = {}
+    opts: { requireGpsNear?: { lat: number; lng: number }; maxKm?: number } = {}
   ): Promise<string | null> => {
     const p = new URLSearchParams(params);
+    p.set('origin', '*');
     if (opts.requireGpsNear) {
-      // GPS verification needs extmetadata.
       p.set('iiprop', 'url|mime|extmetadata');
       p.set('iiextmetadatafilter', 'GPSLatitude|GPSLongitude');
     }
-    const data = await fetchFromUrl(
-      `https://commons.wikimedia.org/w/api.php?${p.toString()}`
-    );
-    const pages = Object.values(
-      (data?.query?.pages || {}) as Record<string, any>
-    );
+    const data = await fetchJson(`${COMMONS_API_BASE}?${p.toString()}`);
+    const pages = Object.values((data?.query?.pages || {}) as Record<string, any>);
+    const maxKm = opts.maxKm ?? 35;
+
     for (const page of pages) {
-      if (BAD_TITLE.test(page?.title || '')) continue;
+      if (BAD_TITLE_RE.test(page?.title || '')) continue;
       const ii = page?.imageinfo?.[0];
       if (!ii) continue;
-      if (ii.mime && !OK_MIME.test(ii.mime)) continue;
-      // NAME-COLLISION GUARD: when the destination has coordinates, a name
-      // search hit from elsewhere on the planet is almost certainly a
-      // different place (e.g. "Norfolk Gardens" Kampala → "Norfolk Botanical
-      // Garden" Virginia). Only accept GPS-verified files within ~50 km.
+      if (ii.mime && !OK_MIME_RE.test(ii.mime)) continue;
       if (opts.requireGpsNear) {
         const lat = parseFloat(ii.extmetadata?.GPSLatitude?.value ?? '');
         const lng = parseFloat(ii.extmetadata?.GPSLongitude?.value ?? '');
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-        const dLat = ((lat - opts.requireGpsNear.lat) * Math.PI) / 180;
-        const dLng = ((lng - opts.requireGpsNear.lng) * Math.PI) / 180;
-        const h =
-          Math.sin(dLat / 2) ** 2 +
-          Math.cos((opts.requireGpsNear.lat * Math.PI) / 180) *
-            Math.cos((lat * Math.PI) / 180) *
-            Math.sin(dLng / 2) ** 2;
-        const km = 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
-        if (km > 50) continue;
+        if (haversineKm(opts.requireGpsNear.lat, opts.requireGpsNear.lng, lat, lng) > maxKm) {
+          continue;
+        }
       }
-      const thumb = ii.thumburl || ii.url;
-      if (thumb) return cleanImageUrl(thumb);
+      const thumb = cleanImageUrl(ii.thumburl || ii.url);
+      if (thumb) return thumb;
     }
     return null;
   };
 
-  // 1) Geosearch on Commons — photos actually taken at/near the coordinates.
-  //    This is the MOST accurate path: the file is physically at the place.
-  if (coords) {
-    const geo = await attempt(new URLSearchParams({
-      action: 'query',
-      generator: 'geosearch',
-      ggscoord: `${coords.lat}|${coords.lng}`,
-      ggsradius: '10000',
-      ggslimit: '10',
-      ggsnamespace: '6',
-      prop: 'imageinfo',
-      iiprop: 'url|mime',
-      iiurlwidth: String(IMAGE_MAX_WIDTH),
-      format: 'json',
-    }));
-    if (geo) return geo;
-  }
-
-  // 2) Name search with progressive variants (same strategy as Wikipedia).
-  if (name) {
-    const variants = Array.from(new Set([
-      name,
-      name.replace(/\s*\(.*\)\s*$/, '').trim(),
-      name.replace(/^(the|a|an)\s+/i, '').trim(),
-    ])).filter((v) => v.length >= 3);
-
-    for (const variant of variants) {
-      const found = await attempt(new URLSearchParams({
+  // 1) Name search with GPS verification when coordinates exist.
+  if (name.length >= 3) {
+    const cleaned = name.replace(/\s*\(.*\)\s*$/, '').trim();
+    const found = await attempt(
+      new URLSearchParams({
         action: 'query',
         generator: 'search',
-        gsrsearch: variant,
+        gsrsearch: cleaned,
         gsrnamespace: '6',
-        gsrlimit: '10',
+        gsrlimit: '8',
         prop: 'imageinfo',
         iiprop: 'url|mime',
         iiurlwidth: String(IMAGE_MAX_WIDTH),
         format: 'json',
-      }), coords ? { requireGpsNear: coords } : {});
-      if (found) return found;
-    }
+      }),
+      coords ? { requireGpsNear: coords, maxKm: 40 } : {}
+    );
+    if (found) return found;
+  }
+
+  // 2) Tight geosearch on Commons — photos physically taken right at the place.
+  if (coords) {
+    const radiusMeters = isLocalPoiCategory(category) ? '1200' : '6000';
+    const geo = await attempt(
+      new URLSearchParams({
+        action: 'query',
+        generator: 'geosearch',
+        ggscoord: `${coords.lat}|${coords.lng}`,
+        ggsradius: radiusMeters,
+        ggslimit: '8',
+        ggsnamespace: '6',
+        prop: 'imageinfo',
+        iiprop: 'url|mime',
+        iiurlwidth: String(IMAGE_MAX_WIDTH),
+        format: 'json',
+      })
+    );
+    if (geo) return geo;
   }
 
   return null;
 }
 
-/**
- * SECONDARY keyless source — Openverse (openverse.org), CC-licensed images
- * indexed from Flickr/Wikimedia/etc. Catches POIs that have no Wikipedia page
- * but do have openly-licensed photos. No API key required.
- *
- * ACCURACY GUARDS (the reason some cards previously showed wrong photos):
- *   1. Every candidate must contain at least one significant token of the
- *      destination name in its title/tags — generic name matches otherwise
- *      return completely unrelated photos.
- *   2. Only hotlink-friendly hosts are accepted (upload.wikimedia.org,
- *      staticflickr.com). Many other Openverse sources block hotlinking, so
- *      their URLs silently fail to render in React Native <Image>.
- * If nothing accurate passes, return null → the card renders the deterministic
- * local bundled fallback (an accurate-but-generic photo beats a wrong one).
- */
-async function fetchOpenverseImage(
-  subject: ImageSubject
-): Promise<string | null> {
+/* ── Tier 5: Pexels API — Exact Place Match (Already Configured in .env) ───── */
+
+async function fetchPexelsExactImage(subject: ImageSubject): Promise<string[]> {
+  const key = getPexelsKey();
+  const name = (subject?.name || '').trim();
+  if (!key || name.length < 3) return [];
+
+  const placeCtx = [subject.city, subject.country].filter(Boolean).join(' ').trim();
+  const query = placeCtx && !name.toLowerCase().includes(placeCtx.toLowerCase())
+    ? `${name} ${placeCtx}`
+    : name;
+
+  const params = new URLSearchParams({
+    query,
+    per_page: '6',
+    orientation: 'landscape',
+  });
+  const data = await fetchJson(`${PEXELS_SEARCH_BASE}?${params.toString()}`, {
+    Authorization: key,
+  });
+  const photos = (data?.photos || []) as Array<{
+    alt?: string;
+    url?: string;
+    src?: { landscape?: string; large?: string };
+  }>;
+
+  const hits: string[] = [];
+  for (const p of photos) {
+    const url = cleanImageUrl(p?.src?.landscape || p?.src?.large);
+    if (!url) continue;
+    const haystack = `${p.alt || ''} ${p.url || ''}`;
+    if (!matchesSubjectTokens(haystack, name)) continue;
+    if (!hits.includes(url)) hits.push(url);
+    if (hits.length >= 2) break;
+  }
+  return hits;
+}
+
+/* ── Tier 6: Street-Level Geo-Imagery (Mapillary v4 + Panoramax Keyless) ───── */
+
+async function fetchMapillaryStreetImage(subject: ImageSubject): Promise<string | null> {
+  const token = getMapillaryToken();
+  const coords = extractCoords(subject);
+  if (!token || !coords) return null;
+
+  // ~110 m bounding box around the place's exact coordinates.
+  const delta = 0.001;
+  const bbox = `${(coords.lng - delta).toFixed(5)},${(coords.lat - delta).toFixed(5)},${(
+    coords.lng + delta
+  ).toFixed(5)},${(coords.lat + delta).toFixed(5)}`;
+
+  const params = new URLSearchParams({
+    access_token: token,
+    fields: 'id,thumb_1024_url,thumb_256_url,is_pano',
+    bbox,
+    limit: '5',
+  });
+  const data = await fetchJson(`${MAPILLARY_IMAGES_BASE}?${params.toString()}`);
+  const items = (data?.data || []) as Array<{
+    thumb_1024_url?: string;
+    thumb_256_url?: string;
+    is_pano?: boolean;
+  }>;
+  // Prefer non-360 standard photos (look cleaner in rectangular cards).
+  const preferred = items.find((i) => !i.is_pano && i.thumb_1024_url) || items[0];
+  return cleanImageUrl(preferred?.thumb_1024_url || preferred?.thumb_256_url);
+}
+
+async function fetchPanoramaxStreetImage(subject: ImageSubject): Promise<string | null> {
+  const coords = extractCoords(subject);
+  if (!coords) return null;
+
+  // Keyless open street-level imagery (~150 m bbox around the exact POI).
+  const delta = 0.0014;
+  const bbox = `${(coords.lng - delta).toFixed(5)},${(coords.lat - delta).toFixed(5)},${(
+    coords.lng + delta
+  ).toFixed(5)},${(coords.lat + delta).toFixed(5)}`;
+
+  const params = new URLSearchParams({
+    bbox,
+    limit: '5',
+  });
+  const data = await fetchJson(`${PANORAMAX_SEARCH_BASE}?${params.toString()}`);
+  const features = (data?.features || []) as Array<{
+    assets?: {
+      sd?: { href?: string };
+      thumb?: { href?: string };
+      hd?: { href?: string };
+    };
+  }>;
+  for (const f of features) {
+    const url = cleanImageUrl(
+      f?.assets?.sd?.href || f?.assets?.thumb?.href || f?.assets?.hd?.href
+    );
+    if (url) return url;
+  }
+  return null;
+}
+
+/* ── Tier 7: Openverse CC + Category-Accurate Pexels Visual Fallback ────────── */
+
+async function fetchOpenverseImage(subject: ImageSubject): Promise<string | null> {
   const name = (subject?.name || '').trim();
   if (name.length < 3) return null;
+
   const params = new URLSearchParams({
     q: name,
-    page_size: '10',
+    page_size: '8',
     license_type: 'all-cc',
   });
-  const data = await fetchFromUrl(
-    `https://api.openverse.org/v1/images/?${params.toString()}`
-  );
+  const data = await fetchJson(`${OPENVERSE_SEARCH_BASE}?${params.toString()}`);
   const results = (data?.results || []) as Array<{
     url?: string;
     thumbnail?: string;
@@ -448,18 +926,11 @@ async function fetchOpenverseImage(
     tags?: Array<{ name?: string }>;
   }>;
 
-  // Significant tokens of the destination name (drop generic words).
-  const GENERIC = new Set(['the', 'and', 'of', 'park', 'garden', 'gardens', 'centre', 'center', 'hotel', 'restaurant', 'cafe', 'museum', 'beach', 'house', 'club', 'bar', 'shop', 'store']);
-  const nameTokens = name
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((t) => t.length >= 4 && !GENERIC.has(t));
-
-  const HOTLINK_SAFE = /(^|\.)?(upload\.wikimedia\.org|staticflickr\.com|live\.staticflickr\.com)$/i;
+  const HOTLINK_SAFE =
+    /(^|\.)?(upload\.wikimedia\.org|staticflickr\.com|live\.staticflickr\.com)$/i;
 
   for (const r of results) {
-    const url = r?.url || r?.thumbnail;
+    const url = cleanImageUrl(r?.url || r?.thumbnail);
     if (!url) continue;
     try {
       const host = new URL(url).hostname;
@@ -469,148 +940,226 @@ async function fetchOpenverseImage(
     }
     const haystack = `${r.title || ''} ${(r.tags || [])
       .map((t) => t?.name || '')
-      .join(' ')}`.toLowerCase();
-    const accurate =
-      nameTokens.length === 0 ||
-      nameTokens.some((tok) => haystack.includes(tok));
-    if (!accurate) continue;
-    return cleanImageUrl(url);
+      .join(' ')}`;
+    if (!matchesSubjectTokens(haystack, name)) continue;
+    return url;
   }
   return null;
 }
 
-/**
- * Resolve a Google Places `photo_reference` for a destination:
- * text-search (coordinates-biased) first, place-details as a fallback.
- */
-async function fetchPhotoReference(
-  subject: ImageSubject
-): Promise<string | null> {
-  const key = getApiKey();
+const CATEGORY_PEXELS_QUERIES: Record<string, string> = {
+  wildlife: 'african wildlife safari national park',
+  restaurant: 'modern restaurant dining food interior',
+  cafe: 'cozy coffee shop cafe interior',
+  school: 'university campus library building architecture',
+  museum: 'museum art gallery exhibition interior',
+  hotel: 'luxury boutique hotel resort lounge',
+  beach: 'tropical beach ocean coastline sunset',
+  nature: 'scenic mountain waterfall forest nature landscape',
+  nightlife: 'evening lounge bar city nightlife lights',
+  shopping: 'vibrant local market shopping plaza',
+  landmark: 'scenic city travel landmark architecture',
+};
+
+async function fetchPexelsCategoryPhoto(subject: ImageSubject): Promise<string | null> {
+  const key = getPexelsKey();
   if (!key) return null;
 
-  const query = buildQuery(subject);
+  const category = inferPrimaryCategory(subject);
+  const query = CATEGORY_PEXELS_QUERIES[category] || CATEGORY_PEXELS_QUERIES.landmark;
+
+  let pool = categoryPexelsPoolCache.get(category);
+  if (!pool) {
+    const params = new URLSearchParams({
+      query,
+      per_page: '15',
+      orientation: 'landscape',
+    });
+    const data = await fetchJson(`${PEXELS_SEARCH_BASE}?${params.toString()}`, {
+      Authorization: key,
+    });
+    const photos = (data?.photos || []) as Array<{
+      src?: { landscape?: string; large?: string };
+    }>;
+    pool = photos
+      .map((p) => cleanImageUrl(p?.src?.landscape || p?.src?.large))
+      .filter((u): u is string => Boolean(u));
+    if (pool.length > 0) {
+      categoryPexelsPoolCache.set(category, pool);
+    }
+  }
+
+  if (!pool || pool.length === 0) return null;
+  const idx = stableHash(`${subject.name || ''}|${category}`) % pool.length;
+  return pool[idx];
+}
+
+/* ── Optional Opt-in Google Places Photo (OFF by default — $0 safe) ────────── */
+
+async function fetchGooglePlacesPhoto(subject: ImageSubject): Promise<string | null> {
+  if (!isGooglePlacePhotosEnabled() || !googlePlacesAvailable()) return null;
+  const key = getGooglePlacesKey();
+  if (!key) return null;
+
+  const query = [subject?.name, subject?.city, subject?.country]
+    .filter(Boolean)
+    .join(', ')
+    .trim();
   if (!query) return null;
 
   const params = new URLSearchParams({ query, key, language: 'en' });
-  // Bias the search toward the destination's coordinates when available —
-  // dramatically improves match accuracy for Firestore fallback destinations.
-  if (
-    subject?.coordinates &&
-    typeof subject.coordinates.lat === 'number' &&
-    typeof subject.coordinates.lng === 'number'
-  ) {
-    params.set(
-      'location',
-      `${subject.coordinates.lat},${subject.coordinates.lng}`
-    );
-    params.set('radius', '50000'); // 50 km bias window
+  const coords = extractCoords(subject);
+  if (coords) {
+    params.set('location', `${coords.lat},${coords.lng}`);
+    params.set('radius', '50000');
   }
 
-  const data = await fetchFromUrl(
-    `${PLACES_TEXT_SEARCH_BASE}?${params.toString()}`
-  );
+  const data = await fetchJson(`${PLACES_TEXT_SEARCH_BASE}?${params.toString()}`);
   if (!data || data.status !== 'OK' || !data.results?.length) return null;
 
   const best = data.results[0];
-  if (best?.photos?.[0]?.photo_reference) {
-    return best.photos[0].photo_reference;
-  }
-
-  // Text search sometimes omits photos while place details has them.
-  if (best?.place_id) {
-    const details = await fetchFromUrl(
+  let photoRef: string | null = best?.photos?.[0]?.photo_reference || null;
+  if (!photoRef && best?.place_id) {
+    const details = await fetchJson(
       `${PLACE_DETAILS_BASE}?${new URLSearchParams({
         place_id: best.place_id,
         fields: 'photos',
         key,
       }).toString()}`
     );
-    if (
-      details &&
-      details.status === 'OK' &&
-      details.result?.photos?.length
-    ) {
-      return details.result.photos[0].photo_reference || null;
-    }
+    photoRef = details?.result?.photos?.[0]?.photo_reference || null;
   }
-
-  return null;
+  if (!photoRef) return null;
+  return `${PLACE_PHOTO_BASE}?maxwidth=${IMAGE_MAX_WIDTH}&photoreference=${encodeURIComponent(
+    photoRef
+  )}&key=${key}`;
 }
-/* ── Per-destination resolution (cached + deduped) ──────────────────────────── */
 
-async function resolveImageUrl(subject: ImageSubject): Promise<string | null> {
-  // ── RELEASE GUARD ──────────────────────────────────────────────────────────
-  // Firestore mode: destination images come from the Firestore document
-  // (Firebase Storage URLs). This is the single choke point for every
-  // third-party image lookup (Wikimedia → Google Places photo → Pexels →
-  // Openverse), so guarding here guarantees Explore never depends on an
-  // external image API — regardless of which caller reaches it.
-  if (!isRemoteImageEnrichmentEnabled()) return null;
+/* ── Core Cascading Waterfall Algorithm ─────────────────────────────────────── */
+
+/**
+ * Resolve an ORDERED list of candidate image URLs for a destination or local POI
+ * using the zero-cost multi-tier cascading algorithm.
+ *
+ * If an earlier source fails (no hit or unreachable), execution cascades to the
+ * next source. Returning multiple candidates also allows the UI renderer
+ * (`FallbackImage`) to cascade immediately if candidate #1 fails at render time.
+ */
+export async function resolveImageCandidates(
+  subject: ImageSubject
+): Promise<string[]> {
+  if (!isRemoteImageEnrichmentEnabled()) return [];
 
   const key = buildKey(subject);
-  if (!key) return null;
+  if (!key) return [];
 
-  // 1) In-memory (session) cache, including known-miss.
+  // 1) In-memory session cache
   const memo = memoryCache.get(key);
-  if (memo !== undefined) return memo === MISS ? null : memo;
+  if (memo !== undefined) return memo;
 
-  // 2) Persistent (AsyncStorage) cache.
+  // 2) Persistent AsyncStorage cache
   await ensurePersistenceLoaded();
   const stored = persistentCache[key];
-  if (stored && Date.now() - stored.ts <= STORAGE_TTL_MS) {
-    memoryCache.set(key, stored.url);
-    return stored.url || null;
+  if (stored && Array.isArray(stored.urls) && Date.now() - stored.ts <= STORAGE_TTL_MS) {
+    memoryCache.set(key, stored.urls);
+    return stored.urls;
   }
 
-  // 3) Reuse a request already in flight for this key.
-  if (inFlight.has(key)) return (inFlight.get(key) as Promise<string | null>);
+  // 3) Single-flight deduplication
+  if (inFlight.has(key)) return inFlight.get(key) as Promise<string[]>;
 
-  const promise = (async (): Promise<string | null> => {
-    let url: string | null = null;
+  const promise = (async (): Promise<string[]> => {
+    const candidates: ResolvedImageCandidate[] = [];
+    const seenUrls = new Set<string>();
 
-    // Acquire a slot from the shared global pool — all sections together stay
-    // within CONCURRENCY_LIMIT so we never burst the (free) Wikipedia API.
+    const pushCandidate = (url: string | null | undefined, source: ImageResolutionTier) => {
+      const cleaned = cleanImageUrl(url);
+      if (!cleaned || seenUrls.has(cleaned)) return;
+      seenUrls.add(cleaned);
+      candidates.push({ url: cleaned, source });
+    };
+
     const release = await acquireSlot();
     try {
-      url = await fetchWikimediaImage(subject);
+      // Tier 0: Direct OSM / Wikidata / Commons metadata tags
+      const directHits = await fetchTier0DirectMetadata(subject);
+      for (const u of directHits) pushCandidate(u, 'osm_direct');
 
-      // Wikimedia Commons — the accuracy workhorse. Far broader coverage than
-      // Wikipedia lead images (every uploaded photo of the place), keyless,
-      // and all URLs are hotlink-safe upload.wikimedia.org thumbs.
-      if (!url) {
-        url = await fetchCommonsImage(subject);
+      const category = inferPrimaryCategory(subject);
+      const localVenueWithSite = isLocalPoiCategory(category) && Boolean(subject.website);
+
+      // For local venues (restaurants, cafes, hotels, schools) that have an official
+      // website, prefer their own og:image first so we get their exact venue photo.
+      if (localVenueWithSite && candidates.length < TARGET_CANDIDATES) {
+        pushCandidate(await fetchWebsiteOgImage(subject), 'website_og');
       }
 
-      // Pexels is the next fallback (real photos, no Google billing needed).
-      if (!url && subject?.name) {
-        url = await fetchDestinationImage(subject.name);
+      // Tier 1: Unsplash API (free tier when key is present — iconic landmarks/cities)
+      if (candidates.length < TARGET_CANDIDATES) {
+        const unsplashHits = await fetchUnsplashImage(subject);
+        for (const u of unsplashHits) pushCandidate(u, 'unsplash');
       }
 
-      // Openverse — keyless CC-image search; catches POIs without a
-      // Wikipedia page (many OSM-sourced places).
-      if (!url && subject?.name) {
-        url = await fetchOpenverseImage(subject);
+      // Tier 2: Exact Wikipedia / Wikidata entity photo (parks, museums, schools, landmarks)
+      if (candidates.length < TARGET_CANDIDATES) {
+        pushCandidate(await fetchWikipediaEntityImage(subject), 'wikidata_wikipedia');
       }
 
-      // Google Places is an OPTIONAL last-resort fallback. It is skipped
-      // entirely when TICS_ENABLE_GOOGLE_PLACES=false or no key is present.
-      if (!url && googlePlacesAvailable()) {
-        const photoRef = await fetchPhotoReference(subject);
-        if (photoRef) url = buildPhotoUrl(photoRef);
+      // Tier 3: Official place website og:image (for non-local POIs with a website)
+      if (!localVenueWithSite && candidates.length < TARGET_CANDIDATES && subject.website) {
+        pushCandidate(await fetchWebsiteOgImage(subject), 'website_og');
+      }
+
+      // Tier 4: Wikimedia Commons (GPS-verified search + tight-radius geosearch)
+      if (candidates.length < TARGET_CANDIDATES) {
+        pushCandidate(await fetchCommonsImage(subject), 'wikimedia_commons');
+      }
+
+      // Tier 5: Pexels API exact place match (alt-text verified)
+      if (candidates.length < TARGET_CANDIDATES) {
+        const pexelsExact = await fetchPexelsExactImage(subject);
+        for (const u of pexelsExact) pushCandidate(u, 'pexels_exact');
+      }
+
+      // Tier 6: Street-level geo-imagery (Mapillary v4 → keyless Panoramax)
+      if (candidates.length < TARGET_CANDIDATES) {
+        pushCandidate(await fetchMapillaryStreetImage(subject), 'mapillary');
+      }
+      if (candidates.length < TARGET_CANDIDATES) {
+        pushCandidate(await fetchPanoramaxStreetImage(subject), 'panoramax');
+      }
+
+      // Tier 7a: Openverse CC photos (keyless, name-token & hotlink-safe)
+      if (candidates.length < TARGET_CANDIDATES) {
+        pushCandidate(await fetchOpenverseImage(subject), 'openverse');
+      }
+
+      // Optional opt-in Google Places photo (OFF by default for $0 guarantee)
+      if (candidates.length === 0) {
+        pushCandidate(await fetchGooglePlacesPhoto(subject), 'google_places');
+      }
+
+      // Tier 7b: Category-accurate Pexels real photo (only if NO exact/geo photo exists anywhere)
+      if (candidates.length === 0) {
+        pushCandidate(await fetchPexelsCategoryPhoto(subject), 'pexels_category');
       }
     } finally {
       release();
     }
 
-    memoryCache.set(key, url || MISS);
-    if (url) {
-      persistentCache[key] = { url, ts: Date.now() };
+    const urls = candidates.map((c) => c.url);
+    memoryCache.set(key, urls);
+    if (urls.length > 0) {
+      persistentCache[key] = {
+        urls,
+        sources: candidates.map((c) => c.source),
+        ts: Date.now(),
+      };
     } else {
       delete persistentCache[key];
     }
     schedulePersist();
-    return url;
+    return urls;
   })();
 
   inFlight.set(key, promise);
@@ -618,6 +1167,62 @@ async function resolveImageUrl(subject: ImageSubject): Promise<string | null> {
     return await promise;
   } finally {
     inFlight.delete(key);
+  }
+}
+
+/** Convenience wrapper returning the primary resolved URL (or null). */
+export async function resolveImageUrl(subject: ImageSubject): Promise<string | null> {
+  const candidates = await resolveImageCandidates(subject);
+  return candidates[0] ?? null;
+}
+
+/* ── Helpers to attach resolved candidates onto domain models ───────────────── */
+
+function subjectFromDestination(dest: Destination): ImageSubject {
+  const d = dest as any;
+  return {
+    name: dest.name,
+    city: dest.city,
+    country: dest.country,
+    categories: dest.categories,
+    category: d.primaryCategory || dest.categories?.[0],
+    website: d.website,
+    wikidata: d.metadata?.wikidata,
+    wikipedia: d.metadata?.wikipedia,
+    wikimediaCommons: d.metadata?.wikimediaCommons,
+    directImage: d.metadata?.directImage,
+    coordinates: dest.coordinates,
+  };
+}
+
+function subjectFromNearby(item: NearbyItem): ImageSubject {
+  const i = item as any;
+  return {
+    name: item.name,
+    country: item.country,
+    type: item.type,
+    category: item.type,
+    categories: item.tags,
+    website: item.website,
+    wikidata: i.metadata?.wikidata,
+    wikipedia: i.metadata?.wikipedia,
+    wikimediaCommons: i.metadata?.wikimediaCommons,
+    directImage: i.metadata?.directImage,
+    coordinates: item.coordinates,
+  };
+}
+
+function applyCandidatesToDestination(dest: Destination, urls: string[]): void {
+  if (!dest || !urls.length) return;
+  const existing = Array.isArray(dest.images) ? dest.images : [];
+  const existingUrls = new Set(existing.map((im) => im?.url).filter(Boolean));
+  const additions = urls
+    .filter((u) => !existingUrls.has(u))
+    .map((url) => ({ url, caption: '', credit: '' }));
+  if (existing.length === 0) {
+    dest.images = additions;
+  } else if (additions.length > 0) {
+    dest.images = [...existing, ...additions];
   }
 }
 
@@ -649,18 +1254,12 @@ async function runPool<T>(
 /* ── Public enrichment API ─────────────────────────────────────────────────── */
 
 /**
- * Fill a primary image for every Destination missing one. Mutates the original
- * objects so that even a partial pass leaves already-resolved images in place;
- * returns the same list for convenience.
+ * Fill accurate candidate images for every Destination missing one (or with
+ * only a single image so runtime failover has a backup).
  */
 export async function enrichDestinations(
   destinations: Destination[]
 ): Promise<Destination[]> {
-  // RELEASE GUARD — Firestore mode: curated destination images come from the
-  // Firestore document (Firebase Storage URLs). No Wikipedia / Wikimedia /
-  // Pexels / Openverse / Google Places photo lookup is issued. Destinations
-  // without an image keep rendering the bundled TICS fallback asset
-  // (toImageSource) — they are never dropped.
   if (!isRemoteImageEnrichmentEnabled()) return destinations;
 
   const missing = (destinations || []).filter(
@@ -669,8 +1268,8 @@ export async function enrichDestinations(
   if (!missing.length) return destinations;
 
   await runPool(missing, async (d) => {
-    const url = await resolveImageUrl(d);
-    if (url) ensureImage(d, url);
+    const urls = await resolveImageCandidates(subjectFromDestination(d));
+    if (urls.length > 0) applyCandidatesToDestination(d, urls);
   });
 
   return destinations;
@@ -680,7 +1279,6 @@ export async function enrichDestinations(
 export async function enrichWeekendEscapes(
   escapes: WeekendEscape[]
 ): Promise<WeekendEscape[]> {
-  // RELEASE GUARD — Firestore mode: no third-party image lookup (see above).
   if (!isRemoteImageEnrichmentEnabled()) return escapes;
 
   const missing = (escapes || []).filter(
@@ -689,38 +1287,39 @@ export async function enrichWeekendEscapes(
   if (!missing.length) return escapes;
 
   await runPool(missing, async (e) => {
-    const url = await resolveImageUrl(e.destination);
-    if (url) ensureImage(e.destination, url);
+    const urls = await resolveImageCandidates(subjectFromDestination(e.destination));
+    if (urls.length > 0) applyCandidatesToDestination(e.destination, urls);
   });
 
   return escapes;
 }
 
 /**
- * Ensure every NearbyItem has a usable imageUrl. Primarily used for the
- * Firestore fallback in "Around You" / weekend escapes.
+ * Ensure every NearbyItem has a primary `imageUrl` plus backup `imageUrls[]`
+ * for runtime failover.
  */
 export async function enrichNearbyItems(
   items: NearbyItem[]
 ): Promise<NearbyItem[]> {
-  // RELEASE GUARD — Firestore mode: nearby items carry the image stored on the
-  // Firestore destination document. No third-party image lookup is issued.
   if (!isRemoteImageEnrichmentEnabled()) return items;
 
   const missing = (items || []).filter((i) => i && !hasUsableUrl(i.imageUrl));
   if (!missing.length) return items;
 
   await runPool(missing, async (i) => {
-    const url = await resolveImageUrl({ name: i.name, coordinates: i.coordinates });
-    if (url) i.imageUrl = url;
+    const urls = await resolveImageCandidates(subjectFromNearby(i));
+    if (urls.length > 0) {
+      i.imageUrl = urls[0];
+      (i as any).imageUrls = urls;
+    }
   });
 
   return items;
 }
 
 /**
- * One-shot enrichment of every Explore home-screen "destination-bearing"
- * section produced by DiscoveryOrchestrator. Best-effort and non-blocking.
+ * One-shot enrichment of every Explore home-screen section.
+ * Best-effort and non-blocking.
  */
 export async function enrichExploreSections(input: {
   trending?: Destination[];

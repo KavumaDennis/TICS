@@ -188,20 +188,20 @@ export default function AssignPickupPage() {
           <div className="space-y-4">
             <div className="card space-y-3">
               <Skeleton className="h-4 w-32" />
-              <Skeleton className="h-16 w-full rounded-xl" />
-              <Skeleton className="h-16 w-full rounded-xl" />
-              <Skeleton className="h-16 w-full rounded-xl" />
+              <Skeleton className="h-16 w-full " />
+              <Skeleton className="h-16 w-full " />
+              <Skeleton className="h-16 w-full " />
             </div>
             <div className="card space-y-3">
               <Skeleton className="h-4 w-32" />
-              <Skeleton className="h-10 w-full rounded-xl" />
-              <Skeleton className="h-20 w-full rounded-xl" />
+              <Skeleton className="h-10 w-full " />
+              <Skeleton className="h-20 w-full " />
             </div>
           </div>
           <div className="card space-y-3">
             <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-24 w-full rounded-xl" />
-            <Skeleton className="h-10 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full " />
+            <Skeleton className="h-10 w-full " />
           </div>
         </div>
       </div>
@@ -212,7 +212,7 @@ export default function AssignPickupPage() {
     return (
       <div className="mx-auto max-w-lg py-16">
         <div className="card flex flex-col items-center text-center !p-8">
-          <span className="flex h-16 w-16 items-center justify-center rounded-3xl border border-success-500/30 bg-success-500/10 text-success-400">
+          <span className="flex h-16 w-16 items-center justify-center  border border-success-500/30 bg-success-500/10 text-success-400">
             <CheckCircle className="h-8 w-8" />
           </span>
           <h2 className="mt-5 text-xl font-semibold tracking-tight text-ink">Pickup assigned</h2>
@@ -281,7 +281,7 @@ export default function AssignPickupPage() {
       {error && (
         <div
           role="alert"
-          className="flex items-start gap-3 rounded-xl border border-danger-500/20 bg-danger-500/10 p-4"
+          className="flex items-start gap-3  border border-danger-500/20 bg-danger-500/10 p-4"
         >
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger-400" />
           <p className="text-sm text-danger-300">{error}</p>
@@ -317,7 +317,7 @@ export default function AssignPickupPage() {
                     return (
                       <label
                         key={driver.id}
-                        className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3.5 transition-colors ${
+                        className={`flex cursor-pointer items-center gap-3  border p-3.5 transition-colors ${
                           isSelected
                             ? 'border-brand-500/50 bg-brand-500/[0.08]'
                             : 'border-white/[0.06] bg-navy-800/50 hover:border-white/[0.12] hover:bg-navy-600/50'
@@ -412,7 +412,7 @@ export default function AssignPickupPage() {
           <div className="card space-y-4">
             <SectionHeader title="Summary" />
 
-            <div className="rounded-xl border border-white/[0.06] bg-navy-800/50 p-4">
+            <div className=" border border-white/[0.06] bg-navy-800/50 p-4">
               <p className="micro-label">Arrival</p>
               <p className="mt-1.5 flex items-center gap-2 text-sm font-medium text-ink">
                 <MapPin className="h-3.5 w-3.5 shrink-0 text-ink-subtle" /> {trip.to}
@@ -429,7 +429,7 @@ export default function AssignPickupPage() {
             </div>
 
             {selectedDriver ? (
-              <div className="rounded-xl border border-brand-500/20 bg-brand-500/[0.06] p-4">
+              <div className=" border border-brand-500/20 bg-brand-500/[0.06] p-4">
                 <p className="micro-label text-brand-300">Driver</p>
                 <p className="mt-1.5 text-sm font-medium text-ink">{selectedDriver.name}</p>
                 <p className="mt-1 flex items-center gap-1.5 text-xs tabular-nums text-ink-muted">
@@ -441,7 +441,7 @@ export default function AssignPickupPage() {
                 </p>
               </div>
             ) : (
-              <p className="rounded-xl border border-dashed border-white/10 bg-navy-800/30 px-4 py-6 text-center text-sm text-ink-subtle">
+              <p className=" border border-dashed border-white/10 bg-navy-800/30 px-4 py-6 text-center text-sm text-ink-subtle">
                 Select a driver to preview the assignment.
               </p>
             )}

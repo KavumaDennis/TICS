@@ -21,7 +21,6 @@ import type {
   ExploreCategory,
   Destination,
   Event,
-  JourneyFeedItem,
   NearbyItem,
   WeekendEscape,
   DestinationCoordinates,
@@ -36,7 +35,6 @@ export interface RankingContext {
   events: Event[];
   nearby: NearbyItem[];
   weekendEscapes: WeekendEscape[];
-  journeyFeed: JourneyFeedItem[];
   userLocation?: DestinationCoordinates;
   userPreferences?: Record<string, unknown>;
 }
@@ -48,7 +46,6 @@ export interface RankedResult {
   events: Event[];
   nearby: NearbyItem[];
   weekendEscapes: WeekendEscape[];
-  journeyFeed: JourneyFeedItem[];
 }
 
 /* ── Ranking Helpers ─────────────────────────────────────────────────────────── */
@@ -90,17 +87,6 @@ function generateRecommendationReason(item: Destination | Event | NearbyItem): s
   return reasons.length > 0 ? reasons.slice(0, 2).join(' · ') : 'Recommended for you';
 }
 
-/**
- * Normalize feed item titles without injecting decorative UI emojis.
- */
-function enhanceFeedTitle(item: JourneyFeedItem): JourneyFeedItem {
-  if (!item.title) return item;
-  return {
-    ...item,
-    title: item.title.trim(),
-  };
-}
-
 /* ── Public API ──────────────────────────────────────────────────────────────── */
 
 export const GeminiRankingService = {
@@ -112,13 +98,6 @@ export const GeminiRankingService = {
    * @returns Ranked results
    */
   async rankDiscoveries(context: RankingContext): Promise<RankedResult> {
-    // In production, this would:
-    // 1. Send context to Gemini API
-    // 2. Get personalized rankings
-    // 3. Get recommendation reasons
-    // 4. Get enhanced headlines
-
-    // For now, use rule-based ranking
     const ranked: RankedResult = {
       categories: context.categories, // Categories are already sorted by sortOrder
       trending: rankByRelevance(context.trending, { rating: 0.5, popularity: 0.5 }),
@@ -126,13 +105,8 @@ export const GeminiRankingService = {
       events: rankByRelevance(context.events, { rating: 0.3, popularity: 0.7 }),
       nearby: [...context.nearby].sort((a, b) => a.distance - b.distance),
       weekendEscapes: [...context.weekendEscapes].sort((a, b) => a.distance - b.distance),
-      journeyFeed: context.journeyFeed
-        .map(enhanceFeedTitle)
-        .sort((a, b) => (b.priority || 0) - (a.priority || 0)),
     };
 
-    // Add recommendation reasons to items (in production, Gemini would generate these)
-    // This is just a placeholder to show the concept
     console.log('[GeminiRankingService] Ranked all discovery results');
 
     return ranked;
@@ -143,30 +117,13 @@ export const GeminiRankingService = {
    * In production, this would call Gemini API.
    */
   async generateReason(item: Destination | Event | NearbyItem): Promise<string> {
-    // Placeholder - in production, call Gemini
     return generateRecommendationReason(item);
   },
 
   /**
-   * Enhance a feed headline for engagement.
-   * In production, this would call Gemini API.
+   * Normalize a headline string.
    */
   async enhanceHeadline(headline: string): Promise<string> {
-    // Placeholder - in production, call Gemini
-  return enhanceFeedTitle({
-      id: '',
-      type: 'trending_destination',
-      title: headline,
-      description: '',
-      imageUrl: '',
-      destinationId: '',
-      eventId: null,
-      source: 'destination',
-      priority: 5,
-      expiryDate: null,
-      cta: { label: 'Explore', action: 'view_destination' },
-      metadata: {},
-      createdAt: new Date(),
-    }).title;
+    return headline.trim();
   },
 };

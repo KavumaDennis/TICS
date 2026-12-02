@@ -27,7 +27,6 @@ export interface ExploreLoadingState {
   nearby: SectionMetadata;
   events: SectionMetadata;
   aiRecommendations: SectionMetadata;
-  journeyFeed: SectionMetadata;
   weekendEscapes: SectionMetadata;
   analytics: SectionMetadata;
 }

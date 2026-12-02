@@ -24,6 +24,7 @@ import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { ExploreService } from '@/src/modules/explore/services/ExploreService';
 import { FirestoreExploreRepository } from '@/src/modules/explore/services/firestore/FirestoreExploreRepository';
+import { resolveUserLocationLabel } from '@/src/modules/explore/services/discovery/LocalDiscoveryWaterfall';
 import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 import type { DestinationCoordinates, Destination } from '@/src/modules/explore/types';
 import type { DiscoveryUserContext } from './types';
@@ -74,20 +75,16 @@ function toRad(deg: number): number {
 async function reverseGeocode(lat: number, lng: number): Promise<{ city?: string; country?: string; countryCode?: string } | null> {
   if (isExploreFirestoreMode()) {
     try {
-      const nearest = await FirestoreExploreRepository.getNearby(lat, lng, 200, 1);
-      const hit = nearest[0];
-      if (hit) {
-        const destination = await FirestoreExploreRepository.getDestinationById(hit.id);
-        if (destination?.city || destination?.country) {
-          return {
-            city: destination.city || undefined,
-            country: destination.country || undefined,
-            countryCode: destination.countryCode || undefined,
-          };
-        }
+      const info = await resolveUserLocationLabel(lat, lng);
+      if (info.city || info.country) {
+        return {
+          city: info.city || undefined,
+          country: info.country || undefined,
+          countryCode: info.countryCode || undefined,
+        };
       }
     } catch {
-      // fall through to no location label
+      // fall through
     }
     return null;
   }

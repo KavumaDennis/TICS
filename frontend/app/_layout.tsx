@@ -17,6 +17,7 @@ import { Stack } from 'expo-router';
 import { queryClient } from '@/src/modules/explore/utils/queryClient';
 import { StatusBar } from 'expo-status-bar';
 import { View, Text, ActivityIndicator, Platform, TouchableOpacity } from "react-native";
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import * as NavigationBar from "expo-navigation-bar";
 import 'react-native-reanimated';
 import '../src/nativewind';
@@ -47,6 +48,9 @@ import { startPresence, stopPresence } from '@/src/services/PresenceService';
 import { startForegroundLocationBroadcast } from '@/src/services/LiveLocationService';
 import AIHubTab from '@/src/components/AIHubButton';
 import AIHubBottomSheet from '@/src/components/AIHubBottomSheet';
+import { StageProvider } from '@/src/motion/StageProvider';
+import { ToastHost } from '@/src/components/ui/ToastProvider';
+import AppOpenSplashOverlay from '@/src/components/AppOpenSplashOverlay';
 
 /**
  * Run a listener start/stop function without letting a synchronous throw
@@ -264,63 +268,69 @@ export default function RootLayout() {
   console.log("hydrated:", hydrated);
   console.log("appHydrated:", appHydrated);
 
-  if (!fontsLoaded || !hydrated || !appHydrated) {
-    return null;
-  };
-
-
+  const appReady = Boolean(fontsLoaded && hydrated && appHydrated);
 
   return (
-    <QueryClientProvider client={queryClient}>
-    <ThemeProvider value={darkNavTheme}>
-      <Stack
-        screenOptions={{
-          headerShown: false,
-          contentStyle: { backgroundColor: darkNavTheme.colors.background },
-          animation: "fade",
-          animationDuration: 250,
-        }}
-      >
-        <Stack.Screen name="index" />
-        <Stack.Screen name="onboarding/splash" />
-        <Stack.Screen name="onboarding/intro" />
-        <Stack.Screen name="onboarding/monitoring" />
-        <Stack.Screen name="onboarding/recommendations" />
-        <Stack.Screen name="onboarding/coordination" />
-        <Stack.Screen name="auth/login" />
-        <Stack.Screen name="auth/register" />
-        <Stack.Screen name="(tabs)" />
-        <Stack.Screen name="dashboard" />
-        <Stack.Screen name="trip-input" />
-        <Stack.Screen name="trips/[id]" />
-        <Stack.Screen name="trips/[id]/map" />
-        <Stack.Screen name="trip/email-sync" />
-        <Stack.Screen name="trip/booking-import" />
-        <Stack.Screen name="saved" />
-        <Stack.Screen name="last-mile/[tripId]" />
-        <Stack.Screen name="last-mile/tracking" />
-        <Stack.Screen name="last-mile/operator-details" />
-        <Stack.Screen name="last-mile/destination-select" />
-        <Stack.Screen name="last-mile/ride-complete" />
-        <Stack.Screen name="operator/select" />
-        <Stack.Screen name="operator/discover" />
-        <Stack.Screen name="operator/recovery-trip/[tripId]" />
-        <Stack.Screen name="explore" />
-        <Stack.Screen name="explore/search" />
-        <Stack.Screen name="explore/category/[id]" />
-        <Stack.Screen name="explore/destination/[id]" />
-        <Stack.Screen name="explore/event/[id]" />
-        <Stack.Screen name="explore/journey-feed" />
-        <Stack.Screen name="explore/nearby" />
-        <Stack.Screen name="explore/weekend-escapes" />
-        <Stack.Screen name="explore/events" />
-        <Stack.Screen name="explore/discovery" />
-      </Stack>
-      <StatusBar hidden />
-      {/* Global AI Hub elements */}
-      <AIHubTab />
-      <AIHubBottomSheet />
-    </ThemeProvider>
-    </QueryClientProvider>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: darkNavTheme.colors.background }}>
+      {appReady ? (
+        <QueryClientProvider client={queryClient}>
+        <ThemeProvider value={darkNavTheme}>
+          <StageProvider>
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: darkNavTheme.colors.background },
+                animation: "fade",
+                animationDuration: 180,
+              }}
+            >
+              <Stack.Screen name="index" />
+              <Stack.Screen name="onboarding/splash" />
+              <Stack.Screen name="onboarding/intro" />
+              <Stack.Screen name="onboarding/monitoring" />
+              <Stack.Screen name="onboarding/recommendations" />
+              <Stack.Screen name="onboarding/coordination" />
+              <Stack.Screen name="auth/login" />
+              <Stack.Screen name="auth/register" />
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen name="dashboard" />
+              <Stack.Screen name="trip-input" />
+              <Stack.Screen name="trips/[id]" />
+              <Stack.Screen name="trips/[id]/map" />
+              <Stack.Screen name="trip/email-sync" />
+              <Stack.Screen name="trip/booking-import" />
+              <Stack.Screen name="saved" />
+              <Stack.Screen name="last-mile/[tripId]" />
+              <Stack.Screen name="last-mile/tracking" />
+              <Stack.Screen name="last-mile/operator-details" />
+              <Stack.Screen name="last-mile/destination-select" />
+              <Stack.Screen name="last-mile/ride-complete" />
+              <Stack.Screen name="operator/select" />
+              <Stack.Screen name="operator/discover" />
+              <Stack.Screen name="operator/recovery-trip/[tripId]" />
+              <Stack.Screen name="explore" />
+              <Stack.Screen name="explore/search" />
+              <Stack.Screen name="explore/category/[id]" />
+              <Stack.Screen name="explore/destination/[id]" />
+              <Stack.Screen name="explore/event/[id]" />
+              <Stack.Screen name="explore/nearby" />
+              <Stack.Screen name="explore/weekend-escapes" />
+              <Stack.Screen name="explore/events" />
+              <Stack.Screen name="explore/discovery" />
+            </Stack>
+          </StageProvider>
+          <StatusBar hidden />
+          {/* Global AI Hub elements */}
+          <AIHubTab />
+          <AIHubBottomSheet />
+          {/* Global masked-reveal toast notifications */}
+          <ToastHost />
+        </ThemeProvider>
+        </QueryClientProvider>
+      ) : null}
+
+      {/* Full-screen airplane wing launch screen shown on every app open, fading smoothly into app contents */}
+      <AppOpenSplashOverlay ready={appReady} />
+    </GestureHandlerRootView>
   );
 }

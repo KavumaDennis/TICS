@@ -19,7 +19,6 @@ import type {
   ExploreCategory,
   Destination,
   Event,
-  JourneyFeedItem,
   NearbyItem,
   WeekendEscape,
 } from '@/src/modules/explore/types';
@@ -29,7 +28,6 @@ import { TrendingEngine } from './TrendingEngine';
 import { PopularityEngine } from './PopularityEngine';
 import { CategoryDiscoveryEngine, getDefaultCategories } from './CategoryDiscoveryEngine';
 import { WeekendEscapeEngine } from './WeekendEscapeEngine';
-import { JourneyFeedGenerator } from './JourneyFeedGenerator';
 import { GeminiRankingService } from './GeminiRankingService';
 import { TravelClassifier } from './TravelClassifier';
 import { TravelRankingEngine } from './TravelRankingEngine';
@@ -45,6 +43,10 @@ import { FirestoreExploreRepository } from '@/src/modules/explore/services/fires
 import { isExploreFirestoreMode, logExploreSourceConfig } from '@/src/modules/explore/config/exploreConfig';
 import { withTimeoutFallback } from '@/src/modules/explore/utils/withTimeout';
 import { enrichExploreSections, enrichNearbyItems } from './DestinationImageService';
+import {
+  getNearbyPlacesWaterfall,
+  getRegionalWeekendEscapesWaterfall,
+} from './LocalDiscoveryWaterfall';
 
 /* ── Types ───────────────────────────────────────────────────────────────────── */
 
@@ -64,7 +66,6 @@ export interface DiscoveryResult {
   events: Event[];
   nearby: NearbyItem[];
   weekendEscapes: WeekendEscape[];
-  journeyFeed: JourneyFeedItem[];
   computedAt: number;
   providersUsed: string[];
 }
@@ -268,16 +269,19 @@ export const DiscoveryOrchestrator = {
       DestinationCache.setMany(ds.destinations);
     }
 
-    // ── STEP 2: derive every section locally from the SAME dataset ──────────
-    const [trending, popular, weekendEscapes, categoriesResult] = await Promise.all([
+    // ── STEP 2: Global sections from Firestore + Local sections via 3-tier waterfall
+    //   • Trending / Popular / Categories → global Firestore dataset (0 Google Places spend)
+    //   • Around You (nearby)             → Google Places (cached) → OpenStreetMap → Firestore
+    //   • Weekend Escapes                 → in-country live + neighboring countries regional Firestore
+    const [trending, popular, weekendResult, categoriesResult] = await Promise.all([
       FirestoreExploreRepository.getTrendingDestinations(20).catch(() => [] as Destination[]),
       FirestoreExploreRepository.getPopularDestinations(20).catch(() => [] as Destination[]),
       hasLocation
-        ? FirestoreExploreRepository.getWeekendEscapes(
-            { lat: lat as number, lng: lng as number },
-            { minKm: 5, maxKm: 300, limit: 12 }
-          ).catch(() => [] as WeekendEscape[])
-        : Promise.resolve([] as WeekendEscape[]),
+        ? getRegionalWeekendEscapesWaterfall(lat as number, lng as number, {
+            limit: 12,
+            maxRegionalKm: 1500,
+          }).catch(() => ({ escapes: [] as WeekendEscape[], source: 'firestore' as const }))
+        : Promise.resolve({ escapes: [] as WeekendEscape[], source: 'firestore' as const }),
       withTimeoutFallback(
         CategoryDiscoveryEngine.getCategories(lat ?? 0, lng ?? 0, radiusKm),
         15_000,
@@ -285,6 +289,11 @@ export const DiscoveryOrchestrator = {
         { categories: [] as any, computedAt: Date.now() }
       ),
     ]);
+
+    const weekendEscapes = weekendResult.escapes;
+    if (weekendEscapes.length > 0) {
+      providersUsed.push(`weekend_${weekendResult.source}`);
+    }
 
     let categories = categoriesResult?.categories ?? [];
     if (categories.length === 0) {
@@ -294,26 +303,20 @@ export const DiscoveryOrchestrator = {
       providersUsed.push('category_engine');
     }
 
-    // ── Nearby: Firestore destinations + LOCAL haversine distance ───────────
-    // nearestWhenEmpty: the dataset is globally sparse, so a user far from
-    // every destination would otherwise see an empty "Around You" section
-    // while Trending/Popular render fine. Fall back to the nearest
-    // destinations (honest distances) instead of rendering nothing.
+    // ── Around You (Nearby): Google Places (cost-guarded) → OpenStreetMap → Firestore
     let nearby: NearbyItem[] = [];
     if (hasLocation) {
-      nearby = await withTimeoutFallback(
-        FirestoreExploreRepository.getNearby(
-          lat as number,
-          lng as number,
-          Math.max(radiusKm, 100),
-          20,
-          { nearestWhenEmpty: true }
-        ),
-        6_000,
+      const nearbyResult = await withTimeoutFallback(
+        getNearbyPlacesWaterfall(lat as number, lng as number, {
+          radiusKm: Math.min(radiusKm, 50),
+          limit: 20,
+        }),
+        14_000,
         'budget:nearby',
-        [] as NearbyItem[]
-      ).catch(() => [] as NearbyItem[]);
-      if (nearby.length > 0) providersUsed.push('firestore_nearby');
+        { items: [] as NearbyItem[], source: 'firestore' as const }
+      ).catch(() => ({ items: [] as NearbyItem[], source: 'firestore' as const }));
+      nearby = nearbyResult.items;
+      if (nearby.length > 0) providersUsed.push(`nearby_${nearbyResult.source}`);
     }
 
     // ── Events: unchanged Ticketmaster pipeline (NOT Google Places / OSM) ───
@@ -330,17 +333,17 @@ export const DiscoveryOrchestrator = {
       if (events.length > 0) providersUsed.push('events_provider');
     }
 
-    // ── Journey feed: derived from the Firestore dataset (no provider call) ─
-    const journeyFeed: JourneyFeedItem[] = await withTimeoutFallback(
-      FirestoreExploreRepository.getJourneyFeed(
-        hasLocation ? { lat: lat as number, lng: lng as number } : undefined,
-        12
-      ),
-      5_000,
-      'budget:feed',
-      [] as JourneyFeedItem[]
-    ).catch(() => [] as JourneyFeedItem[]);
-    if (journeyFeed.length > 0) providersUsed.push('firestore_feed');
+    // ── STEP 2.5: Zero-cost cascading image enrichment for any live/local items
+    // (Around You / Weekend Escapes / Firestore records lacking images).
+    // Bounded to 4.5s so Explore renders fast; any remaining cards seamlessly
+    // finish resolving lazily inside FallbackImage via the same cached cascade.
+    await withTimeoutFallback(
+      enrichExploreSections({ trending, popular, weekendEscapes, nearby }),
+      4_500,
+      'firestore-mode-image-enrich',
+      undefined
+    );
+
     // ── STEP 3: summary + diagnostics ───────────────────────────────────────
     FirestoreExploreRepository.logSectionCounts({
       trending: trending.length,
@@ -358,7 +361,6 @@ export const DiscoveryOrchestrator = {
       popularCount: popular.length,
       eventCount: events.length,
       weekendCount: weekendEscapes.length,
-      feedCount: journeyFeed.length,
       categoryCount: categories.length,
       providersUsed,
       firestoreUsed,
@@ -377,7 +379,6 @@ export const DiscoveryOrchestrator = {
       events,
       nearby,
       weekendEscapes,
-      journeyFeed,
       computedAt: Date.now(),
       providersUsed,
     };
@@ -463,7 +464,6 @@ export const DiscoveryOrchestrator = {
         events: [],
         nearby: [],
         weekendEscapes: [],
-        journeyFeed: [],
         computedAt: Date.now(),
         providersUsed,
       };
@@ -501,7 +501,6 @@ export const DiscoveryOrchestrator = {
       eventsResult,
       nearbyResult,
       weekendEscapeResult,
-      feedResult,
     ] = await Promise.allSettled([
       withTimeoutFallback(
         CategoryDiscoveryEngine.getCategories(lat, lng, radiusKm),
@@ -530,10 +529,6 @@ export const DiscoveryOrchestrator = {
         WeekendEscapeIntelligence.discoverEscapes(lat, lng, 120),
         36_000, 'budget:weekend',
         { escapes: [], candidates: 0, selected: 0, source: 'firestore' as const } as any
-      ),
-      withTimeoutFallback(
-        JourneyFeedGenerator.generateFeed(lat, lng),
-        4_000, 'budget:feed', [] as any
       ),
     ]);
 
@@ -702,14 +697,6 @@ export const DiscoveryOrchestrator = {
       } catch (oldErr) {
         console.warn('[DiscoveryOrchestrator] Firestore weekend escape fallback also failed:', oldErr);
       }
-    }
-
-    // Journey Feed
-    const journeyFeed = feedResult.status === 'fulfilled'
-      ? feedResult.value
-      : [];
-    if (feedResult.status === 'fulfilled' && journeyFeed.length > 0) {
-      providersUsed.push('feed_generator');
     }
 
     // ────────────────────────────────────────────────────────────────────────
@@ -909,7 +896,6 @@ export const DiscoveryOrchestrator = {
     } else {
       console.log(`[DiscoveryOrchestrator]   SOURCE: Live APIs (${weekendCandidates} candidates)`);
     }
-    console.log(`[DiscoveryOrchestrator] Journey Feed: ${journeyFeed.length}`);
     console.log(`[DiscoveryOrchestrator] ---`);
     console.log(`[DiscoveryOrchestrator] Service providers: ${providersUsed.join(', ')}`);
     if (firestoreUsed) {
@@ -998,7 +984,7 @@ export const DiscoveryOrchestrator = {
 
     // Fire Gemini enrichment in the background; NEVER block the critical path.
     // The UI renders with basic deterministic ranking immediately.
-    let rankedResult = { categories, trending, popular, events, nearby, weekendEscapes, journeyFeed };
+    let rankedResult = { categories, trending, popular, events, nearby, weekendEscapes };
     
     GeminiRankingService.rankDiscoveries({
       categories,
@@ -1007,7 +993,6 @@ export const DiscoveryOrchestrator = {
       events,
       nearby,
       weekendEscapes,
-      journeyFeed,
       userLocation: location,
     }).then((result) => {
       console.log('[DiscoveryOrchestrator] ✅ Gemini enrichment completed in background');
@@ -1026,7 +1011,6 @@ export const DiscoveryOrchestrator = {
       popularCount: popular.length,
       eventCount: events.length,
       weekendCount: weekendEscapes.length,
-      feedCount: journeyFeed.length,
       categoryCount: categories.length,
       providersUsed,
       firestoreUsed,
@@ -1040,7 +1024,6 @@ export const DiscoveryOrchestrator = {
       events: rankedResult.events,
       nearby: rankedResult.nearby,
       weekendEscapes: rankedResult.weekendEscapes,
-      journeyFeed: rankedResult.journeyFeed,
       computedAt: Date.now(),
       providersUsed,
     };

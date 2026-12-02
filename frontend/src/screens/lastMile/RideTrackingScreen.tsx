@@ -49,6 +49,8 @@ import type { DirectionResult } from '@/src/services/DirectionsService';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useLocationSharingStore } from '@/src/store/locationSharingStore';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { MorphIcon } from '@/src/components/ui/MorphIcon';
+import { haptics } from '@/src/motion/haptics';
 import { InteractiveMapView, type MapMarkerItem } from '@/src/components/InteractiveMapView';
 import { parseSafeLatLng } from '@/src/utils/mapGeometry';
 
@@ -599,32 +601,49 @@ export default function RideTrackingScreen() {
         )}
       </View>
       
-      {/* Map overlay action buttons */}
+      {/* Map overlay action buttons — Fitts's Law ≥44×44pt targets */}
       {(rideStep === 'tracking' || rideStep === 'idle' || rideStep === 'driver_arrived') && !assignment?.destination && (
-        <View style={{ position: 'absolute', top: insets.top + 56, right: 8, zIndex: 10, gap: 6 }}>
-          <Pressable onPress={handleChangeDestination} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(139,92,246,0.85)', alignItems: 'center', justifyContent: 'center', shadowColor: '#8B5CF6', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
+        <View style={{ position: 'absolute', top: insets.top + 56, right: 8, zIndex: 10, gap: 8 }}>
+          <Pressable onPress={handleChangeDestination} hitSlop={4} accessibilityRole="button" accessibilityLabel="Change destination" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(139,92,246,0.85)', alignItems: 'center', justifyContent: 'center', shadowColor: '#8B5CF6', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
             <Ionicons name="location-outline" size={20} color="#fff" />
           </Pressable>
-          <Pressable onPress={handleCancelRide} disabled={cancelling} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(239,68,68,0.85)', alignItems: 'center', justifyContent: 'center', opacity: cancelling ? 0.5 : 1, shadowColor: '#EF4444', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
+          <Pressable onPress={handleCancelRide} disabled={cancelling} hitSlop={4} accessibilityRole="button" accessibilityLabel="Cancel ride" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(239,68,68,0.85)', alignItems: 'center', justifyContent: 'center', opacity: cancelling ? 0.5 : 1, shadowColor: '#EF4444', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
             <Ionicons name="close" size={20} color="#fff" />
           </Pressable>
         </View>
       )}
       
       {(rideStep === 'tracking') && assignment?.destination && (
-        <View style={{ position: 'absolute', top: insets.top + 56, left: 8, zIndex: 10, gap: 6 }}>
-          <Pressable onPress={handleChangeDestination} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(139,92,246,0.85)', alignItems: 'center', justifyContent: 'center', shadowColor: '#8B5CF6', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
+        <View style={{ position: 'absolute', top: insets.top + 56, left: 8, zIndex: 10, gap: 8 }}>
+          <Pressable onPress={handleChangeDestination} hitSlop={4} accessibilityRole="button" accessibilityLabel="Change destination" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(139,92,246,0.85)', alignItems: 'center', justifyContent: 'center', shadowColor: '#8B5CF6', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
             <Ionicons name="swap-horizontal" size={20} color="#fff" />
           </Pressable>
-          <Pressable onPress={handleCancelRide} disabled={cancelling} style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(239,68,68,0.85)', alignItems: 'center', justifyContent: 'center', opacity: cancelling ? 0.5 : 1, shadowColor: '#EF4444', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
+          <Pressable onPress={handleCancelRide} disabled={cancelling} hitSlop={4} accessibilityRole="button" accessibilityLabel="Cancel ride" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(239,68,68,0.85)', alignItems: 'center', justifyContent: 'center', opacity: cancelling ? 0.5 : 1, shadowColor: '#EF4444', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
             <Ionicons name="close" size={20} color="#fff" />
           </Pressable>
         </View>
       )}
 
       {(rideStep === 'tracking' || rideStep === 'near_destination') && (
-        <Pressable onPress={toggleInfoOverlay} style={{ position: 'absolute', bottom: showInfoOverlay ? 340 : 100, right: 8, zIndex: 15, width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(10,11,30,0.8)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)' }}>
-          <Ionicons name={showInfoOverlay ? 'chevron-down' : 'chevron-up'} size={18} color="#94a3b8" />
+        <Pressable
+          onPress={() => {
+            haptics.selection();
+            toggleInfoOverlay();
+          }}
+          hitSlop={4}
+          accessibilityRole="button"
+          accessibilityLabel={showInfoOverlay ? 'Collapse ride telemetry' : 'Expand ride telemetry'}
+          style={{ position: 'absolute', bottom: showInfoOverlay ? 340 : 100, right: 8, zIndex: 15, width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(10,11,30,0.85)', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)' }}
+        >
+          <MorphIcon
+            active={showInfoOverlay}
+            activeName="chevron-down"
+            inactiveName="chevron-up"
+            size={18}
+            activeColor="#94a3b8"
+            inactiveColor="#94a3b8"
+            pulseOnActivate={false}
+          />
         </Pressable>
       )}
 

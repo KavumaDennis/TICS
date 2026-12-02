@@ -253,6 +253,16 @@ export function SearchScreen({
             >
               <FallbackImage
                 uri={item.imageUrl || null}
+                subject={{
+                  name: item.name,
+                  city: item.city,
+                  country: item.country,
+                  type: item.type,
+                  category: item.type,
+                  coordinates: item.coordinates,
+                }}
+                category={item.type}
+                seed={item.name}
                 className="w-[100px] h-[112px]"
                 resizeMode="cover"
               />

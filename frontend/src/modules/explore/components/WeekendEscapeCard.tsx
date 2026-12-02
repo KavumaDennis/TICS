@@ -6,15 +6,15 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-import React, { useEffect, useState } from 'react';
-import { View, Image, TouchableOpacity } from 'react-native';
+import React, { useMemo } from 'react';
+import { View, TouchableOpacity } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { WeekendEscape } from '@/src/modules/explore/types';
 import {
   formatRating,
-  toImageSource,
-  resolveDestinationImage,
+  resolveDestinationImages,
 } from '@/src/modules/explore/utils';
+import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import { SafeText } from '@/src/components/responsive/SafeText';
 
 interface WeekendEscapeCardProps {
@@ -24,17 +24,29 @@ interface WeekendEscapeCardProps {
 }
 
 export function WeekendEscapeCard({ escape, onPress }: WeekendEscapeCardProps) {
-  const [failed, setFailed] = useState(false);
-  const rawUrl =
-    escape.destination.images?.[0]?.url ||
-    resolveDestinationImage(escape.destination as unknown as Record<string, unknown>) ||
-    null;
-
-  useEffect(() => {
-    setFailed(false);
-  }, [rawUrl]);
-
-  const source = toImageSource(failed ? null : rawUrl);
+  const urls = useMemo(
+    () =>
+      resolveDestinationImages(
+        escape.destination as unknown as Record<string, unknown>
+      ),
+    [escape.destination],
+  );
+  const subject = useMemo(() => {
+    const d = escape.destination as any;
+    return {
+      name: escape.destination.name,
+      city: escape.destination.city,
+      country: escape.destination.country,
+      categories: escape.destination.categories,
+      category: d.primaryCategory || escape.destination.categories?.[0],
+      website: d.website,
+      wikidata: d.metadata?.wikidata,
+      wikipedia: d.metadata?.wikipedia,
+      wikimediaCommons: d.metadata?.wikimediaCommons,
+      directImage: d.metadata?.directImage,
+      coordinates: escape.destination.coordinates,
+    };
+  }, [escape.destination]);
 
   return (
     <TouchableOpacity
@@ -42,12 +54,14 @@ export function WeekendEscapeCard({ escape, onPress }: WeekendEscapeCardProps) {
       onPress={() => onPress(escape)}
       activeOpacity={0.85}
     >
-      <Image
-        source={source}
+      <FallbackImage
+        uri={urls[0] ?? null}
+        fallbackUris={urls.slice(1)}
+        subject={subject}
+        category={escape.destination.categories?.[0]}
+        seed={escape.destination.name}
         className="w-full h-full"
-        onError={() => {
-          if (!failed) setFailed(true);
-        }}
+        resizeMode="cover"
       />
       <View className="absolute bottom-1 left-1 right-1 p-2.5 bg-[#0a0b1e]/85 border border-tics-amber/40 rounded-2xl">
         <SafeText className="text-tics-text text-sm font-sharetech" numberOfLines={1}>

@@ -23,6 +23,9 @@ import { TrendingEngine } from '@/src/modules/explore/services/discovery/Trendin
 import { WeekendEscapeIntelligence } from '@/src/modules/explore/services/discovery/WeekendEscapeIntelligence';
 import { TravelClassifier } from '@/src/modules/explore/services/discovery/TravelClassifier';
 import { ExploreService } from '@/src/modules/explore/services/ExploreService';
+import { FirestoreExploreRepository } from '@/src/modules/explore/services/firestore/FirestoreExploreRepository';
+import { getRegionalWeekendEscapesWaterfall } from '@/src/modules/explore/services/discovery/LocalDiscoveryWaterfall';
+import { isExploreFirestoreMode } from '@/src/modules/explore/config/exploreConfig';
 import { withTimeoutFallback, PROVIDER_TIMEOUTS } from '@/src/modules/explore/utils/withTimeout';
 import type {
   DestinationCoordinates,
@@ -254,16 +257,169 @@ export const DiscoveryCandidateService = {
     const providersUsed: string[] = [];
     const errors: string[] = [];
 
-    // Use default coordinates ONLY when no location was supplied — and log the
-    // provenance so a hardcoded fallback can never be mistaken for device GPS.
     const hasProvidedLocation =
       typeof location?.lat === 'number' && typeof location?.lng === 'number';
+    const userLocation: DestinationCoordinates | undefined = hasProvidedLocation
+      ? { lat: location.lat, lng: location.lng }
+      : undefined;
+
+    // ── HYBRID WATERFALL MODE (default) ──────────────────────────────────────
+    // Reuses zero-cost cached Google Places nearby items, regional Weekend
+    // Escapes waterfall (in-country + neighboring countries), Ticketmaster
+    // events, and global Firestore destinations — zero extra Google Places spend.
+    if (isExploreFirestoreMode()) {
+      const [cachedNearbyResult, eventsResult, trendingResult, weekendResult, firestoreResult] =
+        await Promise.allSettled([
+          userLocation
+            ? PlacesProvider.getCachedNearbyPlaces(userLocation.lat, userLocation.lng, 50)
+            : Promise.resolve([] as NearbyItem[]),
+          userLocation
+            ? withTimeoutFallback(
+                EventsProvider.getEvents(userLocation.lat, userLocation.lng, radiusKm),
+                PROVIDER_TIMEOUTS.TICKETMASTER,
+                'events',
+                { events: [], provider: 'ticketmaster' as const, fetchedAt: Date.now() }
+              )
+            : Promise.resolve({ events: [], provider: 'ticketmaster' as const, fetchedAt: Date.now() }),
+          withTimeoutFallback(
+            FirestoreExploreRepository.getTrendingDestinations(15),
+            PROVIDER_TIMEOUTS.FIRESTORE,
+            'firestore_trending',
+            [] as Destination[]
+          ),
+          userLocation
+            ? withTimeoutFallback(
+                getRegionalWeekendEscapesWaterfall(userLocation.lat, userLocation.lng, {
+                  limit: 10,
+                  maxRegionalKm: 1500,
+                }).then((r) => r.escapes),
+                PROVIDER_TIMEOUTS.FIRESTORE + 4_000,
+                'regional_weekend',
+                [] as WeekendEscape[]
+              )
+            : Promise.resolve([] as WeekendEscape[]),
+          withTimeoutFallback(
+            ExploreService.loadDestinations({ pageSize: 30 }),
+            PROVIDER_TIMEOUTS.FIRESTORE,
+            'firestore',
+            { data: [], total: 0, hasMore: false, lastCursor: null }
+          ),
+        ]);
+
+      const candidates: DiscoveryCandidate[] = [];
+      const seenIds = new Set<string>();
+
+      if (cachedNearbyResult.status === 'fulfilled' && cachedNearbyResult.value.length > 0) {
+        providersUsed.push('google_places_cached');
+        for (const place of cachedNearbyResult.value.slice(0, 12)) {
+          const candidate = nearbyToCandidate(place, 'google_places');
+          if (!seenIds.has(candidate.id)) {
+            seenIds.add(candidate.id);
+            candidates.push(candidate);
+          }
+        }
+      }
+
+      if (eventsResult.status === 'fulfilled') {
+        const events = eventsResult.value.events || [];
+        if (events.length > 0) {
+          providersUsed.push('ticketmaster');
+          const now = Date.now();
+          const upcomingEvents = events.filter((e: Event) => {
+            const endTime = e.endDate ? e.endDate.getTime() : e.startDate.getTime();
+            return endTime > now;
+          });
+          for (const event of upcomingEvents.slice(0, 15)) {
+            const candidate = eventToCandidate(event, userLocation);
+            if (!seenIds.has(candidate.id)) {
+              seenIds.add(candidate.id);
+              candidates.push(candidate);
+            }
+          }
+        }
+      } else {
+        errors.push('Events unavailable');
+      }
+
+      if (trendingResult.status === 'fulfilled') {
+        const destinations = trendingResult.value || [];
+        if (destinations.length > 0) {
+          providersUsed.push('firestore_trending');
+          for (const dest of destinations.slice(0, 10)) {
+            const candidate = destinationToCandidate(dest, userLocation);
+            if (!seenIds.has(candidate.id)) {
+              seenIds.add(candidate.id);
+              candidates.push(candidate);
+            }
+          }
+        }
+      }
+
+      if (weekendResult.status === 'fulfilled') {
+        const escapes = weekendResult.value || [];
+        if (escapes.length > 0) {
+          providersUsed.push('firestore_weekend');
+          for (const escape of escapes.slice(0, 10)) {
+            const candidate = weekendEscapeToCandidate(escape, userLocation);
+            if (!seenIds.has(candidate.id)) {
+              seenIds.add(candidate.id);
+              candidates.push(candidate);
+            }
+          }
+        }
+      }
+
+      if (firestoreResult.status === 'fulfilled') {
+        const destinations = firestoreResult.value.data || [];
+        if (destinations.length > 0) {
+          providersUsed.push('firestore');
+          for (const dest of destinations.slice(0, 15)) {
+            const candidate = destinationToCandidate(dest, userLocation);
+            if (!seenIds.has(candidate.id)) {
+              seenIds.add(candidate.id);
+              candidates.push(candidate);
+            }
+          }
+        }
+      } else {
+        errors.push('Firestore unavailable');
+      }
+
+      const deduped: DiscoveryCandidate[] = [];
+      const seenKeys = new Set<string>();
+      for (const candidate of candidates) {
+        const key = candidate.coordinates
+          ? `${candidate.title.toLowerCase()}_${candidate.coordinates.lat.toFixed(2)}_${candidate.coordinates.lng.toFixed(2)}`
+          : candidate.title.toLowerCase();
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          deduped.push(candidate);
+        }
+      }
+
+      deduped.sort((a, b) => {
+        if (a.distanceKm !== undefined && b.distanceKm !== undefined) {
+          return a.distanceKm - b.distanceKm;
+        }
+        return (b.rating || 0) - (a.rating || 0);
+      });
+
+      console.log(`[DiscoveryCandidateService] Gathered ${deduped.length} candidates (Firestore mode) from ${providersUsed.join(', ')}`);
+      return {
+        candidates: deduped.slice(0, MAX_CANDIDATES),
+        providersUsed,
+        errors,
+      };
+    }
+
+    // Use default coordinates ONLY when no location was supplied in provider mode —
+    // and log the provenance so a hardcoded fallback can never be mistaken for GPS.
     const lat = location?.lat ?? 0.3476;
     const lng = location?.lng ?? 32.5825;
     console.log(
       `[LOCATION TRACE]\nsource: ${hasProvidedLocation ? 'caller (validated session GPS)' : 'HARDCODED FALLBACK (no location provided)'}\nlatitude: ${lat}\nlongitude: ${lng}\ntimestamp: ${new Date().toISOString()}\nconsumer: DiscoveryCandidateService`
     );
-    const userLocation: DestinationCoordinates = { lat, lng };
+    const providerLocation: DestinationCoordinates = { lat, lng };
 
     // ── Fetch all providers in parallel ────────────────────────────────────
     const [
@@ -375,7 +531,7 @@ export const DiscoveryCandidateService = {
           return endTime > now;
         });
         for (const event of upcomingEvents.slice(0, 15)) {
-          const candidate = eventToCandidate(event, userLocation);
+          const candidate = eventToCandidate(event, providerLocation);
           if (!seenIds.has(candidate.id)) {
             seenIds.add(candidate.id);
             candidates.push(candidate);
@@ -392,7 +548,7 @@ export const DiscoveryCandidateService = {
       if (destinations.length > 0) {
         providersUsed.push('trending_engine');
         for (const dest of destinations.slice(0, 10)) {
-          const candidate = destinationToCandidate(dest, userLocation);
+          const candidate = destinationToCandidate(dest, providerLocation);
           if (!seenIds.has(candidate.id)) {
             seenIds.add(candidate.id);
             candidates.push(candidate);
@@ -409,7 +565,7 @@ export const DiscoveryCandidateService = {
       if (escapes.length > 0) {
         providersUsed.push('weekend_engine');
         for (const escape of escapes.slice(0, 10)) {
-          const candidate = weekendEscapeToCandidate(escape, userLocation);
+          const candidate = weekendEscapeToCandidate(escape, providerLocation);
           if (!seenIds.has(candidate.id)) {
             seenIds.add(candidate.id);
             candidates.push(candidate);
@@ -426,7 +582,7 @@ export const DiscoveryCandidateService = {
       if (destinations.length > 0) {
         providersUsed.push('firestore');
         for (const dest of destinations.slice(0, 15)) {
-          const candidate = destinationToCandidate(dest, userLocation);
+          const candidate = destinationToCandidate(dest, providerLocation);
           if (!seenIds.has(candidate.id)) {
             seenIds.add(candidate.id);
             candidates.push(candidate);

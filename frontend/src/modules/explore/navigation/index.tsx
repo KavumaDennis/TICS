@@ -13,7 +13,6 @@ import { ExploreHomeScreen } from '@/src/modules/explore/screens/ExploreHomeScre
 import { resolveCountryCode } from '@/src/utils/countryCodes';
 import { CategoryScreen } from '@/src/modules/explore/screens/CategoryScreen';
 import { SearchScreen } from '@/src/modules/explore/screens/SearchScreen';
-import { JourneyFeedScreen } from '@/src/modules/explore/screens/JourneyFeedScreen';
 import { DestinationDetailScreen } from '@/src/modules/explore/screens/DestinationDetailScreen';
 import { EventDetailScreen } from '@/src/modules/explore/screens/EventDetailScreen';
 import { NearMeScreen } from '@/src/modules/explore/screens/NearMeScreen';
@@ -29,7 +28,6 @@ export type ExploreRoute =
   | { name: 'Category'; params: { category: ExploreCategory } }
   | { name: 'DestinationDetail'; params: { destinationId: string } }
   | { name: 'EventDetail'; params: { eventId: string } }
-  | { name: 'JourneyFeed' }
   | { name: 'Nearby' }
   | { name: 'Search'; params?: { initialQuery?: string } }
   | { name: 'AIDiscovery' }
@@ -63,7 +61,6 @@ export function createExploreNavigationCallbacks(
     },
     onNavigateToEvent: (eventId: string) =>
       navigate({ name: 'EventDetail', params: { eventId } }),
-    onNavigateToJourneyFeed: () => navigate({ name: 'JourneyFeed' }),
     onNavigateToNearby: () => navigate({ name: 'Nearby' }),
     onNavigateToAIDiscovery: () => navigate({ name: 'AIDiscovery' }),
     onNavigateToWeekendEscapes: () => navigate({ name: 'WeekendEscapes' }),
@@ -151,15 +148,6 @@ export function ExploreRouter({ route, onNavigate, onBack, onCoordinateJourney, 
           initialQuery={route.params?.initialQuery}
           onNavigateToDestination={callbacks.onNavigateToDestination}
           onNavigateToEvent={callbacks.onNavigateToEvent}
-          onBack={callbacks.onBack}
-        />
-      );
-
-    case 'JourneyFeed':
-      return (
-        <JourneyFeedScreen
-          onNavigateToDestination={callbacks.onNavigateToDestination}
-          onCoordinateJourney={callbacks.onCoordinateJourney}
           onBack={callbacks.onBack}
         />
       );

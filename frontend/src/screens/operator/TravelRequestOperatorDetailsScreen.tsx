@@ -129,7 +129,7 @@ export default function TravelRequestOperatorDetailsScreen() {
 
   if (error || !operator) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <Ionicons name="alert-circle" size={48} color="#EF4444" style={{ marginBottom: 16 }} />
@@ -153,9 +153,9 @@ export default function TravelRequestOperatorDetailsScreen() {
   const galleryImages = getOperatorGalleryImages(operator);
 
   return (
-    <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e'}}>
+    <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
       <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
-      <ScrollView className='p-2'>
+      <ScrollView style={{ flex: 1 }} className='p-2' contentContainerStyle={{ paddingBottom: 24 }}>
         <View style={{ alignItems: 'center', marginBottom: 20 }}>
           {operator.profileImage || operator.logoUrl ? (
             <Image
@@ -190,7 +190,7 @@ export default function TravelRequestOperatorDetailsScreen() {
           {phone && (
             <Pressable
               onPress={() => handleCall(phone)}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 16, backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)'}}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 16, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.35)' }}
               className='rounded-full'
             >
               <Ionicons name="call" size={20} color="#3B82F6" />
@@ -200,7 +200,7 @@ export default function TravelRequestOperatorDetailsScreen() {
           {phone && (
             <Pressable
               onPress={() => handleWhatsApp(phone)}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 16, backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', marginTop: 8 }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 16, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.35)', marginTop: 8 }}
               className='rounded-full'
             >
               <Ionicons name="logo-whatsapp" size={20} color="#4FCE63" />
@@ -210,7 +210,7 @@ export default function TravelRequestOperatorDetailsScreen() {
           {email && (
             <Pressable
               onPress={() => Linking.openURL(`mailto:${email}`).catch(() => {})}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 16, backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', marginTop: 8 }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 16, backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.35)', marginTop: 8 }}
               className='rounded-full'
             >
               <Ionicons name="mail" size={20} color="#60A5FA" />
@@ -263,7 +263,7 @@ export default function TravelRequestOperatorDetailsScreen() {
             marginBottom: 24,
             opacity: canSend ? 1 : 0.5,
           }}
-          className='rounded-full p-6 bg-tics-amber/30 border border-tics-amber/10'
+          className='rounded-full p-6 bg-tics-amber/30 border border-tics-amber/30'
         >
           <SafeText className='font-sharetech' style={{ color: '#FFF', fontSize: 15, }}>
             Send Travel Request

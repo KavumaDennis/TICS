@@ -778,6 +778,11 @@ function elementToDestination(
   const type = resolveType(tags);
   if (!type) return null;
 
+  const directImg =
+    typeof tags.image === 'string' && /^https?:\/\//i.test(tags.image.trim())
+      ? tags.image.trim()
+      : undefined;
+
   return {
     id: buildTicsId('openstreetmap', `${el.type}:${el.id}`),
     sourceId: `${el.type}/${el.id}`,
@@ -791,7 +796,7 @@ function elementToDestination(
     website: tags.website || tags['contact:website'] || undefined,
     phone: tags.phone || tags['contact:phone'] || undefined,
     openingHours: tags.opening_hours || undefined,
-    imageUrl: undefined,
+    imageUrl: directImg,
     rating: undefined,
     reviewCount: undefined,
     distanceKm: haversine(centerLat, centerLng, lat, lon),
@@ -804,6 +809,8 @@ function elementToDestination(
       osmId: el.id,
       wikipedia: tags.wikipedia,
       wikidata: tags.wikidata,
+      wikimediaCommons: tags.wikimedia_commons,
+      directImage: directImg,
     },
   };
 }

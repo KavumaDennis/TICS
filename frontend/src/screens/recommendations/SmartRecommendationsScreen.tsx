@@ -28,6 +28,9 @@ import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 import { collection, getDocs, query, where, writeBatch } from 'firebase/firestore';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import BottomSheet from '@/src/components/ui/BottomSheet';
+import { MorphIcon } from '@/src/components/ui/MorphIcon';
+import { haptics } from '@/src/motion/haptics';
+import { makeHitSlop } from '@/src/motion/tokens';
 import {
   FilterChip,
   HeaderIconButton,
@@ -191,19 +194,19 @@ export default function SmartRecommendationsScreen() {
   }
 
   async function handleToggleSave(rec: Recommendation) {
+    const currentlySaved = isSaved(rec.id);
+    if (currentlySaved) haptics.light();
+    else haptics.success();
     try {
+      // Optimistic update + rollback error toast handled in saveStore
       await toggleSave({
         itemId: rec.id,
         itemType: 'recommendation',
         tripId: rec.tripId,
         data: { title: rec.title, message: rec.message, kind: rec.kind, category: rec.category },
       });
-    } catch (e: any) {
-      showAlertModal(
-        'Could not save',
-        e?.message ?? 'Your saved items were not updated. Please try again.',
-        [{ text: 'OK', style: 'primary' }],
-      );
+    } catch {
+      // Error toast & rollback already fired by saveStore
     }
   }
 
@@ -247,13 +250,6 @@ export default function SmartRecommendationsScreen() {
         onBack={() => router.back()}
         rightActions={
           <>
-            <HeaderIconButton
-              icon="share-social-outline"
-              onPress={handleShare}
-              loading={sharing}
-              disabled={!trip}
-              accessibilityLabel="Share trip update"
-            />
             <HeaderIconButton
               icon="refresh-outline"
               onPress={handleRefresh}
@@ -326,12 +322,14 @@ export default function SmartRecommendationsScreen() {
           </SafeText>
           <Pressable
             onPress={() => {
+              haptics.selection();
               setTab('all');
               setDismissedIds(new Set());
             }}
-            className="px-2.5 py-0.5 rounded-full bg-white/10"
+            hitSlop={makeHitSlop(56, 28)}
+            className="px-3 py-1.5 rounded-full bg-white/10"
           >
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[10px] text-tics-blue">
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-tics-blue">
               Reset
             </SafeText>
           </Pressable>
@@ -396,12 +394,16 @@ export default function SmartRecommendationsScreen() {
                 <View className="flex-row items-center gap-2">
                   {rec.urgency && <StatusBadge label={urgency.label} tone={urgency.tone} />}
                   <Pressable
-                    onPress={() => handleDismiss(rec.id)}
-                    hitSlop={8}
+                    onPress={() => {
+                      haptics.light();
+                      handleDismiss(rec.id);
+                    }}
+                    hitSlop={makeHitSlop(32, 32)}
+                    accessibilityRole="button"
                     accessibilityLabel="Dismiss recommendation"
-                    className="w-7 h-7 rounded-full bg-white/[0.06] items-center justify-center"
+                    className="w-8 h-8 rounded-full bg-white/[0.06] items-center justify-center"
                   >
-                    <Ionicons name="close" size={14} color="#94A3B8" />
+                    <Ionicons name="close" size={15} color="#94A3B8" />
                   </Pressable>
                 </View>
               </View>
@@ -450,6 +452,7 @@ export default function SmartRecommendationsScreen() {
 
                 <Pressable
                   onPress={() => handleToggleSave(rec)}
+                  accessibilityRole="button"
                   accessibilityLabel={saved ? 'Unsave recommendation' : 'Save recommendation'}
                   style={{
                     width: 44,
@@ -460,7 +463,14 @@ export default function SmartRecommendationsScreen() {
                   }}
                   className="rounded-full items-center justify-center active:opacity-80"
                 >
-                  <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={17} color={saved ? '#22C55E' : '#CBD5E1'} />
+                  <MorphIcon
+                    active={saved}
+                    activeName="bookmark"
+                    inactiveName="bookmark-outline"
+                    size={17}
+                    activeColor="#22C55E"
+                    inactiveColor="#CBD5E1"
+                  />
                 </Pressable>
 
                 <Pressable
@@ -522,14 +532,32 @@ export default function SmartRecommendationsScreen() {
         )}
       </ScrollView>
 
-      {/* Options Sheet */}
+      {/* Options Sheet — Hick's Law: primary actions separated from destructive overflow */}
       <BottomSheet
         visible={showOptions}
         onClose={() => setShowOptions(false)}
         title="Recommendations"
         description="Manage trip recommendations"
-        maxHeightRatio={0.6}
+        maxHeightRatio={0.65}
         actions={[
+          {
+            label: 'Refresh monitoring',
+            variant: 'primary',
+            disabled: !trip || isCompletedOrCancelled || refreshing,
+            onPress: () => {
+              setShowOptions(false);
+              void handleRefresh();
+            },
+          },
+          {
+            label: sharing ? 'Preparing share…' : 'Share trip update',
+            variant: 'secondary',
+            disabled: !trip || sharing,
+            onPress: () => {
+              setShowOptions(false);
+              void handleShare();
+            },
+          },
           ...(dismissedIds.size > 0
             ? [
                 {
@@ -542,7 +570,9 @@ export default function SmartRecommendationsScreen() {
                 },
               ]
             : []),
-          ...(isCompletedOrCancelled
+        ]}
+        secondaryActions={
+          isCompletedOrCancelled
             ? [
                 {
                   label: 'Clear completed trip recommendations',
@@ -560,22 +590,9 @@ export default function SmartRecommendationsScreen() {
                   },
                 },
               ]
-            : []),
-          {
-            label: 'Refresh monitoring',
-            variant: 'primary',
-            disabled: !trip || isCompletedOrCancelled || refreshing,
-            onPress: () => {
-              setShowOptions(false);
-              void handleRefresh();
-            },
-          },
-          {
-            label: 'Cancel',
-            variant: 'ghost',
-            onPress: () => setShowOptions(false),
-          },
-        ]}
+            : undefined
+        }
+        thumbDismissLabel="Done"
       />
       {alertModal}
     </View>

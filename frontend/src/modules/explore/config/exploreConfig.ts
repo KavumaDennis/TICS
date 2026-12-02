@@ -26,16 +26,19 @@
 export type ExploreDataSource = 'firestore' | 'providers';
 
 export interface ExploreConfiguration {
-  /** Authoritative Explore content source. */
+  /** Authoritative Explore content source for global sections (Trending, Popular, Categories). */
   dataSource: ExploreDataSource;
-  /** Google Places (Places API) — OFF for this release. */
+  /** Google Places (Places API New) — Tier 1 for local Around You / Near Me (cost-guarded & cached). */
   googlePlacesEnabled: boolean;
-  /** OpenStreetMap (Overpass / Nominatim) — OFF for this release. */
+  /** Google Place Photos API ($7/1k loads) — OFF by default to prevent photo billing spikes. */
+  googlePlacePhotosEnabled: boolean;
+  /** Hard per-device 24-hour cap on live Google Places API requests. */
+  googlePlacesDailyLimit: number;
+  /** OpenStreetMap (Overpass) — Tier 2 free fallback for local POIs & Weekend Escapes. */
   openStreetMapEnabled: boolean;
   /**
    * Remote image enrichment (Wikipedia / Wikimedia / Pexels / Openverse).
-   * OFF in Firestore mode: images must come from the Firestore destination
-   * document (Firebase Storage URLs) or the TICS bundled fallback image.
+   * Optional for OSM/Google places that have no photo URL.
    */
   remoteImageEnrichmentEnabled: boolean;
   /** Max age of the persisted Firestore dataset before a refresh is triggered. */
@@ -85,34 +88,62 @@ const dataSource = readDataSource();
 /** Firestore mode is the release default; providers only via explicit opt-in. */
 const firestoreMode = dataSource === 'firestore';
 
+const parsedDailyLimit = Number(
+  firstNonEmpty(
+    process.env.EXPO_PUBLIC_TICS_GOOGLE_PLACES_DAILY_LIMIT,
+    process.env.TICS_GOOGLE_PLACES_DAILY_LIMIT,
+  ) ?? 10,
+);
+
 export const EXPLORE_CONFIG: ExploreConfiguration = {
   dataSource,
 
-  // Google Places is OPT-IN and OFF by default (billing blocked in this release).
+  // Google Places (Tier 1 for Around You / Near Me): enabled automatically when
+  // an API key is configured (unless explicitly set to false). Protected by
+  // Places API (New) single-call FieldMask, 24h grid cache, daily cap, and
+  // 403/429 circuit breaker that falls back cleanly to OpenStreetMap → Firestore.
   googlePlacesEnabled: parseBoolean(
     firstNonEmpty(
       process.env.EXPO_PUBLIC_TICS_ENABLE_GOOGLE_PLACES,
       process.env.TICS_ENABLE_GOOGLE_PLACES,
     ),
+    Boolean(process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY),
+  ),
+
+  // Google Place Photos is OFF by default ($7/1,000 loads per card render).
+  // Opt in via EXPO_PUBLIC_TICS_ENABLE_GOOGLE_PLACE_PHOTOS=true when needed.
+  googlePlacePhotosEnabled: parseBoolean(
+    firstNonEmpty(
+      process.env.EXPO_PUBLIC_TICS_ENABLE_GOOGLE_PLACE_PHOTOS,
+      process.env.TICS_ENABLE_GOOGLE_PLACE_PHOTOS,
+    ),
     false,
   ),
 
-  // OpenStreetMap is OPT-IN and OFF by default (data quality requirement).
+  googlePlacesDailyLimit:
+    Number.isFinite(parsedDailyLimit) && parsedDailyLimit > 0 ? parsedDailyLimit : 10,
+
+  // OpenStreetMap (Tier 2 free fallback for Around You / Near Me / Weekend Escapes):
+  // ON by default so local POIs work even when Google Places is disabled, denied,
+  // or over daily budget.
   openStreetMapEnabled: parseBoolean(
     firstNonEmpty(
       process.env.EXPO_PUBLIC_TICS_ENABLE_OPENSTREETMAP,
       process.env.TICS_ENABLE_OPENSTREETMAP,
     ),
-    false,
+    true,
   ),
 
-  // Never fetch images from third-party APIs in Firestore mode.
+  // Zero-cost cascading image enrichment (OSM tags → Wikidata/Wikipedia →
+  // website og:image → Unsplash → Wikimedia Commons → Pexels → Mapillary/
+  // Panoramax street-level → Openverse) for destinations & local POIs that lack
+  // a working photo URL. Default ON; opt out via EXPO_PUBLIC_TICS_ENABLE_REMOTE_IMAGES=false.
   remoteImageEnrichmentEnabled: parseBoolean(
     firstNonEmpty(
       process.env.EXPO_PUBLIC_TICS_ENABLE_REMOTE_IMAGES,
       process.env.TICS_ENABLE_REMOTE_IMAGES,
     ),
-    false,
+    true,
   ),
 
   datasetCacheTtlMs: 12 * 60 * 60 * 1000, // 12 hours
@@ -122,27 +153,31 @@ export const EXPLORE_CONFIG: ExploreConfiguration = {
 
 /* ── Public helpers ─────────────────────────────────────────────────────────── */
 
-/** True when Firestore is the authoritative Explore source. */
+/** True when Firestore is the authoritative source for global sections (Trending, Popular, Categories). */
 export function isExploreFirestoreMode(): boolean {
   return firestoreMode;
 }
 
-/** True when OpenStreetMap requests are permitted (OFF for this release). */
+/** True when OpenStreetMap requests are permitted (Tier-2 free fallback for local POIs & escapes). */
 export function isOpenStreetMapEnabled(): boolean {
-  return EXPLORE_CONFIG.openStreetMapEnabled && !firestoreMode;
+  return EXPLORE_CONFIG.openStreetMapEnabled;
 }
 
-/** True when Google Places requests are permitted (OFF for this release). */
+/** True when cost-guarded Google Places requests are permitted (Tier-1 for local Around You / Near Me). */
 export function isGooglePlacesExploreEnabled(): boolean {
-  return EXPLORE_CONFIG.googlePlacesEnabled && !firestoreMode;
+  return EXPLORE_CONFIG.googlePlacesEnabled && Boolean(process.env.EXPO_PUBLIC_GOOGLE_PLACES_API_KEY);
+}
+
+/** True when Google Place Photo URLs may be requested (OFF by default to prevent photo billing). */
+export function isGooglePlacePhotosEnabled(): boolean {
+  return EXPLORE_CONFIG.googlePlacePhotosEnabled && isGooglePlacesExploreEnabled();
 }
 
 /**
  * True when third-party image lookups (Wikipedia/Pexels/Openverse) may run.
- * OFF in Firestore mode so the app never depends on an external image API.
  */
 export function isRemoteImageEnrichmentEnabled(): boolean {
-  return EXPLORE_CONFIG.remoteImageEnrichmentEnabled && !firestoreMode;
+  return EXPLORE_CONFIG.remoteImageEnrichmentEnabled;
 }
 
 let loggedSourceBanner = false;

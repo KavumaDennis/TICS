@@ -33,24 +33,46 @@ export default function FilterTabs<T extends string>({
     const container = containerRef.current;
     const activeEl = buttonRefs.current[value];
     if (!container || !activeEl) return;
-    setIndicator({
+    const next = {
       left: activeEl.offsetLeft,
       top: activeEl.offsetTop,
       width: activeEl.offsetWidth,
       height: activeEl.offsetHeight,
-    });
+    };
+    setIndicator((prev) =>
+      prev &&
+      prev.left === next.left &&
+      prev.top === next.top &&
+      prev.width === next.width &&
+      prev.height === next.height
+        ? prev
+        : next,
+    );
   }, [value]);
+
+  // Stable primitive signature so inline `options={...}` arrays from callers
+  // never trigger redundant synchronous layout measurements or render loops.
+  const optionsKey = options
+    .map((o) => `${o.value}:${o.label}:${o.count ?? ''}`)
+    .join('|');
 
   useLayoutEffect(() => {
     measure();
-  }, [measure, options]);
+  }, [measure, optionsKey]);
 
   useEffect(() => {
     const container = containerRef.current;
     if (!container || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
+    let rafId = 0;
+    const observer = new ResizeObserver(() => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(measure);
+    });
     observer.observe(container);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [measure]);
 
   return (
@@ -64,7 +86,7 @@ export default function FilterTabs<T extends string>({
             height: `${indicator.height}px`,
             transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
           }}
-          className="pointer-events-none absolute left-0 top-0 z-0 rounded-full border border-white/[0.12] bg-white/[0.11] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_4px_12px_-4px_rgba(0,0,0,0.6)] transition-[transform,width,height] duration-300"
+          className="pointer-events-none absolute left-0 top-0 z-0  border border-brand-500/45 bg-brand-600/35 transition-[transform,width,height] duration-300"
         />
       )}
       {options.map((option) => {
@@ -84,7 +106,7 @@ export default function FilterTabs<T extends string>({
             {typeof option.count === 'number' && (
               <span
                 className={`rounded-full px-1.5 py-0.5 font-data text-[10px] leading-none transition-colors duration-200 ${
-                  active ? 'bg-white/15 text-ink' : 'bg-white/[0.04] text-ink-subtle'
+                  active ? 'bg-brand-500/30 text-white' : 'bg-white/[0.06] text-ink-subtle'
                 }`}
               >
                 {option.count}

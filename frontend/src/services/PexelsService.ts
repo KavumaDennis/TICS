@@ -242,47 +242,6 @@ export async function fetchCountryImages(
   return urls.slice(0, TARGET_COUNT);
 }
 
-export interface PopularDestination {
-  name: string;
-  countryCode: string;
-  image: string;
-}
-
-export const POPULAR_DESTINATIONS: PopularDestination[] = [
-  { name: 'Paris', countryCode: 'FR', image: 'https://images.pexels.com/photos/338515/pexels-photo-338515.jpeg?auto=compress&cs=tinysrgb&w=600' },
-  { name: 'Tokyo', countryCode: 'JP', image: 'https://images.pexels.com/photos/2614818/pexels-photo-2614818.jpeg?auto=compress&cs=tinysrgb&w=600' },
-  { name: 'New York', countryCode: 'US', image: 'https://images.pexels.com/photos/290386/pexels-photo-290386.jpeg?auto=compress&cs=tinysrgb&w=600' },
-  { name: 'Dubai', countryCode: 'AE', image: 'https://images.pexels.com/photos/1470502/pexels-photo-1470502.jpeg?auto=compress&cs=tinysrgb&w=600' },
-  { name: 'Bali', countryCode: 'ID', image: 'https://images.pexels.com/photos/2166559/pexels-photo-2166559.jpeg?auto=compress&cs=tinysrgb&w=600' },
-  { name: 'London', countryCode: 'GB', image: 'https://images.pexels.com/photos/460672/pexels-photo-460672.jpeg?auto=compress&cs=tinysrgb&w=600' },
-  { name: 'Cape Town', countryCode: 'ZA', image: 'https://images.pexels.com/photos/259447/pexels-photo-259447.jpeg?auto=compress&cs=tinysrgb&w=600' },
-  { name: 'Rome', countryCode: 'IT', image: 'https://images.pexels.com/photos/2064827/pexels-photo-2064827.jpeg?auto=compress&cs=tinysrgb&w=600' },
-  { name: 'Sydney', countryCode: 'AU', image: 'https://images.pexels.com/photos/1878293/pexels-photo-1878293.jpeg?auto=compress&cs=tinysrgb&w=600' },
-  { name: 'Santorini', countryCode: 'GR', image: 'https://images.pexels.com/photos/1010657/pexels-photo-1010657.jpeg?auto=compress&cs=tinysrgb&w=600' },
-  { name: 'Maldives', countryCode: 'MV', image: 'https://images.pexels.com/photos/1287460/pexels-photo-1287460.jpeg?auto=compress&cs=tinysrgb&w=600' },
-  { name: 'Nairobi', countryCode: 'KE', image: 'https://images.pexels.com/photos/3935702/pexels-photo-3935702.jpeg?auto=compress&cs=tinysrgb&w=600' },
-];
-
-/**
- * Fetches dynamic images for popular destinations from Pexels API.
- * Returns updated destinations with fresh image URLs.
- */
-export async function fetchPopularDestinations(): Promise<PopularDestination[]> {
-  const results = await Promise.allSettled(
-    POPULAR_DESTINATIONS.map(async (dest) => {
-      const images = await fetchCountryImages(dest.name, dest.countryCode);
-      return {
-        ...dest,
-        image: images.length > 0 ? images[0] : dest.image,
-      };
-    })
-  );
-  
-  return results.map((r, i) => 
-    r.status === 'fulfilled' ? r.value : POPULAR_DESTINATIONS[i]
-  );
-}
-
 /* ── Travel carousel for AddYourTripScreen ─────────────────────────────────── */
 
 /**

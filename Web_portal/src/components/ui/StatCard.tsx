@@ -8,32 +8,32 @@ const TONES: Record<Tone, { value: string; icon: string; iconBg: string }> = {
   brand: {
     value: 'text-ink',
     icon: 'text-brand-300',
-    iconBg: 'border-brand-500/25 bg-brand-500/10',
+    iconBg: 'border-brand-500/35 bg-brand-600/25',
   },
   accent: {
     value: 'text-ink',
     icon: 'text-accent-400',
-    iconBg: 'border-accent-500/25 bg-accent-500/10',
+    iconBg: 'border-accent-500/35 bg-accent-500/15',
   },
   success: {
     value: 'text-success-400',
     icon: 'text-success-400',
-    iconBg: 'border-success-500/25 bg-success-500/10',
+    iconBg: 'border-success-500/35 bg-success-500/15',
   },
   warning: {
     value: 'text-warning-400',
     icon: 'text-warning-400',
-    iconBg: 'border-warning-500/25 bg-warning-500/10',
+    iconBg: 'border-warning-500/35 bg-warning-500/15',
   },
   danger: {
     value: 'text-danger-400',
     icon: 'text-danger-400',
-    iconBg: 'border-danger-500/30 bg-danger-500/10',
+    iconBg: 'border-danger-500/35 bg-danger-500/15',
   },
   neutral: {
     value: 'text-ink',
-    icon: 'text-ink-muted',
-    iconBg: 'border-white/10 bg-white/[0.04]',
+    icon: 'text-brand-300',
+    iconBg: 'border-brand-500/25 bg-white/[0.05]',
   },
 };
 
@@ -71,7 +71,7 @@ export default function StatCard({
           </p>
         </div>
         <span
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-transform duration-200 ease-out-quint group-hover:scale-105 ${styles.iconBg}`}
+          className={`flex h-10 w-10 shrink-0 items-center justify-center border transition-transform duration-200 ease-out-quint group-hover:scale-105 ${styles.iconBg}`}
         >
           <Icon className={`h-[17px] w-[17px] ${styles.icon}`} strokeWidth={1.85} />
         </span>

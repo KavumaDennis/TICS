@@ -30,7 +30,13 @@ export function useAIDiscoveryFeed(options: Omit<DiscoveryOptions, 'userId'> = {
   const [state, setState] = useState<AIDiscoveryFeedState>(INITIAL_STATE);
   const user = useAuthStore((s: any) => s.user);
   const userId = user?.uid;
-  const hasLoadedRef = useRef(false);
+  const lat = options.location?.lat;
+  const lng = options.location?.lng;
+  const locationKey =
+    typeof lat === 'number' && typeof lng === 'number'
+      ? `${lat.toFixed(2)},${lng.toFixed(2)}`
+      : 'none';
+  const lastLoadedLocationKeyRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
 
   useEffect(() => {
@@ -40,7 +46,24 @@ export function useAIDiscoveryFeed(options: Omit<DiscoveryOptions, 'userId'> = {
     };
   }, []);
 
-  const buildOptions = useCallback((): DiscoveryOptions => ({ ...options, userId }), [options, userId]);
+  const buildOptions = useCallback((): DiscoveryOptions => ({
+    location: typeof lat === 'number' && typeof lng === 'number' ? { lat, lng } : undefined,
+    forceRefresh: options.forceRefresh,
+    maxSections: options.maxSections,
+    maxRecommendationsPerSection: options.maxRecommendationsPerSection,
+    useCache: options.useCache,
+    cacheTTL: options.cacheTTL,
+    userId,
+  }), [
+    lat,
+    lng,
+    options.forceRefresh,
+    options.maxSections,
+    options.maxRecommendationsPerSection,
+    options.useCache,
+    options.cacheTTL,
+    userId,
+  ]);
 
   const loadFeed = useCallback(async (forceRefresh = false) => {
     const discoveryOptions = buildOptions();
@@ -67,10 +90,10 @@ export function useAIDiscoveryFeed(options: Omit<DiscoveryOptions, 'userId'> = {
   }, [buildOptions]);
 
   useEffect(() => {
-    if (hasLoadedRef.current) return;
-    hasLoadedRef.current = true;
+    if (lastLoadedLocationKeyRef.current === locationKey) return;
+    lastLoadedLocationKeyRef.current = locationKey;
     loadFeed();
-  }, [loadFeed]);
+  }, [locationKey, loadFeed]);
 
   const refresh = useCallback(async () => {
     setState((prev) => ({ ...prev, refreshing: true }));
@@ -84,7 +107,7 @@ export function useAIDiscoveryFeed(options: Omit<DiscoveryOptions, 'userId'> = {
   const clearCache = useCallback(async () => {
     await DiscoveryCacheService.clear(userId);
     setState(INITIAL_STATE);
-    hasLoadedRef.current = false;
+    lastLoadedLocationKeyRef.current = null;
     await loadFeed();
   }, [userId, loadFeed]);
 

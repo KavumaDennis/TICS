@@ -355,11 +355,11 @@ export default function OperatorDetailsScreen() {
                   <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 10, letterSpacing: 0.8 }}>PHONE</SafeText>
                   <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 13, marginTop: 2 }}>{phone}</SafeText>
                 </View>
-                <Pressable onPress={() => handleCall(phone)} style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(34,197,94,0.2)', alignItems: 'center', justifyContent: 'center' }}>
-                  <Ionicons name="call" size={16} color="#22C55E" />
+                <Pressable onPress={() => handleCall(phone)} accessibilityRole="button" accessibilityLabel="Call operator" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(34,197,94,0.2)', alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="call" size={18} color="#22C55E" />
                 </Pressable>
-                <Pressable onPress={() => handleWhatsApp(phone)} style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(37,211,102,0.2)', alignItems: 'center', justifyContent: 'center' }}>
-                  <Ionicons name="logo-whatsapp" size={16} color="#25D366" />
+                <Pressable onPress={() => handleWhatsApp(phone)} accessibilityRole="button" accessibilityLabel="Message operator on WhatsApp" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(37,211,102,0.2)', alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="logo-whatsapp" size={18} color="#25D366" />
                 </Pressable>
               </View>
             ) : null}
@@ -373,8 +373,8 @@ export default function OperatorDetailsScreen() {
                   <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 10, letterSpacing: 0.8 }}>EMAIL</SafeText>
                   <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 13, marginTop: 2 }}>{email}</SafeText>
                 </View>
-                <Pressable onPress={() => handleEmail(email)} style={{ width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(59,130,246,0.2)', alignItems: 'center', justifyContent: 'center' }}>
-                  <Ionicons name="mail" size={16} color="#60A5FA" />
+                <Pressable onPress={() => handleEmail(email)} accessibilityRole="button" accessibilityLabel="Email operator" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(59,130,246,0.2)', alignItems: 'center', justifyContent: 'center' }}>
+                  <Ionicons name="mail" size={18} color="#60A5FA" />
                 </Pressable>
               </View>
             ) : null}

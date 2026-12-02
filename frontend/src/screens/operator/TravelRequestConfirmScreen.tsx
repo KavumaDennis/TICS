@@ -147,12 +147,12 @@ export default function TravelRequestConfirmScreen() {
   return (
     <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
       <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.request)} />
-      <ScrollView className='mt-3' contentContainerStyle={{ paddingBottom: 120 }}>
+      <ScrollView style={{ flex: 1 }} className='mt-3' contentContainerStyle={{ paddingBottom: 24 }}>
         <View style={{ marginBottom: 16 }}>
           <SafeText className='text-tics-amber text-sm uppercase px-2' style={{ letterSpacing: 0.8, marginBottom: 8, fontFamily: 'ShareTech_400Regular' }}>
             Operator
           </SafeText>
-          <View className='bg-tics-amber/20 border border-tics-amber/10 rounded-full' style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14, paddingHorizontal: 16, }}>
+          <View className='bg-tics-amber/20 border border-tics-amber/30 rounded-full' style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14, paddingHorizontal: 16 }}>
             <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(59,130,246,0.2)', alignItems: 'center', justifyContent: 'center' }}>
               <Ionicons name="business" size={20} color="#3B82F6" />
             </View>
@@ -164,7 +164,7 @@ export default function TravelRequestConfirmScreen() {
           <SafeText className='text-tics-amber text-sm uppercase px-2' style={{ letterSpacing: 0.8, marginBottom: 8, fontFamily: 'ShareTech_400Regular' }}>
             Trip Summary
           </SafeText>
-          <View  className="bg-tics-amber/20 border border-tics-amber/10 rounded-2xl" style={{ paddingVertical: 14, paddingHorizontal: 16 }}>
+          <View className="bg-tics-amber/20 border border-tics-amber/30 rounded-2xl" style={{ paddingVertical: 14, paddingHorizontal: 16 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 8 }}>
               <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.6)', fontSize: 12 }}>Destination</SafeText>
               <SafeText className='font-sharetech' style={{ color: '#F8FAFC', fontSize: 13 }}>{draft.destination.name}</SafeText>

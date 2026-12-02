@@ -29,9 +29,9 @@ interface ToastContextValue {
 const ToastContext = createContext<ToastContextValue | null>(null);
 
 const TONE_STYLES: Record<Tone, { icon: typeof Info; ring: string; iconColor: string }> = {
-  success: { icon: CheckCircle2, ring: 'border-success-500/25', iconColor: 'text-success-400' },
-  danger: { icon: AlertTriangle, ring: 'border-danger-500/30', iconColor: 'text-danger-400' },
-  info: { icon: Info, ring: 'border-white/10', iconColor: 'text-brand-300' },
+  success: { icon: CheckCircle2, ring: 'border-success-500/35', iconColor: 'text-success-400' },
+  danger: { icon: AlertTriangle, ring: 'border-danger-500/40', iconColor: 'text-danger-400' },
+  info: { icon: Info, ring: 'border-brand-500/35', iconColor: 'text-brand-300' },
 };
 
 const DURATION_MS = 4500;
@@ -69,7 +69,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 key={item.id}
                 role={tone === 'danger' ? 'alert' : 'status'}
                 aria-live={tone === 'danger' ? 'assertive' : 'polite'}
-                className={`pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-2xl border ${ring} bg-navy-800/95 p-3.5 shadow-float backdrop-blur-2xl animate-pill-pop`}
+                className={`pointer-events-auto relative flex items-start gap-3 overflow-hidden rounded-2xl border ${ring} bg-navy-800/95 p-3.5 shadow-float animate-pill-pop`}
               >
                 <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/[0.05]">
                   <Icon className={`h-3.5 w-3.5 ${iconColor}`} />

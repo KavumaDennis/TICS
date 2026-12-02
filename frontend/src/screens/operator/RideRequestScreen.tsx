@@ -112,7 +112,7 @@ export default function RideRequestScreen() {
   };
 
   return (
-    <View className="flex-1 p-1">
+    <View className="flex-1 p-1" style={{ backgroundColor: '#0a0b1e' }}>
       {/* Header */}
       <View className='p-2 mb-4 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full'>
         <Pressable
@@ -161,7 +161,7 @@ export default function RideRequestScreen() {
         ) : (
           <>
             {/* Current Location */}
-            <View className='rounded-4xl bg-tics-amber/25 border border-tics-amber/10' style={{ padding: 20 }}>
+            <View className='rounded-4xl bg-tics-amber/25 border border-tics-amber/30' style={{ padding: 20 }}>
               <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 11, letterSpacing: 0.8, marginBottom: 14 }}>
                 RIDE DETAILS
               </SafeText>
@@ -181,9 +181,9 @@ export default function RideRequestScreen() {
                 <TextInput
                   className='rounded-full p-5'
                   style={{
-                    backgroundColor: 'rgba(255,255,255,0.06)',
+                    backgroundColor: 'rgba(255,255,255,0.05)',
                     borderWidth: 1,
-                    borderColor: 'rgba(255,255,255,0.25)',
+                    borderColor: 'rgba(59,130,246,0.38)',
                     color: '#f8fafc',
                     fontSize: 14,
                     fontFamily: 'ShareTech_400Regular',
@@ -203,9 +203,9 @@ export default function RideRequestScreen() {
                 <TextInput
                   className='rounded-full p-5'
                   style={{
-                    backgroundColor: 'rgba(255,255,255,0.06)',
+                    backgroundColor: 'rgba(255,255,255,0.05)',
                     borderWidth: 1,
-                    borderColor: 'rgba(255,255,255,0.25)',
+                    borderColor: 'rgba(59,130,246,0.38)',
                     color: '#f8fafc',
                     fontSize: 14,
                     fontFamily: 'ShareTech_400Regular',
@@ -225,9 +225,9 @@ export default function RideRequestScreen() {
                 <TextInput
                   className='rounded-3xl p-4'
                   style={{
-                    backgroundColor: 'rgba(255,255,255,0.06)',
+                    backgroundColor: 'rgba(255,255,255,0.05)',
                     borderWidth: 1,
-                    borderColor: 'rgba(255,255,255,0.25)',
+                    borderColor: 'rgba(59,130,246,0.38)',
                     color: '#f8fafc',
                     fontSize: 14,
                     fontFamily: 'ShareTech_400Regular',

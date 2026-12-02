@@ -32,7 +32,6 @@ import type {
   Destination,
   Event,
   ExploreRecommendation,
-  JourneyFeedItem,
   NearbyItem,
   NearbySortOption,
   SearchResult,
@@ -64,7 +63,6 @@ export interface PersonalizedSection<T> {
 export interface ExploreHomeData {
   categories: ExploreCategory[];
   sections: PersonalizedSection<Destination>[];
-  journeyFeed: JourneyFeedItem[];
   recentlyViewed: Destination[];
   recommendations: ExploreRecommendation[];
   events: Event[];
@@ -391,7 +389,6 @@ export const ExploreEngine = {
       events: discoveryResult.events.length,
       nearby: discoveryResult.nearby.length,
       weekendEscapes: discoveryResult.weekendEscapes.length,
-      journeyFeed: discoveryResult.journeyFeed.length,
       providersUsed: discoveryResult.providersUsed,
     });
 
@@ -463,7 +460,6 @@ export const ExploreEngine = {
     return {
       categories: discoveryResult.categories,
       sections,
-      journeyFeed: discoveryResult.journeyFeed,
       recentlyViewed,
       recommendations,
       events: discoveryResult.events,
@@ -523,14 +519,6 @@ export const ExploreEngine = {
 
   async getEventById(eventId: string): Promise<ServiceResponse<Event>> {
     return ExploreService.getEventById(eventId);
-  },
-
-  /* ── Journey Feed ──────────────────────────────────────────────────────── */
-  async loadJourneyFeed(options?: {
-    cursor?: string;
-    pageSize?: number;
-  }): Promise<PaginatedResponse<JourneyFeedItem>> {
-    return ExploreService.loadJourneyFeed(options);
   },
 
   /* ── Recommendations ──────────────────────────────────────────────────── */

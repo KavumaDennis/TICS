@@ -4,26 +4,24 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Mirrors the mobile `tics` palette so both surfaces share one identity.
-        // Values are tuned for WCAG AA on a dark instrument-panel surface.
+        // Exact 1:1 mirror of the mobile app `tics` palette (#0a0b1e, #0d1028, #121332, #1e56cd, #3B82F6, #22C55E).
         navy: {
-          950: '#05070f',
-          900: '#070a14',
-          800: '#0b0f1f',
-          700: '#111728',
-          600: '#1b2338',
-          500: '#232d47',
-          400: '#2e3a5c',
+          950: '#070817',
+          900: '#0a0b1e',
+          800: '#0d1028',
+          700: '#121332',
+          600: '#171c3e',
+          500: '#1f2854',
+          400: '#2a366b',
         },
-        // Primary blue stays the core identity; `ember` is the warm counterpoint
-        // reserved for live/attention data readouts.
+        // Royal blue (#1e56cd) & sky-blue (#3B82F6) — exact signature mobile TICS blues.
         brand: {
           200: '#bfdbfe',
           300: '#93c5fd',
           400: '#60a5fa',
           500: '#3b82f6',
-          600: '#2563eb',
-          700: '#1d4ed8',
+          600: '#1e56cd',
+          700: '#1947ad',
         },
         ember: {
           300: '#fcd34d',
@@ -38,9 +36,9 @@ export default {
           600: '#7c3aed',
         },
         success: {
-          400: '#34d399',
-          500: '#10b981',
-          600: '#059669',
+          400: '#4ade80',
+          500: '#22c55e',
+          600: '#16a34a',
         },
         warning: {
           400: '#fbbf24',
@@ -53,9 +51,9 @@ export default {
           600: '#dc2626',
         },
         ink: {
-          DEFAULT: '#f5f7fb',
-          muted: '#b7c0d4',
-          subtle: '#8b96ae',
+          DEFAULT: '#f8fafc',
+          muted: '#cbd5e1',
+          subtle: '#94a3b8',
         },
       },
       borderRadius: {
@@ -64,6 +62,7 @@ export default {
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
+        sharetech: ['"Share Tech"', 'Inter', 'system-ui', 'sans-serif'],
         display: ['"Share Tech Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
       },
       fontSize: {
@@ -85,8 +84,8 @@ export default {
           to: { opacity: '1', transform: 'translateY(0)' },
         },
         'cascade-in': {
-          from: { opacity: '0', transform: 'translateY(10px) scale(0.992)', filter: 'blur(2px)' },
-          to: { opacity: '1', transform: 'translateY(0) scale(1)', filter: 'blur(0)' },
+          from: { opacity: '0', transform: 'translateY(6px)' },
+          to: { opacity: '1', transform: 'translateY(0)' },
         },
         'fade-in': {
           from: { opacity: '0' },
