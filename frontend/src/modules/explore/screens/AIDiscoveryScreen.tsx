@@ -12,11 +12,13 @@
  */
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { View, ScrollView, Pressable, ActivityIndicator, Animated, Platform, Dimensions, KeyboardAvoidingView, RefreshControl, TouchableOpacity } from 'react-native';
+import { View, ScrollView, Pressable, ActivityIndicator, Animated, Platform, Dimensions, RefreshControl, TouchableOpacity, Text } from 'react-native';
+import { KeyboardSafeView } from '@/src/components/ui/KeyboardSafeView';
 import { Image } from 'expo-image';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
+import * as Location from 'expo-location';
 
 import { useAIDiscovery } from '@/src/modules/explore/hooks/useAIDiscovery';
 import { useAIDiscoveryFeed } from '@/src/modules/explore/hooks/useAIDiscoveryFeed';
@@ -28,6 +30,7 @@ import { SearchField } from '@/src/components/SearchField';
 import { useSaveStore } from '@/src/store/saveStore';
 import { useTripStore } from '@/src/store/tripStore';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { useAssistantStore } from '@/src/store/assistantStore';
 import { useAlertModal } from '@/src/components/AlertModal';
 import BottomSheet from '@/src/components/ui/BottomSheet';
 import {
@@ -72,7 +75,7 @@ function RecCard({ rec, section, saved, onPress, onSave, onDismiss }: {
   onPress: () => void; onSave: () => void; onDismiss: () => void;
 }) {
   return (
-    <Pressable onPress={onPress} className="rounded-2xl border border-white/[0.02] bg-white/[0.04] overflow-hidden active:opacity-80 mb-3">
+    <Pressable onPress={onPress} className="rounded-3xl border border-tics-amber/15 bg-tics-amber/25 overflow-hidden active:opacity-80 mb-3">
       <View className="flex-row">
         <FallbackImage
           uri={rec.imageUrl}
@@ -81,7 +84,7 @@ function RecCard({ rec, section, saved, onPress, onSave, onDismiss }: {
         />
         <View className="flex-1 p-2">
           <View className="flex-row items-center gap-2 mb-1">
-            <View className="bg-tics-blue/10 rounded-md px-2 py-0.5">
+            <View className="bg-tics-blue/20 rounded-md px-2 py-0.5">
               <SafeText className="text-tics-blue text-[10px] font-sharetech">{rec.category}</SafeText>
             </View>
             {rec.distanceKm !== undefined && (
@@ -90,15 +93,23 @@ function RecCard({ rec, section, saved, onPress, onSave, onDismiss }: {
                 <SafeText className="text-gray-400 text-[11px] ml-0.5 font-sharetech">{rec.distanceKm < 1 ? `${Math.round(rec.distanceKm * 1000)}m` : `${rec.distanceKm.toFixed(1)}km`}</SafeText>
               </View>
             )}
+            {rec.verifiedOperatorCount ? (
+              <View className="flex-row items-center gap-1 rounded-full border border-tics-amber/20 bg-tics-amber/30 px-2 py-0.5">
+                <Ionicons name="shield-checkmark-outline" size={10} color="#93C5FD" />
+                <SafeText className="text-tics-text text-[10px] font-sharetech">
+                  {rec.verifiedOperatorCount} op{rec.verifiedOperatorCount > 1 ? 's' : ''}
+                </SafeText>
+              </View>
+            ) : null}
           </View>
           <SafeText className="text-tics-text text-sm font-semibold mb-1 font-sharetech" numberOfLines={1}>{rec.title}</SafeText>
           <SafeText className="text-gray-400 text-[11px] leading-4 mb-2 font-sharetech" numberOfLines={2}>{rec.description}</SafeText>
           {rec.reason ? (
-            <View className="bg-tics-amber/10 self-start rounded-full px-2 py-1.5">
+            <View className="bg-tics-amber/20 self-start rounded-full px-2 py-1.5">
               <SafeText className="text-tics-amber text-[10px] font-sharetech" numberOfLines={2}>{rec.reason}</SafeText>
             </View>
           ) : null}
-          <View className="flex-row items-center gap-3 mt-2 p-1 bg-tics-amber/30 rounded-full">
+          <View className="flex-row items-center gap-3 mt-2 p-1 pl-2 bg-tics-amber/30 rounded-full">
             {rec.rating ? (
               <View className="flex-row items-center p-1 bg-tics-amber/30 rounded-full">
                 <Ionicons name="star" size={12} color="#F59E0B" />
@@ -107,7 +118,7 @@ function RecCard({ rec, section, saved, onPress, onSave, onDismiss }: {
             ) : null}
             {rec.relevanceScore ? <SafeText className="text-gray-400 text-[10px] font-sharetech">{rec.relevanceScore}% match</SafeText> : null}
             <View className="flex-1" />
-            <TouchableOpacity onPress={onDismiss} className="p-1 bg-tics-amber/30 rounded-full"><Ionicons name="close" size={14} color="#64748b" /></TouchableOpacity>
+            <TouchableOpacity onPress={onDismiss} className="p-1 bg-tics-amber/30 rounded-full"><Ionicons name="close" size={14} color="#3B82F6" /></TouchableOpacity>
             <TouchableOpacity onPress={onSave} className="p-1 bg-tics-amber/30 rounded-full">
               <Ionicons name={saved ? 'bookmark' : 'bookmark-outline'} size={14} color={saved ? '#1e56cd' : '#94a3b8'} />
             </TouchableOpacity>
@@ -140,13 +151,38 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
   const [savingId, setSavingId] = useState<string | null>(null);
   const [detailItem, setDetailItem] = useState<any | null>(null);
   const [dismissedFeedIds, setDismissedFeedIds] = useState<Set<string>>(() => new Set());
+  const [resolvedLocation, setResolvedLocation] = useState<{ lat: number; lng: number } | undefined>(userLocation);
+
+  // Auto-resolve last-known GPS location when opened without lat/lng route params (e.g. from AI Hub)
+  useEffect(() => {
+    if (userLocation) {
+      setResolvedLocation(userLocation);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const perm = await Location.getForegroundPermissionsAsync();
+        if (perm.status !== 'granted') return;
+        const last = await Location.getLastKnownPositionAsync();
+        if (!cancelled && last?.coords) {
+          setResolvedLocation({ lat: last.coords.latitude, lng: last.coords.longitude });
+        }
+      } catch {
+        // Non-critical — feed gracefully falls back to non-location sections
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [userLocation]);
 
   const uid = useAuthStore((s) => s.token);
   const saveItemToLibrary = useSaveStore((s) => s.save);
   const savedItems = useSaveStore((s) => s.items);
   const { modal: alertModal, showAlert } = useAlertModal();
 
-  // Interactive AI search
+  // Interactive AI search (location-aware unified pool)
   const {
     response,
     loading,
@@ -154,10 +190,10 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
     discover,
     retry,
     clear,
-  } = useAIDiscovery();
+  } = useAIDiscovery(resolvedLocation);
 
   // Personalized feed
-  const { feed, loading: feedLoading, refreshing, error: feedError, refresh, trackInteraction } = useAIDiscoveryFeed({ location: userLocation });
+  const { feed, loading: feedLoading, refreshing, error: feedError, refresh, trackInteraction } = useAIDiscoveryFeed({ location: resolvedLocation });
 
   // Animation on mount
   useEffect(() => {
@@ -404,10 +440,10 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
             <SafeText className="text-tics-text text-xl font-bold font-sharetech">
               {resAny.title || 'AI Discovery'}
             </SafeText>
-            {resAny.confidence && (
+            {resAny.confidence != null && (
               <View className="rounded-md bg-tics-amber/10 px-2 py-1">
                 <SafeText className="text-tics-amber text-xs font-sharetech">
-                  {Math.round(resAny.confidence * 100)}% match
+                  {Math.round(resAny.confidence <= 1 ? resAny.confidence * 100 : resAny.confidence)}% match
                 </SafeText>
               </View>
             )}
@@ -527,13 +563,23 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
         )}
 
         <View className="p-4">
-          {displayCategory && (
-            <View className="rounded-md bg-tics-blue/10 px-2 py-1 self-start mb-2">
-              <SafeText className="text-tics-blue text-xs font-sharetech">
-                {displayCategory}
-              </SafeText>
-            </View>
-          )}
+          <View className="flex-row items-center flex-wrap gap-2 mb-2">
+            {displayCategory && (
+              <View className="rounded-md bg-tics-blue/10 px-2 py-1">
+                <SafeText className="text-tics-blue text-xs font-sharetech">
+                  {displayCategory}
+                </SafeText>
+              </View>
+            )}
+            {(item?.verifiedOperatorCount || dest?.verifiedOperatorCount) ? (
+              <View className="flex-row items-center gap-1 rounded-full border border-tics-amber/20 bg-tics-amber/30 px-2.5 py-0.5">
+                <Ionicons name="shield-checkmark-outline" size={11} color="#93C5FD" />
+                <SafeText className="text-tics-text text-[10px] font-sharetech">
+                  {item?.verifiedOperatorCount || dest?.verifiedOperatorCount} Verified Operator{(item?.verifiedOperatorCount || dest?.verifiedOperatorCount) > 1 ? 's' : ''}
+                </SafeText>
+              </View>
+            ) : null}
+          </View>
 
           <SafeText className="text-tics-text text-lg font-semibold mb-1.5 font-sharetech">
             {displayName}{displayCountry ? `, ${displayCountry}` : ''}
@@ -636,8 +682,8 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
         )}
 
         {visibleFeedSections.map((section) => (
-          <View key={section.id} className="mb-6 px-1">
-            <SafeText className="text-tics-text text-lg font-semibold mb-0.5 font-sharetech">{section.title}</SafeText>
+          <View key={section.id} className="mb-6">
+            <SafeText className="text-tics-amber text-xl font-semibold mb-0.5 font-sharetech">{section.title}</SafeText>
             <SafeText className="text-slate-400 text-xs mb-3 font-sharetech">{section.subtitle}</SafeText>
             {section.recommendations.map((rec) => (
               <RecCard key={rec.id} rec={rec} section={section}
@@ -665,9 +711,8 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
   /* ── Main render ─────────────────────────────────────────────────────────── */
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: '#0a0b1e' }}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    <KeyboardSafeView
+      style={{ flex: 1, backgroundColor: 'transparent' }}
     >
       {/* Header */}
       <ScreenHeader
@@ -694,7 +739,7 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
         <Animated.View style={{ opacity: fadeAnim }}>
           {/* Personalized Feed Section */}
           <View className="mb-4">
-            <SafeText className="text-tics-text text-base font-semibold mb-2 px-1 font-sharetech">For You</SafeText>
+            <SafeText className="text-tics-amber text-xl font-semibold mb-2 px-1 font-sharetech">For You</SafeText>
             {renderFeed()}
           </View>
 
@@ -703,11 +748,11 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
 
           {/* Interactive AI Search Section */}
           <View className="mb-4">
-            <SafeText className="text-tics-text text-base font-semibold mb-2 px-1 font-sharetech">Ask AI</SafeText>
+            <SafeText className="text-tics-amber text-xl font-semibold mb-2 px-1 font-sharetech">Ask AI</SafeText>
 
             {/* Suggested Prompts - always visible when no response */}
             {!response && (
-              <ScrollView style={{ maxHeight: 52 }} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 12, paddingBottom: 10 }}>
+              <ScrollView style={{ maxHeight: 52 }} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 10 }}>
                 {SUGGESTED_PROMPTS.map((prompt) => (
                   <Pressable
                     key={prompt.id}
@@ -735,12 +780,12 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
                 <View className="w-20 h-20 rounded-full bg-tics-amber/15 items-center justify-center mb-4">
                   <Ionicons name="compass-outline" size={38} color="#60A5FA" />
                 </View>
-                <SafeText className="text-tics-text text-lg font-bold mb-2 font-sharetech">
+                <SafeText className="text-tics-amber text-xl mb-2 font-sharetech">
                   Discover with AI
                 </SafeText>
-                <SafeText className="text-slate-400 text-sm text-center leading-6 px-5 font-sharetech">
+                <Text className="text-slate-400 text-sm text-center leading-6 px-5 font-sharetech">
                   Ask me anything about destinations, events, restaurants, or travel tips.
-                </SafeText>
+                </Text>
               </View>
             )}
           </View>
@@ -790,6 +835,25 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
                       budgetMax: budget?.max ?? null,
                       currency: budget?.currency ?? null,
                     });
+                  },
+                },
+                {
+                  label: 'Ask AI Assistant',
+                  variant: 'secondary' as const,
+                  onPress: () => {
+                    const country =
+                      detailDest?.country ||
+                      detailItem?.country ||
+                      detailItem?.location?.country ||
+                      '';
+                    const placeLabel = country ? `${detailTitle}, ${country}` : detailTitle;
+                    const activeTripId = useTripStore.getState().activeTripId;
+                    useAssistantStore.getState().setPendingMessage(
+                      `Tell me more about ${placeLabel} — best timing, local transport, verified operators, and what to plan.`,
+                      activeTripId ?? null,
+                    );
+                    setDetailItem(null);
+                    router.push('/(tabs)/assistant');
                   },
                 },
                 ...(detailDestId
@@ -883,6 +947,6 @@ export default function AIDiscoveryScreen({ userLocation }: Props) {
       </BottomSheet>
 
       {alertModal}
-    </KeyboardAvoidingView>
+    </KeyboardSafeView>
   );
 }

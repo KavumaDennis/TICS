@@ -12,7 +12,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Share, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Share, Text, View } from 'react-native';
 
 import { useAlertStore } from '@/src/store/alertStore';
 import { useTripStore } from '@/src/store/tripStore';
@@ -22,7 +22,7 @@ import { useSaveStore } from '@/src/store/saveStore';
 import { useAssistantStore } from '@/src/store/assistantStore';
 import { generateShareUpdate } from '@/src/firebase/callables';
 import { useAlertModal } from '@/src/components/AlertModal';
-import { SafeText } from '@/src/components/responsive/SafeText';
+// import { Text } from '@/src/components/responsive/Text';
 import { useTripStatus } from '@/src/hooks/useTripStatus';
 import {
   HeaderIconButton,
@@ -37,6 +37,7 @@ import {
   isAlertEffectivelyActive,
   isAlertExpired,
   isAlertStale,
+  normalizeAlertCategory,
   toMillis,
 } from '@/src/utils/moduleFilters';
 
@@ -62,15 +63,15 @@ const SOURCE_LABEL: Record<string, string> = {
 function InfoRow({ label, value, color }: { label: string; value: string; color?: string }) {
   return (
     <View className="flex-row justify-between items-center py-2.5 border-b border-white/[0.06]">
-      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[12px]">
+      <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[12px]">
         {label}
-      </SafeText>
-      <SafeText
+      </Text>
+      <Text
         style={{ fontFamily: 'ShareTech_400Regular', color: color ?? '#F8FAFC' }}
         className="text-[13px] max-w-[62%] text-right"
       >
         {value}
-      </SafeText>
+      </Text>
     </View>
   );
 }
@@ -126,8 +127,8 @@ export default function DisruptionAlertScreen() {
     : 'Recently';
   const freshnessLabel = formatRelativeFreshness(alert?.updatedAt ?? alert?.createdAt);
 
-  const showFlight = Boolean(flight && ['flight', 'gate', 'boarding', 'check_in'].includes(alert?.category ?? ''));
-  const showWeather = Boolean(weather && alert?.category === 'weather');
+  const showFlight = Boolean(flight && normalizeAlertCategory(alert?.category) === 'flight');
+  const showWeather = Boolean(weather && normalizeAlertCategory(alert?.category) === 'weather');
   const weatherRisk = weather ? classifyWeatherRisk(weather.riskScore) : null;
   const isActionableDisruption = effectiveActive && (alert?.severity === 'critical' || alert?.severity === 'warning');
 
@@ -177,7 +178,7 @@ export default function DisruptionAlertScreen() {
 
   if (!alert) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Alert Details" onBack={() => router.back()} />
         <StateView
           variant="empty"
@@ -192,7 +193,7 @@ export default function DisruptionAlertScreen() {
   }
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       {alertModal}
 
       <ScreenHeader
@@ -240,18 +241,18 @@ export default function DisruptionAlertScreen() {
             {stale && <StatusBadge label="STALE DATA" tone="warning" icon="time-outline" />}
           </View>
 
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[19px] leading-7">
+          <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[19px] leading-7">
             {alert.title}
-          </SafeText>
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[14px] leading-6 mt-2">
+          </Text>
+          <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-200 text-[14px] leading-6 mt-2">
             {alert.message}
-          </SafeText>
+          </Text>
 
           <View className="flex-row items-center gap-2 mt-4 pt-3 border-t border-white/10">
             <Ionicons name="time-outline" size={13} color="#94A3B8" />
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[11px]">
+            <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[11px]">
               Detected {timeLabel}{freshnessLabel ? ` · ${freshnessLabel}` : ''}
-            </SafeText>
+            </Text>
           </View>
         </View>
 
@@ -260,13 +261,13 @@ export default function DisruptionAlertScreen() {
           <View className="rounded-3xl p-4 border border-amber-400/25 bg-amber-500/10">
             <View className="flex-row items-center gap-2 mb-2">
               <Ionicons name="bulb-outline" size={16} color="#FBBF24" />
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-amber-300 text-[11px] tracking-wider uppercase">
+              <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-amber-300 text-[11px] tracking-wider uppercase">
                 Recommended Action
-              </SafeText>
+              </Text>
             </View>
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[13px] leading-5">
+            <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[13px] leading-5">
               {alert.recommendation}
-            </SafeText>
+            </Text>
           </View>
         )}
 
@@ -276,14 +277,14 @@ export default function DisruptionAlertScreen() {
             <View className="flex-row items-center justify-between mb-2">
               <View className="flex-row items-center gap-2">
                 <Ionicons name="airplane-outline" size={15} color="#60A5FA" />
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-300 text-[11px] tracking-wider uppercase">
+                <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-300 text-[11px] tracking-wider uppercase">
                   Live Flight Status
-                </SafeText>
+                </Text>
               </View>
               {flight.updatedAt && (
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[10px]">
+                <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[10px]">
                   {formatRelativeFreshness(flight.updatedAt) ?? ''}
-                </SafeText>
+                </Text>
               )}
             </View>
             <InfoRow label="Flight" value={`${trip?.flightNumber ?? '—'}${trip?.airline ? ` · ${trip.airline}` : ''}`} />
@@ -308,9 +309,9 @@ export default function DisruptionAlertScreen() {
             <View className="flex-row items-center justify-between mb-2">
               <View className="flex-row items-center gap-2">
                 <Ionicons name="partly-sunny-outline" size={15} color="#FB923C" />
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-orange-300 text-[11px] tracking-wider uppercase">
+                <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-orange-300 text-[11px] tracking-wider uppercase">
                   Live Weather Conditions
-                </SafeText>
+                </Text>
               </View>
             </View>
             <InfoRow label="Location" value={weather.label} />
@@ -330,12 +331,12 @@ export default function DisruptionAlertScreen() {
             {weather.windKph != null && <InfoRow label="Wind" value={`${weather.windKph} km/h`} />}
             <View className="mt-3">
               <View className="flex-row justify-between mb-1.5">
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[11px]">
+                <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[11px]">
                   Disruption Risk
-                </SafeText>
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: weatherRisk.color }} className="text-[11px]">
+                </Text>
+                <Text style={{ fontFamily: 'ShareTech_400Regular', color: weatherRisk.color }} className="text-[11px]">
                   {weather.riskScore}/10 · {weatherRisk.label}
-                </SafeText>
+                </Text>
               </View>
               <View className="h-1.5 rounded-full bg-white/10 overflow-hidden">
                 <View
@@ -350,9 +351,9 @@ export default function DisruptionAlertScreen() {
         {/* Source Attribution */}
         <View className="flex-row items-center gap-1.5 px-1">
           <Ionicons name="shield-checkmark-outline" size={14} color="#64748B" />
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[11px]">
+          <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-slate-400 text-[11px]">
             Source: {SOURCE_LABEL[alert.source ?? 'system'] ?? 'TICS Monitoring'} · {catLabel}
-          </SafeText>
+          </Text>
         </View>
 
         {/* Connected Actions */}
@@ -360,12 +361,12 @@ export default function DisruptionAlertScreen() {
           {isActionableDisruption && trip && (
             <Pressable
               onPress={() => router.push(`/operator/recovery-trip/${trip.id}` as any)}
-              className="rounded-full py-4 px-5 bg-tics-amber/40 border border-tics-amber/50 flex-row items-center justify-center gap-2 active:opacity-80"
+              className="rounded-full py-4 px-5 bg-tics-amber/65 border border-tics-blue/55 flex-row items-center justify-center gap-2 active:opacity-80"
             >
               <Ionicons name="shield-checkmark-outline" size={18} color="#F8FAFC" />
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-white text-[13px]">
+              <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-white text-[13px]">
                 Open Trip Recovery Plan
-              </SafeText>
+              </Text>
             </Pressable>
           )}
 
@@ -376,33 +377,33 @@ export default function DisruptionAlertScreen() {
               router.push('/(tabs)/assistant' as any);
             }}
             style={{ backgroundColor: cfg.bg, borderColor: cfg.border, borderWidth: 1 }}
-            className="rounded-full py-4 px-5 flex-row items-center justify-center gap-2 active:opacity-80"
+            className="rounded-full py-6 px-5 flex-row items-center justify-center gap-2 active:opacity-80"
           >
-            <Ionicons name="sparkles-outline" size={18} color={cfg.color} />
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: cfg.color }} className="text-[13px]">
+            <Ionicons name="chatbubble-ellipses-outline" size={18} color={cfg.color} />
+            <Text style={{ fontFamily: 'ShareTech_400Regular', color: cfg.color }} className="text-[13px]">
               Ask AI about this alert
-            </SafeText>
+            </Text>
           </Pressable>
 
           {trip && (
             <View className="flex-row gap-2.5">
               <Pressable
                 onPress={() => router.push({ pathname: '/trips/[id]', params: { id: trip.id } } as any)}
-                className="flex-1 rounded-full py-3.5 px-4 bg-white/[0.06] border border-white/15 flex-row items-center justify-center gap-2 active:opacity-80"
+                className="flex-1 rounded-full py-6 px-4 bg-white/[0.06] border border-white/15 flex-row items-center justify-center gap-2 active:opacity-80"
               >
                 <Ionicons name="briefcase-outline" size={16} color="#F8FAFC" />
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px]">
+                <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px]">
                   Trip Details
-                </SafeText>
+                </Text>
               </Pressable>
               <Pressable
                 onPress={() => router.push({ pathname: `/monitoring/${trip.id}` } as any)}
-                className="flex-1 rounded-full py-3.5 px-4 bg-tics-amber/25 border border-tics-amber/30 flex-row items-center justify-center gap-2 active:opacity-80"
+                className="flex-1 rounded-full py-6 px-4 bg-tics-amber/25 border border-tics-amber/30 flex-row items-center justify-center gap-2 active:opacity-80"
               >
                 <Ionicons name="pulse-outline" size={16} color="#93C5FD" />
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-200 text-[12px]">
+                <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-200 text-[12px]">
                   Monitoring
-                </SafeText>
+                </Text>
               </Pressable>
             </View>
           )}

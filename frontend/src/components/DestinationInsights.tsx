@@ -3,7 +3,6 @@ import {
   View,
   Pressable,
   ActivityIndicator,
-  Alert,
   Text,
 } from 'react-native';
 import { Image } from 'expo-image';
@@ -14,6 +13,7 @@ import { fetchDestinationInsights, type DestinationInsight } from '@/src/service
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { JourneyCoordinatorService } from '@/src/services/JourneyCoordinatorService';
 import type { Destination } from '@/src/modules/explore/types';
+import { showAppAlert } from '@/src/components/AlertModal';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { SearchField } from '@/src/components/SearchField';
 import BottomSheet from '@/src/components/ui/BottomSheet';
@@ -70,14 +70,14 @@ export default function DestinationInsights() {
   const handleCoordinateJourney = useCallback(() => {
     if (!insight) return;
     if (!insight.countryCode) {
-      Alert.alert(
+      showAppAlert(
         'Journey Unavailable',
         `We could not determine an ISO country code for ${insight.countryName}, so this journey cannot be classified yet.`,
       );
       return;
     }
     if (!token) {
-      Alert.alert(
+      showAppAlert(
         'Sign In Required',
         'Sign in to coordinate this journey and keep it synced across devices.',
         [

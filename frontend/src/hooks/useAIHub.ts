@@ -123,7 +123,7 @@ function deriveInsights(activeTripId: string | null): AIHubInsight[] {
       const tripRecs = recStore.byTripId?.[activeTripId] ?? [];
       if (tripRecs.length > 0) {
         insights.push({
-          icon: 'sparkles-outline',
+          icon: 'bulb-outline',
           color: '#22C55E',
           text: `${tripRecs.length} smart recommendation${tripRecs.length > 1 ? 's' : ''} ready for your trip.`,
         });
@@ -133,7 +133,7 @@ function deriveInsights(activeTripId: string | null): AIHubInsight[] {
 
   if (insights.length === 0) {
     insights.push({
-      icon: 'sparkles-outline',
+      icon: 'compass-outline',
       color: '#60A5FA',
       text: 'Ask TICS AI about flights, weather, transport, or nearby destinations.',
     });
@@ -304,21 +304,36 @@ export function useAIHub(): UseAIHubReturn {
     },
     onSuggestionTap: (suggestion: string) => {
       handleClose();
+      const { trips, activeTripId } = useTripStore.getState();
+      const focusTrip =
+        trips.find((t) => t.id === activeTripId) ??
+        trips.find((t) => t.status === 'active' || t.status === 'upcoming') ??
+        trips[0];
+
       // Route based on suggestion text
       if (suggestion.includes('Trip') || suggestion.includes('Plan')) {
         router.push('/trip/add');
       } else if (suggestion.includes('Explore') || suggestion.includes('Nearby')) {
         router.push('/explore');
-      } else if (suggestion.includes('Ask AI') || suggestion.includes('AI')) {
-        router.push('/(tabs)/assistant');
       } else if (suggestion.includes('Monitor')) {
-        const { trips, activeTripId } = useTripStore.getState();
-        const focusTrip =
-          trips.find((t) => t.id === activeTripId) ??
-          trips.find((t) => t.status === 'active' || t.status === 'upcoming') ??
-          trips[0];
         if (focusTrip?.id) router.push(`/monitoring/${focusTrip.id}` as any);
+        else router.push('/(tabs)/assistant');
+      } else if (suggestion === 'Ask AI') {
+        router.push('/(tabs)/assistant');
       } else {
+        // Pre-fill and auto-send the tapped contextual prompt in AI Assistant
+        const promptMap: Record<string, string> = {
+          'Flight Status': 'What is my current flight status, gate, and any delays?',
+          'Route Updates': 'Give me the latest route updates and pickup status for my trip.',
+          'Weather': "What's the current weather and travel risk at my destination?",
+          'AI Recommendations': 'What are your top smart recommendations for my current trip?',
+          'Fuel Stations': 'Where are reliable fuel stations and stops along my route?',
+          'Restaurants': 'Recommend great local restaurants near me right now.',
+          'Traffic': 'How is traffic and airport transfer timing looking right now?',
+          'Weekend Activities': 'Suggest great weekend activities and short getaways nearby.',
+        };
+        const prompt = promptMap[suggestion] ?? `Help me with: ${suggestion}`;
+        useAssistantStore.getState().setPendingMessage(prompt, focusTrip?.id ?? null);
         router.push('/(tabs)/assistant');
       }
     },

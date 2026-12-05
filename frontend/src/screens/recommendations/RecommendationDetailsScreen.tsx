@@ -24,6 +24,7 @@ import { useAssistantStore } from '@/src/store/assistantStore';
 import { generateShareUpdate } from '@/src/firebase/callables';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { useAlertModal } from '@/src/components/AlertModal';
+import { useTripStatus } from '@/src/hooks/useTripStatus';
 import {
   HeaderIconButton,
   ScreenHeader,
@@ -32,7 +33,11 @@ import {
   type IoniconName,
   type SemanticTone,
 } from '@/src/components/ui/TicsPrimitives';
-import { classifyWeatherRisk, formatRelativeFreshness } from '@/src/utils/moduleFilters';
+import {
+  classifyWeatherRisk,
+  formatRelativeFreshness,
+  isRecommendationExpired,
+} from '@/src/utils/moduleFilters';
 
 const KIND_CFG: Record<string, { label: string; icon: IoniconName; color: string }> = {
   action: { label: 'Action required', icon: 'flash-outline', color: '#F59E0B' },
@@ -132,6 +137,8 @@ export default function RecommendationDetailsScreen() {
 
   const weather = useWeatherStore((s) => (trip ? s.byTripId[trip.id] ?? null : null));
   const flight = useFlightMonitoringStore((s) => (trip ? s.byTripId[trip.id] ?? null : null));
+  const { isCompleted, isCancelled } = useTripStatus(trip);
+  const tripEnded = isCompleted || isCancelled;
   const { toggleSave, isSaved } = useSaveStore();
   const [saving, setSaving] = useState(false);
   const [sharing, setSharing] = useState(false);
@@ -139,7 +146,7 @@ export default function RecommendationDetailsScreen() {
 
   if (!rec || !trip) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Recommendation" onBack={() => router.back()} />
         <StateView
           variant="empty"
@@ -154,11 +161,18 @@ export default function RecommendationDetailsScreen() {
   }
 
   const cfg = KIND_CFG[rec.kind] ?? KIND_CFG.smart_tip;
-  const urgencyCfg = rec.urgency ? (URGENCY_CFG[rec.urgency] ?? null) : null;
+  const expired = isRecommendationExpired(rec);
+  const isArchivedOrExpired = tripEnded || expired;
+  const urgencyCfg = isArchivedOrExpired
+    ? { label: tripEnded ? 'ARCHIVED' : 'EXPIRED', tone: 'neutral' as SemanticTone }
+    : rec.urgency
+      ? (URGENCY_CFG[rec.urgency] ?? null)
+      : null;
   const weatherRisk = weather ? classifyWeatherRisk(weather.riskScore) : null;
   const freshness = formatRelativeFreshness(rec.createdAt);
   const showRecoveryShortcut =
-    rec.urgency === 'high' || rec.kind === 'alternative_flight' || rec.kind === 'weather_advisory';
+    !isArchivedOrExpired &&
+    (rec.urgency === 'high' || rec.kind === 'alternative_flight' || rec.kind === 'weather_advisory');
 
   async function handleToggleSave() {
     if (!rec || !trip) return;
@@ -202,7 +216,7 @@ export default function RecommendationDetailsScreen() {
     : [];
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       {alertModal}
 
       <ScreenHeader
@@ -437,7 +451,7 @@ export default function RecommendationDetailsScreen() {
             }}
             className="border border-tics-purple/35 bg-tics-purple/20 py-4 px-5 rounded-full flex-row items-center justify-center gap-2 active:opacity-80"
           >
-            <Ionicons name="sparkles-outline" size={18} color="#C4B5FD" />
+            <Ionicons name="chatbubble-ellipses-outline" size={18} color="#C4B5FD" />
             <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-purple-200 text-[13px]">
               Ask AI for help with this
             </SafeText>

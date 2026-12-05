@@ -246,7 +246,22 @@ export function operatorOffersService(op: OperatorDoc, serviceKey: string): bool
 
   // Strict matching whenever an operator has declared their services:
   // only operators who offer the requested service match.
+  // An operator who declares 'full_package' ("Complete Travel Package")
+  // inherently covers standard core travel services as well.
   if (explicit.length > 0) {
+    const corePackageServices = new Set([
+      'transport',
+      'accommodation',
+      'tour_guide',
+      'activities',
+      'airport_transfer',
+    ]);
+    if (
+      corePackageServices.has(key) &&
+      explicit.some((sv) => sv === 'full_package' || sv === 'complete travel package')
+    ) {
+      return true;
+    }
     return explicit.some(
       (sv) =>
         sv === key ||
@@ -462,26 +477,65 @@ function resolveOperatorStartingPrice(op: OperatorDoc, trip: TripDescription): n
   return typeof op.priceFrom === 'number' && op.priceFrom > 0 ? op.priceFrom : null;
 }
 
+function computeTripDays(trip: TripDescription): number {
+  if (!trip.departureDate || !trip.returnDate) return 1;
+  const start = Date.parse(trip.departureDate);
+  const end = Date.parse(trip.returnDate);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 1;
+  return Math.max(1, Math.min(60, Math.round((end - start) / 86_400_000)));
+}
+
 function scoreBudget(op: OperatorDoc, trip: TripDescription): Factor {
   const priceFrom = resolveOperatorStartingPrice(op, trip);
-  const currency = op.priceCurrency || trip.currency || 'USD';
+  const opCurrency = (op.priceCurrency || 'USD').trim().toUpperCase();
+  const tripCurrency = (trip.currency || 'USD').trim().toUpperCase();
   const hasBudget = trip.budgetMin !== null || trip.budgetMax !== null;
 
   if (priceFrom == null || !hasBudget) {
     return {
       value: NEUTRAL,
       known: false,
-      reason: priceFrom != null ? `Rates from ${currency} ${priceFrom}/day` : undefined,
+      reason: priceFrom != null ? `Rates from ${opCurrency} ${priceFrom}/day` : undefined,
       caveat: hasBudget ? 'Operator has not published pricing.' : undefined,
     };
   }
-  if (trip.budgetMax !== null && priceFrom > trip.budgetMax) {
-    return { value: 0.15, known: true, caveat: `Rates from ${currency} ${priceFrom} exceed your max budget.` };
+
+  // Never compare raw numbers across mismatched currencies (e.g. USD vs UGX).
+  if (opCurrency !== tripCurrency) {
+    return {
+      value: NEUTRAL,
+      known: false,
+      reason: `Rates from ${opCurrency} ${priceFrom}/day`,
+      caveat: `Operator prices in ${opCurrency}; compare against your ${tripCurrency} budget.`,
+    };
   }
-  if (trip.budgetMin !== null && priceFrom < trip.budgetMin) {
-    return { value: 0.75, known: true, reason: `Budget-friendly (from ${currency} ${priceFrom}/day)` };
+
+  const days = computeTripDays(trip);
+  const comparablePrice = days > 1 ? Math.round(priceFrom * days) : priceFrom;
+  const rateLabel =
+    days > 1
+      ? `${opCurrency} ${priceFrom}/day (~${opCurrency} ${comparablePrice} for ${days}d)`
+      : `${opCurrency} ${priceFrom}/day`;
+
+  if (trip.budgetMax !== null && comparablePrice > trip.budgetMax) {
+    return {
+      value: 0.15,
+      known: true,
+      caveat: `Est. rates (${rateLabel}) exceed your max budget.`,
+    };
   }
-  return { value: 1, known: true, reason: `Pricing fits your budget (from ${currency} ${priceFrom}/day)` };
+  if (trip.budgetMin !== null && comparablePrice < trip.budgetMin) {
+    return {
+      value: 0.75,
+      known: true,
+      reason: `Budget-friendly (from ${rateLabel})`,
+    };
+  }
+  return {
+    value: 1,
+    known: true,
+    reason: `Pricing fits your budget (from ${rateLabel})`,
+  };
 }
 
 /* ── Factor 6 — responsiveness & reliability (0.05) ────────────────────────── */
@@ -558,12 +612,26 @@ export function rankOperators(
     undefined;
   const requestedServices = trip.services.filter((s) => s !== 'other');
 
-  const eligible = filterOperatorsByCriteria(operators, {
+  // Filter strictly by operating country when known, and include operators who
+  // offer at least one requested service (full matches naturally score highest
+  // as 'strong', while partial matches remain visible as 'possible'/'alternative'
+  // instead of returning an empty screen).
+  const inCountryWithAnyService = filterOperatorsByCriteria(operators, {
     country: targetCountry,
     countryCode: trip.destination.countryCode,
     services: requestedServices,
-    serviceMatchMode: 'all',
+    serviceMatchMode: 'any',
   });
+
+  // If no in-country operator explicitly matches the services yet, still surface
+  // in-country operators ranked honestly with service caveats.
+  const eligible =
+    inCountryWithAnyService.length > 0
+      ? inCountryWithAnyService
+      : filterOperatorsByCriteria(operators, {
+          country: targetCountry,
+          countryCode: trip.destination.countryCode,
+        });
 
   const ranked = eligible
     .map((op) => {

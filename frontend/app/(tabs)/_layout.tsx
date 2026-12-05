@@ -17,6 +17,7 @@ export default function TabsLayout() {
       tabBar={() => <PersistentTabBar />}
       screenOptions={{
         headerShown: false,
+        sceneStyle: { backgroundColor: 'transparent' },
         // Frequency of Use: instant 0ms tab switching with zero decorative lag
         animation: "none",
       }}

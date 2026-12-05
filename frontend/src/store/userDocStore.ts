@@ -3,16 +3,34 @@ import { doc, onSnapshot, type Unsubscribe } from 'firebase/firestore';
 
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 
+export type DriverProfileSummary = {
+  driverDocId?: string;
+  operatorId?: string | null;
+  operatorName?: string | null;
+  name?: string;
+  phone?: string;
+  vehicle?: string;
+  plateNumber?: string;
+  licenseNumber?: string | null;
+  online?: boolean;
+  updatedAt?: string;
+};
+
 export type UserDoc = {
   uid: string;
   email?: string;
   name?: string | null;
   phone?: string | null;
   photoURL?: string | null;
+  isDriver?: boolean;
+  activeMode?: 'traveler' | 'driver';
+  driverProfile?: DriverProfileSummary | null;
   notificationPreferences?: {
     tripUpdates?: boolean;
     disruptionAlerts?: boolean;
     emailDigest?: boolean;
+    lockScreenBanner?: boolean;
+    homeWidgetSync?: boolean;
   };
   travel_behavior?: {
     rating?: number;

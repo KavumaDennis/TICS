@@ -13,7 +13,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Pressable, Text, View } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -69,7 +70,11 @@ export default function OperatorSelectScreen() {
   }>();
   const uid = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
-  const trip = useTripStore((s) => (tripId ? s.trips.find((t) => t.id === tripId) : s.trips[0]));
+  const trip = useTripStore((s) => {
+    if (tripId) return s.trips.find((t) => t.id === tripId);
+    const activeStatuses = new Set(['active', 'airborne', 'boarding', 'arriving', 'upcoming', 'delayed']);
+    return s.trips.find((t) => activeStatuses.has(String(t.status || '').toLowerCase()));
+  });
   const setSelectedOperator = useTripRequestStore((s) => s.setSelectedOperator);
 
   const initialService: TripServiceKey | 'all' =
@@ -154,22 +159,25 @@ export default function OperatorSelectScreen() {
       return;
     }
 
+    const operatorDisplayName = selectedOp.lodgeName || selectedOp.name || 'Operator';
+    const operatorPhone = selectedOp.phone || selectedOp.contactPhone || undefined;
+
     setConfirming(true);
     try {
       await selectOperator(
         uid,
         selectedOp.id,
-        selectedOp.name,
-        selectedOp.phone,
+        operatorDisplayName,
+        operatorPhone,
         selectedOp.logoUrl,
         tripId,
         user?.name || user?.email || undefined,
       );
-      await notifyOperatorAccepted(uid, selectedOp.name, tripId);
+      await notifyOperatorAccepted(uid, operatorDisplayName, tripId);
       // Let the traveler either return to Last Mile pickup or describe a full trip request
-      Alert.alert(
+      showAppAlert(
         'Operator Selected',
-        `${selectedOp.name} is now linked to your trip.`,
+        `${operatorDisplayName} is now linked to your trip.`,
         [
           { text: 'Back to Last Mile', onPress: () => router.back() },
           {
@@ -180,14 +188,14 @@ export default function OperatorSelectScreen() {
         ],
       );
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Failed to select operator');
+      showAppAlert('Error', e?.message || 'Failed to select operator');
     } finally {
       setConfirming(false);
     }
   };
 
   return (
-    <View className="flex-1 p-1" style={{ backgroundColor: '#0a0b1e' }}>
+    <View className="flex-1 p-1" style={{ backgroundColor: 'transparent' }}>
       {/* Header */}
       <View className='p-2 mb-4 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full'>
         <Pressable

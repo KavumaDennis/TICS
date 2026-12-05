@@ -7,9 +7,38 @@ import { create } from 'zustand';
 import { doc, onSnapshot, type Unsubscribe } from 'firebase/firestore';
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 
+export type WeatherForecastSlot = {
+  dtTxt: string;
+  tempC: number;
+  description: string;
+  rainProb: number;
+};
+
+export type ArrivalDayForecast = {
+  date: string;
+  tempMaxC: number;
+  tempMinC: number;
+  rainProb: number;
+  description: string;
+  weatherMain: string;
+};
+
+export type AirportMetarSummary = {
+  icao: string;
+  observedAt: string | null;
+  flightCategory: string | null;
+  tempC: number | null;
+  windKph: number | null;
+  windGustKph: number | null;
+  visibilityStatuteMiles: number | null;
+  rawOb: string | null;
+  advisory: string | null;
+};
+
 export type WeatherSummary = {
   tripId: string;
-  /** Resolved city name from OpenWeather */
+  provider?: 'openweather' | 'open-meteo' | null;
+  /** Resolved city name from OpenWeather / Open-Meteo */
   label: string;
   tempC: number | null;
   feelsLikeC: number | null;
@@ -19,8 +48,13 @@ export type WeatherSummary = {
   windKph: number | null;
   /** Computed 0–10 risk score */
   riskScore: number;
+  riskSeverity?: 'low' | 'moderate' | 'high' | 'critical' | null;
   /** Human-readable summary generated server-side */
   riskSummary: string | null;
+  observedAt?: string | null;
+  forecast?: WeatherForecastSlot[];
+  arrivalDayForecast?: ArrivalDayForecast | null;
+  metar?: AirportMetarSummary | null;
   updatedAt?: any;
 };
 
@@ -62,8 +96,26 @@ function parseWeather(tripId: string, data: any): WeatherSummary {
   const riskSummary: string | null =
     typeof data?.riskSummary === 'string' ? data.riskSummary : null;
 
+  const riskSeverity =
+    typeof data?.riskSeverity === 'string'
+      ? (data.riskSeverity as WeatherSummary['riskSeverity'])
+      : null;
+
+  const observedAt: string | null =
+    typeof current?.observedAt === 'string' ? current.observedAt : null;
+
+  const forecast: WeatherForecastSlot[] = Array.isArray(data?.forecast)
+    ? data.forecast.map((slot: any) => ({
+        dtTxt: String(slot?.dtTxt ?? ''),
+        tempC: Number(slot?.tempC ?? 0),
+        description: String(slot?.description ?? ''),
+        rainProb: typeof slot?.rainProb === 'number' ? slot.rainProb : 0,
+      }))
+    : [];
+
   return {
     tripId,
+    provider: data?.provider === 'open-meteo' ? 'open-meteo' : data?.provider === 'openweather' ? 'openweather' : null,
     label: typeof locLabel === 'string' && locLabel.trim() ? locLabel.trim() : 'Destination',
     tempC,
     feelsLikeC,
@@ -72,7 +124,12 @@ function parseWeather(tripId: string, data: any): WeatherSummary {
     weatherMain,
     windKph,
     riskScore,
+    riskSeverity,
     riskSummary,
+    observedAt,
+    forecast,
+    arrivalDayForecast: data?.arrivalDayForecast ?? null,
+    metar: data?.metar ?? null,
     updatedAt: data?.updatedAt,
   };
 }

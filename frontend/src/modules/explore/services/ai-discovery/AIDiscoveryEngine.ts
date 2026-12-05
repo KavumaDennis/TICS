@@ -31,6 +31,7 @@ import { DiscoveryCandidateService } from './DiscoveryCandidateService';
 import { DiscoveryPersonalizationService } from './DiscoveryPersonalizationService';
 import { DiscoveryRankingService } from './DiscoveryRankingService';
 import { DiscoveryCacheService } from './DiscoveryCacheService';
+import { OperatorAvailabilityService } from './OperatorAvailabilityService';
 import type {
   DiscoveryFeed,
   DiscoveryOptions,
@@ -58,58 +59,60 @@ const SECTION_CONFIG: Record<DiscoverySectionType, { title: string; subtitle: st
 
 /* ── Gemini Prompt Builder ──────────────────────────────────────────────────── */
 
-// The assistantChat callable enforces a 2000-char message limit.
-// We must keep the prompt well under that. We'll cap candidates at 12
-// and keep each candidate line compact.
-const MAX_PROMPT_CANDIDATES = 12;
-const MAX_PROMPT_CHARS = 1800;
+// Dedicated `exploreDiscoverAI` callable allows up to 16,000 chars for userPrompt.
+// Keep candidate list generous while never truncating the trailing JSON output schema.
+const MAX_PROMPT_CANDIDATES = 24;
+const MAX_PROMPT_CHARS = 12_000;
 
 function buildGeminiPrompt(
   context: DiscoveryUserContext,
   candidates: DiscoveryCandidate[]
 ): string {
-  const parts: string[] = [];
+  const headerParts: string[] = [];
 
-  parts.push(`You are TICS AI Discovery. Rank these VERIFIED travel experiences for this user. ONLY use candidates below. Never invent places.`);
+  headerParts.push(`You are TICS AI Discovery. Rank these VERIFIED travel experiences for this user. ONLY use candidates below. Never invent places.`);
+  headerParts.push('');
+  headerParts.push('RULES:');
+  headerParts.push('1. Assign each to sections: for_you, near_you, this_weekend, hidden_gems, trending, because_you_like, perfect_for_your_trip, explore_something_new.');
+  headerParts.push('2. Provide reason, relevanceScore (0-100), confidence (0-100).');
+  headerParts.push('3. Return ONLY valid JSON. No markdown.');
+  headerParts.push('');
+  headerParts.push('USER CONTEXT:');
+  if (context.name) headerParts.push(`- Name: ${context.name}`);
+  if (context.currentCity) headerParts.push(`- City: ${context.currentCity}`);
+  if (context.currentCountry) headerParts.push(`- Country: ${context.currentCountry}`);
+  if (context.interests?.length) headerParts.push(`- Interests: ${context.interests.slice(0, 5).join(', ')}`);
+  if (context.travelPreferences?.length) headerParts.push(`- Prefs: ${context.travelPreferences.slice(0, 5).join(', ')}`);
+  if (context.preferredTravelStyles?.length) headerParts.push(`- Styles: ${context.preferredTravelStyles.slice(0, 5).join(', ')}`);
+  if (context.savedPlaces?.length) headerParts.push(`- Saved: ${context.savedPlaces.slice(0, 5).join(', ')}`);
+  if (context.previousTrips?.length) headerParts.push(`- Visited: ${context.previousTrips.slice(0, 5).join(', ')}`);
+  if (context.activeTrip?.destination) headerParts.push(`- Active trip: ${context.activeTrip.destination}`);
+  if (context.upcomingTrip?.to) headerParts.push(`- Upcoming: ${context.upcomingTrip.to}`);
+  if (context.searchHistory?.length) headerParts.push(`- Searches: ${context.searchHistory.slice(0, 5).join(', ')}`);
+  if (context.currentSeason) headerParts.push(`- Season: ${context.currentSeason}`);
+  if (context.weather?.weatherMain) headerParts.push(`- Weather: ${context.weather.weatherMain} (${context.weather.tempC || '?'}°C)`);
+  if (context.tripStage) headerParts.push(`- Trip stage: ${context.tripStage}`);
+  headerParts.push(`- Preference: ${context.localVsRegionalVsInternational || 'mixed'}`);
+  headerParts.push('');
+  headerParts.push('CANDIDATES:');
 
-  parts.push('');
-  parts.push('RULES:');
-  parts.push('1. Assign each to sections: for_you, near_you, this_weekend, hidden_gems, trending, because_you_like, perfect_for_your_trip, explore_something_new.');
-  parts.push('2. Provide reason, relevanceScore (0-100), confidence (0-100).');
-  parts.push('3. Return ONLY valid JSON. No markdown.');
+  const footer =
+    `\nOUTPUT (valid JSON only):\n` +
+    `{"recommendations":[{"candidateId":"id","title":"exact title","type":"type","category":"category","reason":"1-2 sentence reason","bestTimeToVisit":"best time","bestFor":["weekend"],"relevanceScore":85,"confidence":90,"weatherSuitability":"any","tripTypeSuitability":["local"],"noveltyScore":60}],"sectionAssignments":{"for_you":["id1"],"near_you":["id2"],"this_weekend":["id3"],"hidden_gems":["id4"],"trending":["id5"],"because_you_like":["id6"],"perfect_for_your_trip":["id7"],"explore_something_new":["id8"]}}`;
 
-  parts.push('');
-  parts.push('USER CONTEXT:');
-  if (context.name) parts.push(`- Name: ${context.name}`);
-  if (context.currentCity) parts.push(`- City: ${context.currentCity}`);
-  if (context.currentCountry) parts.push(`- Country: ${context.currentCountry}`);
-  if (context.interests?.length) parts.push(`- Interests: ${context.interests.slice(0, 3).join(', ')}`);
-  if (context.travelPreferences?.length) parts.push(`- Prefs: ${context.travelPreferences.slice(0, 3).join(', ')}`);
-  if (context.preferredTravelStyles?.length) parts.push(`- Styles: ${context.preferredTravelStyles.slice(0, 3).join(', ')}`);
-  if (context.savedPlaces?.length) parts.push(`- Saved: ${context.savedPlaces.slice(0, 3).join(', ')}`);
-  if (context.previousTrips?.length) parts.push(`- Visited: ${context.previousTrips.slice(0, 3).join(', ')}`);
-  if (context.activeTrip?.destination) parts.push(`- Active trip: ${context.activeTrip.destination}`);
-  if (context.upcomingTrip?.to) parts.push(`- Upcoming: ${context.upcomingTrip.to}`);
-  if (context.searchHistory?.length) parts.push(`- Searches: ${context.searchHistory.slice(0, 3).join(', ')}`);
-  if (context.currentSeason) parts.push(`- Season: ${context.currentSeason}`);
-  if (context.weather?.weatherMain) parts.push(`- Weather: ${context.weather.weatherMain} (${context.weather.tempC || '?'}°C)`);
-  if (context.tripStage) parts.push(`- Trip stage: ${context.tripStage}`);
-  parts.push(`- Preference: ${context.localVsRegionalVsInternational || 'mixed'}`);
+  const headerStr = headerParts.join('\n');
+  const candidateLines: string[] = [];
+  let currentLength = headerStr.length + footer.length + 2;
 
-  parts.push('');
-  parts.push('CANDIDATES:');
   for (const candidate of candidates.slice(0, MAX_PROMPT_CANDIDATES)) {
     const distance = candidate.distanceKm !== undefined ? `${candidate.distanceKm.toFixed(1)}km` : '?';
-    parts.push(`- ${candidate.id}|${candidate.title}|${candidate.type}|${candidate.category}|${distance}|${candidate.rating || 'N/A'}`);
+    const line = `- ${candidate.id}|${candidate.title}|${candidate.type}|${candidate.category}|${distance}|${candidate.rating || 'N/A'}`;
+    if (currentLength + line.length + 1 > MAX_PROMPT_CHARS) break;
+    candidateLines.push(line);
+    currentLength += line.length + 1;
   }
 
-  parts.push('');
-  parts.push('OUTPUT (valid JSON only):');
-  parts.push(`{"recommendations":[{"candidateId":"id","title":"exact title","type":"type","category":"category","reason":"1-2 sentence reason","bestTimeToVisit":"best time","bestFor":["weekend"],"relevanceScore":85,"confidence":90,"weatherSuitability":"any","tripTypeSuitability":["local"],"noveltyScore":60}],"sectionAssignments":{"for_you":["id1"],"near_you":["id2"],"this_weekend":["id3"],"hidden_gems":["id4"],"trending":["id5"],"because_you_like":["id6"],"perfect_for_your_trip":["id7"],"explore_something_new":["id8"]}}`);
-
-  const fullPrompt = parts.join('\n');
-  // Hard safety: truncate to stay under the 2000-char callable limit
-  return fullPrompt.length > MAX_PROMPT_CHARS ? fullPrompt.substring(0, MAX_PROMPT_CHARS) : fullPrompt;
+  return `${headerStr}\n${candidateLines.join('\n')}${footer}`;
 }
 
 /* ── Gemini Response Parser ─────────────────────────────────────────────────── */
@@ -163,11 +166,23 @@ export const AIDiscoveryEngine = {
         location: options.location,
       });
 
-      // ── 2. Gather candidate data from providers ──────────────────────────
-      const { candidates, providersUsed, errors } = await DiscoveryCandidateService.gatherCandidates({
-        location: options.location,
-        userId: options.userId,
-      });
+      // ── 2. Gather candidate data + warm verified operator index in parallel
+      const [{ candidates, providersUsed, errors }] = await Promise.all([
+        DiscoveryCandidateService.gatherCandidates({
+          location: options.location,
+          userId: options.userId,
+        }),
+        OperatorAvailabilityService.warmIndex(),
+      ]);
+
+      // Attach verified operator counts to candidates
+      for (const candidate of candidates) {
+        const opCount = OperatorAvailabilityService.countForPlace(
+          candidate.title,
+          candidate.destination?.country,
+        );
+        if (opCount > 0) candidate.verifiedOperatorCount = opCount;
+      }
 
       // ── 3. Load personalization preferences ──────────────────────────────
       const preferences = await DiscoveryPersonalizationService.getPreferences(options.userId);
@@ -192,6 +207,46 @@ export const AIDiscoveryEngine = {
               userPrompt: prompt,
               maxOutputTokens: 1400,
               temperature: 0.4,
+              responseSchema: {
+                type: 'OBJECT',
+                properties: {
+                  recommendations: {
+                    type: 'ARRAY',
+                    items: {
+                      type: 'OBJECT',
+                      properties: {
+                        candidateId: { type: 'STRING' },
+                        title: { type: 'STRING' },
+                        type: { type: 'STRING' },
+                        category: { type: 'STRING' },
+                        reason: { type: 'STRING' },
+                        bestTimeToVisit: { type: 'STRING' },
+                        bestFor: { type: 'ARRAY', items: { type: 'STRING' } },
+                        relevanceScore: { type: 'NUMBER' },
+                        confidence: { type: 'NUMBER' },
+                        weatherSuitability: { type: 'STRING' },
+                        tripTypeSuitability: { type: 'ARRAY', items: { type: 'STRING' } },
+                        noveltyScore: { type: 'NUMBER' },
+                      },
+                      required: ['candidateId', 'reason', 'relevanceScore'],
+                    },
+                  },
+                  sectionAssignments: {
+                    type: 'OBJECT',
+                    properties: {
+                      for_you: { type: 'ARRAY', items: { type: 'STRING' } },
+                      near_you: { type: 'ARRAY', items: { type: 'STRING' } },
+                      this_weekend: { type: 'ARRAY', items: { type: 'STRING' } },
+                      hidden_gems: { type: 'ARRAY', items: { type: 'STRING' } },
+                      trending: { type: 'ARRAY', items: { type: 'STRING' } },
+                      because_you_like: { type: 'ARRAY', items: { type: 'STRING' } },
+                      perfect_for_your_trip: { type: 'ARRAY', items: { type: 'STRING' } },
+                      explore_something_new: { type: 'ARRAY', items: { type: 'STRING' } },
+                    },
+                  },
+                },
+                required: ['recommendations'],
+              },
             }),
             PROVIDER_TIMEOUTS.GEMINI + 5000,
             'gemini_discovery'
@@ -216,38 +271,57 @@ export const AIDiscoveryEngine = {
         finalRecommendations = this.applyGeminiReasoning(ranked, geminiResult);
       }
 
-      // ── 8. Assign to sections ────────────────────────────────────────────
-      const sectionMap = DiscoveryRankingService.assignToSections(finalRecommendations, context);
+      // ── 8. Assign to sections (honoring valid Gemini sectionAssignments first,
+      //       then filling remaining sections deterministically) ───────────────
+      const ruleSectionMap = DiscoveryRankingService.assignToSections(finalRecommendations, context);
+      const sectionMap: Record<string, AIRecommendation[]> = {};
+      const recById = new Map(finalRecommendations.map((r) => [r.id, r]));
+      const assignedByGemini = new Set<string>();
+
+      if (geminiResult?.sectionAssignments) {
+        for (const [secKey, ids] of Object.entries(geminiResult.sectionAssignments)) {
+          if (!SECTION_CONFIG[secKey as DiscoverySectionType] || !Array.isArray(ids)) continue;
+          const validRecs: AIRecommendation[] = [];
+          for (const id of ids) {
+            const rec = recById.get(id);
+            if (rec && !assignedByGemini.has(id)) {
+              validRecs.push(rec);
+              assignedByGemini.add(id);
+            }
+          }
+          if (validRecs.length > 0) {
+            sectionMap[secKey] = validRecs;
+          }
+        }
+      }
+
+      // Merge deterministic sections for any remaining candidates/sections
+      for (const [secKey, recs] of Object.entries(ruleSectionMap)) {
+        const existing = sectionMap[secKey] ?? [];
+        const existingIds = new Set(existing.map((r) => r.id));
+        const additions = recs.filter((r) => !assignedByGemini.has(r.id) && !existingIds.has(r.id));
+        const merged = [...existing, ...additions].slice(0, 8);
+        if (merged.length > 0) {
+          sectionMap[secKey] = merged;
+        }
+      }
 
       // ── 9. Build section objects ──────────────────────────────────────────
+      const candidateById = new Map(candidates.map((c) => [c.id, c]));
       const sections: DiscoverySection[] = [];
       for (const [type, recommendations] of Object.entries(sectionMap)) {
         const sectionType = type as DiscoverySectionType;
         const config = SECTION_CONFIG[sectionType];
         if (!config || recommendations.length === 0) continue;
 
-        // Add personalized reasons
+        // Ensure every recommendation has a personalized reason (preserving Gemini's if present)
         const withReasons = recommendations.map((rec) => {
-          const geminiRec = geminiResult?.recommendations?.find((r) => r.candidateId === rec.id);
-          const reason = geminiRec?.reason ||
-            DiscoveryPersonalizationService.generateReason(
-              candidates.find((c) => c.id === rec.id) as DiscoveryCandidate,
-              context,
-              preferences,
-              rec.relevanceScore
-            );
-          return {
-            ...rec,
-            reason,
-            isAIReasoned: Boolean(geminiRec?.reason),
-            bestTimeToVisit: geminiRec?.bestTimeToVisit || rec.bestTimeToVisit,
-            bestFor: geminiRec?.bestFor || rec.bestFor,
-            relevanceScore: geminiRec?.relevanceScore || rec.relevanceScore,
-            confidence: geminiRec?.confidence || rec.confidence,
-            weatherSuitability: geminiRec?.weatherSuitability || rec.weatherSuitability,
-            tripTypeSuitability: geminiRec?.tripTypeSuitability || rec.tripTypeSuitability,
-            noveltyScore: geminiRec?.noveltyScore || rec.noveltyScore,
-          };
+          if (rec.isAIReasoned && rec.reason) return rec;
+          const candidate = candidateById.get(rec.id);
+          const reason = candidate
+            ? DiscoveryPersonalizationService.generateReason(candidate, context, preferences, rec.relevanceScore)
+            : rec.reason || 'Recommended for your travel profile';
+          return { ...rec, reason };
         });
 
         sections.push({

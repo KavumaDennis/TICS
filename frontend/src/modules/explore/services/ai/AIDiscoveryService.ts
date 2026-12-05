@@ -28,6 +28,8 @@ import { FallbackEngine } from './FallbackEngine';
 import { AIDiscoveryCache } from './AIDiscoveryCache';
 import { ConversationManager } from './ConversationManager';
 import { FirestoreExploreRepository } from '../firestore/FirestoreExploreRepository';
+import { DiscoveryCandidateService } from '../ai-discovery/DiscoveryCandidateService';
+import { OperatorAvailabilityService } from '../ai-discovery/OperatorAvailabilityService';
 
 /* ── Constants ──────────────────────────────────────────────────────────────── */
 
@@ -63,36 +65,46 @@ export const AIDiscoveryService = {
     abortController = new AbortController();
 
     try {
-      // 1. Check cache first
-      if (options.useCache !== false) {
-        const cached = await AIDiscoveryCache.get(prompt, options.userId);
-        if (cached) {
-          console.log('[AIDiscoveryService] Cache hit for prompt:', prompt.substring(0, 50));
-          return { ...cached, source: 'cache' };
-        }
-      }
+      // 1. Reuse existing conversationId for follow-ups or generate a new one
+      const hasExistingConv = Boolean(options.conversationId && ConversationManager.get(options.conversationId));
+      const conversationId = hasExistingConv
+        ? options.conversationId!
+        : ConversationManager.generateConversationId(options.userId);
 
-      // 2. Generate conversation ID
-      const conversationId = ConversationManager.generateConversationId(options.userId);
-
-      // 3. Add user message to conversation
-      ConversationManager.addUserMessage(conversationId, prompt);
-
-      // 4. Detect if this is a follow-up question
-      const isFollowUp = IntentDetector.isFollowUp(prompt);
+      // 2. Detect if this is a follow-up question BEFORE mutating conversation history
+      const isFollowUp = hasExistingConv && (Boolean(options.isFollowUp) || IntentDetector.isFollowUp(prompt));
       const conversationHistory = isFollowUp
         ? ConversationManager.getConversationHistory(conversationId)
         : '';
 
+      // 3. Check cache first (skip cache for contextual follow-up turns)
+      if (options.useCache !== false && !isFollowUp) {
+        const cached = await AIDiscoveryCache.get(prompt, options.userId);
+        if (cached) {
+          console.log('[AIDiscoveryService] Cache hit for prompt:', prompt.substring(0, 50));
+          return { ...cached, conversationId, source: 'cache' };
+        }
+      }
+
+      // 4. Record user message in conversation
+      ConversationManager.addUserMessage(conversationId, prompt);
+
       // 5. Detect intent
       const intent = IntentDetector.detectIntent(prompt);
-      const intentConfidence = IntentDetector.detectIntentsWithConfidence(prompt);
 
       // 6. Extract entities
       const entities = EntityExtractor.extract(prompt);
 
-      // 7. Load destinations from Firestore
-      const destinations = await this.loadDestinations();
+      // 7. Load unified candidate pool (Firestore destinations + events + cached nearby places + verified operator counts)
+      const allDestinations = await this.loadDestinations(options.location ?? userContext?.currentLocation, options.userId);
+      const destinations = this.selectRelevantDestinations(
+        allDestinations,
+        prompt,
+        intent,
+        entities,
+        userContext,
+        isFollowUp ? ConversationManager.getLastRecommendations(conversationId) : undefined,
+      );
 
       // 8. Build user context for personalization
       const aiUserContext: AIUserContext | undefined = userContext;
@@ -111,6 +123,11 @@ export const AIDiscoveryService = {
           abortController.signal
         );
 
+        // If Gemini returned 0 grounded matches, fall back to deterministic ranking
+        if (!response.recommendations.length && destinations.length > 0) {
+          throw new Error('EMPTY_GROUNDED_RESULTS');
+        }
+
         // Update conversation context
         ConversationManager.updateContext(conversationId, intent, entities);
         ConversationManager.addAssistantMessage(
@@ -119,8 +136,10 @@ export const AIDiscoveryService = {
           response.recommendations
         );
 
-        // Cache the response
-        await AIDiscoveryCache.set(prompt, response, options.userId);
+        // Cache non-follow-up responses
+        if (!isFollowUp) {
+          await AIDiscoveryCache.set(prompt, response, options.userId);
+        }
 
         return response;
       } catch (geminiError) {
@@ -159,6 +178,77 @@ export const AIDiscoveryService = {
   },
 
   /**
+   * Pre-rank Firestore destinations by prompt keywords, detected intent,
+   * extracted entities (location, country, style, budget), and prior turn
+   * recommendations so Gemini receives the 30 most relevant candidates
+   * instead of an arbitrary Firestore slice.
+   */
+  selectRelevantDestinations(
+    destinations: any[],
+    prompt: string,
+    intent: TravelIntent,
+    entities: ExtractedEntities,
+    userContext?: AIUserContext,
+    priorRecommendations?: Array<{ destination?: { name?: string } }>,
+  ): any[] {
+    if (destinations.length <= 30) return destinations;
+
+    const lowerPrompt = prompt.toLowerCase();
+    const tokens = lowerPrompt
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 3);
+    const priorNames = new Set(
+      (priorRecommendations ?? [])
+        .map((r) => r.destination?.name?.toLowerCase())
+        .filter(Boolean) as string[],
+    );
+    const targetLoc = (entities.destination || entities.currentLocation || '').toLowerCase();
+    const targetStyle = (entities.travelStyle || '').toLowerCase();
+
+    const scored = destinations.map((d) => {
+      let score = 0;
+      const name = String(d.name ?? '').toLowerCase();
+      const country = String(d.country ?? '').toLowerCase();
+      const desc = String(d.description ?? '').toLowerCase();
+      const cats = (d.categories || d.travelCategories || []).map((c: string) => String(c).toLowerCase());
+
+      // Keep prior recommendations in context for follow-up questions
+      if (priorNames.has(name)) score += 60;
+
+      // Direct mention of destination or country in prompt or extracted entities
+      if (targetLoc && (name.includes(targetLoc) || country.includes(targetLoc))) score += 50;
+      if (name.length >= 3 && lowerPrompt.includes(name)) score += 45;
+      if (country.length >= 3 && lowerPrompt.includes(country)) score += 35;
+
+      // Travel style & category alignment
+      if (targetStyle && (cats.some((c: string) => c.includes(targetStyle)) || desc.includes(targetStyle))) {
+        score += 20;
+      }
+
+      // Prompt token overlap
+      for (const tok of tokens) {
+        if (name.includes(tok) || country.includes(tok)) score += 12;
+        else if (cats.some((c: string) => c.includes(tok))) score += 10;
+        else if (desc.includes(tok)) score += 4;
+      }
+
+      // Intent boost via FallbackEngine helper
+      score += FallbackEngine.scoreByIntent(d, intent, []);
+      if (entities.budget) score += FallbackEngine.scoreByBudget(d, entities, []);
+      if (entities.season) score += FallbackEngine.scoreBySeason(d, entities, []);
+      if (userContext) score += FallbackEngine.scoreByUserPreferences(d, userContext, []);
+
+      // Quality tie-breaker
+      score += ((d.rating || 0) / 5) * 8 + ((d.popularity || 0) / 100) * 4;
+
+      return { d, score };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 30).map((s) => s.d);
+  },
+
+  /**
    * Generate recommendations using Gemini AI.
    */
   async generateWithGemini(
@@ -172,8 +262,9 @@ export const AIDiscoveryService = {
     conversationId: string,
     signal: AbortSignal
   ): Promise<AIDiscoveryResponse> {
-    // Build the complete prompt
-    const fullPrompt = PromptBuilder.buildCompletePrompt({
+    // Build dedicated system + user prompts (avoids duplicating system prompt inside userPrompt)
+    const systemPrompt = PromptBuilder.buildSystemPrompt();
+    const userPrompt = PromptBuilder.buildUserPrompt({
       prompt,
       intent,
       entities,
@@ -192,7 +283,7 @@ export const AIDiscoveryService = {
     });
 
     // Call Gemini with timeout
-    const geminiResponse = await this.callGeminiWithTimeout(fullPrompt, signal);
+    const geminiResponse = await this.callGeminiWithTimeout(userPrompt, signal, systemPrompt);
 
     // Parse into structured response
     return GeminiService.parseAIDiscovery(
@@ -210,7 +301,8 @@ export const AIDiscoveryService = {
    */
   async callGeminiWithTimeout(
     prompt: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    systemPrompt?: string
   ): Promise<any> {
     return new Promise(async (resolve, reject) => {
       const timeout = setTimeout(() => {
@@ -225,7 +317,7 @@ export const AIDiscoveryService = {
       }
 
       try {
-        const result = await GeminiService.callGemini(prompt);
+        const result = await GeminiService.callGemini(prompt, systemPrompt);
         clearTimeout(timeout);
         resolve(result);
       } catch (error) {
@@ -236,29 +328,82 @@ export const AIDiscoveryService = {
   },
 
   /**
-   * Load destinations from the cached FirestoreExploreRepository (12h TTL)
-   * instead of running an uncached full-collection scan on every AI query.
+   * Load unified candidate pool: Firestore destinations (cached 12h) merged with
+   * live events & cached nearby places from DiscoveryCandidateService, enriched
+   * with live verified TICS operator counts.
    */
-  async loadDestinations(): Promise<any[]> {
+  async loadDestinations(
+    location?: { lat: number; lng: number },
+    userId?: string,
+  ): Promise<any[]> {
     try {
-      const dataset = await FirestoreExploreRepository.load();
-      return dataset.destinations.map((d: any) => ({
-        ...d,
-        name: d.name,
-        country: d.country,
-        countryCode: d.countryCode,
-        description: d.description,
-        categories: d.categories || d.rawCategories || [],
-        bestTimeToVisit: d.bestTimeToVisit,
-        estimatedBudget: d.estimatedBudget,
-        topAttractions: d.topAttractions || [],
-        rating: d.rating || 0,
-        popularity: d.popularity || 0,
-        images: d.images || [],
-        coordinates: d.coordinates,
-      }));
+      const [dataset, candidateBundle] = await Promise.all([
+        FirestoreExploreRepository.load(),
+        DiscoveryCandidateService.gatherCandidates({ location, userId }).catch(() => ({
+          candidates: [],
+          providersUsed: [],
+          errors: [],
+        })),
+        OperatorAvailabilityService.warmIndex(),
+      ]);
+
+      const seenNames = new Set<string>();
+      const unified: any[] = [];
+
+      for (const d of dataset.destinations as any[]) {
+        const key = String(d.name ?? '').trim().toLowerCase();
+        if (!key || seenNames.has(key)) continue;
+        seenNames.add(key);
+        const opCount = OperatorAvailabilityService.countForPlace(d.name, d.country);
+        unified.push({
+          ...d,
+          name: d.name,
+          country: d.country,
+          countryCode: d.countryCode,
+          description: d.description,
+          categories: d.categories || d.rawCategories || [],
+          bestTimeToVisit: d.bestTimeToVisit,
+          estimatedBudget: d.estimatedBudget,
+          topAttractions: d.topAttractions || [],
+          rating: d.rating || 0,
+          popularity: d.popularity || 0,
+          images: d.images || [],
+          coordinates: d.coordinates,
+          candidateType: 'destination',
+          verifiedOperatorCount: opCount > 0 ? opCount : undefined,
+        });
+      }
+
+      // Merge live events & cached nearby places so queries like "events this month"
+      // or "top restaurants near me" return real grounded results.
+      for (const c of candidateBundle.candidates) {
+        if (c.type === 'destination' || c.destinationId) continue;
+        const key = String(c.title ?? '').trim().toLowerCase();
+        if (!key || seenNames.has(key)) continue;
+        seenNames.add(key);
+        const opCount = OperatorAvailabilityService.countForPlace(c.title, c.destination?.country);
+        unified.push({
+          id: c.id,
+          name: c.title,
+          country: c.destination?.country || '',
+          description: c.description || '',
+          categories: Array.from(new Set([c.category, c.type, ...(c.tags || [])].filter(Boolean))),
+          bestTimeToVisit: c.startDate ? new Date(c.startDate).toLocaleDateString() : c.bestTimeToVisit || 'Year-round',
+          estimatedBudget: c.estimatedBudget,
+          topAttractions: c.topAttractions || [],
+          rating: c.rating || 0,
+          popularity: c.popularity || 0,
+          images: c.imageUrl ? [{ url: c.imageUrl }] : [],
+          coordinates: c.coordinates,
+          candidateType: c.type,
+          eventId: c.eventId,
+          verifiedOperatorCount: opCount > 0 ? opCount : undefined,
+        });
+      }
+
+      return unified;
     } catch (err) {
-      console.warn('[AIDiscoveryService] Failed to load destinations:', err);
+      console.warn('[AIDiscoveryService] Failed to load unified destinations:', err);
       return [];
     }
   },
@@ -346,7 +491,7 @@ export const AIDiscoveryService = {
       { id: '4', text: 'Wildlife adventures', icon: 'paw-outline', category: 'Wildlife' },
       { id: '5', text: 'Family vacation ideas', icon: 'people-outline', category: 'Family' },
       { id: '6', text: 'Road trips', icon: 'car-outline', category: 'Adventure' },
-      { id: '7', text: 'Luxury escapes', icon: 'sparkles-outline', category: 'Luxury' },
+      { id: '7', text: 'Luxury escapes', icon: 'diamond-outline', category: 'Luxury' },
       { id: '8', text: 'Business travel', icon: 'briefcase-outline', category: 'Business' },
       { id: '9', text: 'Festivals this month', icon: 'calendar-outline', category: 'Festivals' },
       { id: '10', text: 'Food and culture', icon: 'restaurant-outline', category: 'Culture' },

@@ -115,9 +115,11 @@ const DEFAULT_CENTER: [number, number] = [0.3136, 32.5811];
 const ACTIVE_RIDE_STATUSES = new Set([
   'assigned',
   'en_route',
+  'driver_en_route',
   'arrived',
   'driver_arrived',
   'ride_started',
+  'in_progress',
   'near_destination',
 ]);
 const ACTIVE_TRIP_STATUSES = new Set(['boarding', 'active', 'airborne', 'arriving', 'delayed']);
@@ -235,6 +237,9 @@ export default function LiveMapPage() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterKey>('all');
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [showDrivers, setShowDrivers] = useState(true);
+  const [driversList, setDriversList] = useState<Array<{ id: string; driverUid?: string | null; name: string; vehicle?: string; plateNumber?: string; online?: boolean }>>([]);
+  const [driverLocationsMap, setDriverLocationsMap] = useState<Record<string, { lat: number; lng: number; updatedAt?: number }>>({});
   const [now, setNow] = useState(() => Date.now());
   const [zoom, setZoom] = useState(8);
   const [mapEngine, setMapEngine] = useState<'google' | 'leaflet'>(
@@ -255,6 +260,76 @@ export default function LiveMapPage() {
     const timer = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(timer);
   }, []);
+
+  /* ── Active fleet drivers & live driverLocations telemetry ── */
+  useEffect(() => {
+    if (!operator?.uid) return;
+    const db = getFirebaseFirestore();
+    const unsub = onSnapshot(
+      query(
+        collection(db, 'drivers'),
+        where('operatorId', '==', operator.uid),
+        where('active', '==', true),
+      ),
+      (snap) => {
+        setDriversList(
+          snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              driverUid: data.driverUid || null,
+              name: data.name || 'Driver',
+              vehicle: data.vehicle || '',
+              plateNumber: data.plateNumber || '',
+              online: Boolean(data.online),
+            };
+          }),
+        );
+      },
+      (err) => console.error('LiveMap drivers listener error:', err),
+    );
+    return () => unsub();
+  }, [operator?.uid]);
+
+  useEffect(() => {
+    if (!driversList.length) {
+      setDriverLocationsMap({});
+      return;
+    }
+    const db = getFirebaseFirestore();
+    const unsubs: Array<() => void> = [];
+    driversList.forEach((drv) => {
+      const locDocId = drv.driverUid || drv.id;
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'driverLocations', locDocId),
+          (snap) => {
+            if (!snap.exists()) return;
+            const d = snap.data();
+            const lat = typeof d.latitude === 'number' ? d.latitude : typeof d.lat === 'number' ? d.lat : null;
+            const lng = typeof d.longitude === 'number' ? d.longitude : typeof d.lng === 'number' ? d.lng : null;
+            if (lat == null || lng == null) return;
+            setDriverLocationsMap((prev) => ({
+              ...prev,
+              [drv.id]: { lat, lng, updatedAt: toMillis(d.updatedAt ?? d.timestamp) },
+            }));
+          },
+          () => {},
+        ),
+      );
+    });
+    return () => unsubs.forEach((u) => u());
+  }, [driversList]);
+
+  const liveDriverPins = useMemo(() => {
+    return driversList
+      .map((drv) => {
+        const loc = driverLocationsMap[drv.id];
+        if (!loc) return null;
+        return { ...drv, lat: loc.lat, lng: loc.lng, updatedAt: loc.updatedAt };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+  }, [driversList, driverLocationsMap]);
 
   /* ── Operator's active traveller relationships ── */
   useEffect(() => {
@@ -286,10 +361,11 @@ export default function LiveMapPage() {
           items.push({ id: docSnap.id, key, travelerId, tripId });
 
           // Backfill legacy random-ID travelerOperators links to canonical
-          // `${travelerId}_${operator.uid}` AT MOST ONCE so we never trigger
-          // a repeated setDoc -> onSnapshot write loop.
+          // `${travelerId}_${operator.uid}` only for admin accounts (Firestore rules
+          // forbid non-admin operators from creating travelerOperators links).
           const canonicalId = `${travelerId}_${operator.uid}`;
           if (
+            operator.role === 'admin' &&
             docSnap.id !== canonicalId &&
             !existingDocIds.has(canonicalId) &&
             !backfilledCanonicalIdsRef.current.has(canonicalId)
@@ -427,13 +503,22 @@ export default function LiveMapPage() {
     });
 
     relationships.forEach((rel) => {
+      const assignQuery =
+        operator?.role === 'admin'
+          ? query(
+              collection(db, 'assignments'),
+              where('travelerId', '==', rel.travelerId),
+              where('tripId', '==', rel.tripId),
+            )
+          : query(
+              collection(db, 'assignments'),
+              where('operatorId', '==', operator?.uid || ''),
+              where('travelerId', '==', rel.travelerId),
+              where('tripId', '==', rel.tripId),
+            );
       unsubs.push(
         onSnapshot(
-          query(
-            collection(db, 'assignments'),
-            where('travelerId', '==', rel.travelerId),
-            where('tripId', '==', rel.tripId),
-          ),
+          assignQuery,
           (snap) => {
             const docs = snap.docs.map((item) => ({ id: item.id, ...item.data() }));
             docs.sort((a: any, b: any) => {
@@ -449,7 +534,7 @@ export default function LiveMapPage() {
     });
 
     return () => unsubs.forEach((unsub) => unsub());
-  }, [relationships]);
+  }, [relationships, operator?.uid, operator?.role]);
 
   /* ── Compose live traveller view ── */
   const travelers = useMemo<TravelerLive[]>(() => {
@@ -741,6 +826,7 @@ export default function LiveMapPage() {
 
       return () => {
         cancelled = true;
+        win.gm_authFailure = prevAuthFail;
         cleanupGoogle();
         cleanupLeaflet();
       };
@@ -819,7 +905,7 @@ export default function LiveMapPage() {
 
       googleMarkersRef.current.forEach((m) => m.setMap(null));
       googleMarkersRef.current = [];
-      if (!filteredTravelers.length) return;
+      if (!filteredTravelers.length && !(showDrivers && liveDriverPins.length)) return;
 
       const pushGooglePin = (traveler: TravelerLive) => {
         if (traveler.lat == null || traveler.lng == null) return;
@@ -844,6 +930,50 @@ export default function LiveMapPage() {
         googleMarkersRef.current.push(marker);
       };
 
+      const pushGoogleDrivers = () => {
+        if (!showDrivers || !liveDriverPins.length) return;
+        liveDriverPins.forEach((drv) => {
+          const marker = new gmaps.Marker({
+            position: { lat: drv.lat, lng: drv.lng },
+            map: gMap,
+            title: `Driver: ${drv.name}${drv.vehicle ? ` (${drv.vehicle})` : ''}${drv.plateNumber ? ` · ${drv.plateNumber}` : ''}`,
+            zIndex: 750,
+            icon: {
+              path: 'M -7 -5 L 7 -5 L 9 1 L 7 5 L -7 5 L -9 1 Z',
+              scale: 1.5,
+              fillColor: '#f59e0b',
+              fillOpacity: 1,
+              strokeColor: '#0a0b1e',
+              strokeWeight: 2,
+            },
+          });
+          googleMarkersRef.current.push(marker);
+
+          // Connect active driver to assigned traveler if both have live coordinates
+          const matchedTraveler = pinnable.find(
+            (t) =>
+              t.driverName &&
+              t.driverName.toLowerCase() === drv.name.toLowerCase() &&
+              t.lat != null &&
+              t.lng != null,
+          );
+          if (matchedTraveler && matchedTraveler.lat != null && matchedTraveler.lng != null) {
+            const line = new gmaps.Polyline({
+              path: [
+                { lat: drv.lat, lng: drv.lng },
+                { lat: matchedTraveler.lat, lng: matchedTraveler.lng },
+              ],
+              geodesic: true,
+              strokeColor: '#38bdf8',
+              strokeOpacity: 0.75,
+              strokeWeight: 2.5,
+              map: gMap,
+            });
+            googleMarkersRef.current.push(line);
+          }
+        });
+      };
+
       if (showClusters) {
         const cells = new Map<string, TravelerLive[]>();
         pinnable.forEach((traveler) => {
@@ -866,7 +996,7 @@ export default function LiveMapPage() {
           const marker = new gmaps.Marker({
             position: { lat, lng },
             map: gMap,
-            title: `${bucket.length} travellers`,
+            title: `${bucket.length} travelers`,
             label: {
               text: String(bucket.length),
               color: '#f5f7fb',
@@ -888,10 +1018,12 @@ export default function LiveMapPage() {
           });
           googleMarkersRef.current.push(marker);
         });
+        pushGoogleDrivers();
         return;
       }
 
       pinnable.forEach(pushGooglePin);
+      pushGoogleDrivers();
       return;
     }
 
@@ -901,7 +1033,57 @@ export default function LiveMapPage() {
     if (!map || !layer) return;
 
     layer.clearLayers();
-    if (!filteredTravelers.length) return;
+    if (!filteredTravelers.length && !(showDrivers && liveDriverPins.length)) return;
+
+    const pushLeafletDrivers = () => {
+      if (!showDrivers || !liveDriverPins.length) return;
+      liveDriverPins.forEach((drv) => {
+        const icon = L.divIcon({
+          className: 'tics-driver-pin',
+          html: `<div style="width:26px;height:26px;background:#f59e0b;border:2.5px solid #0a0b1e;border-radius:6px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,0,0,0.5);font-weight:700;font-size:11px;color:#0a0b1e;">D</div>`,
+          iconSize: [26, 26],
+          iconAnchor: [13, 13],
+        });
+        const marker = L.marker([drv.lat, drv.lng], {
+          icon,
+          title: `Driver: ${drv.name}`,
+        });
+        const popupEl = document.createElement('div');
+        const titleEl = document.createElement('strong');
+        titleEl.textContent = `Driver · ${drv.name}`;
+        popupEl.appendChild(titleEl);
+        if (drv.vehicle || drv.plateNumber) {
+          popupEl.appendChild(document.createElement('br'));
+          popupEl.appendChild(
+            document.createTextNode([drv.vehicle, drv.plateNumber].filter(Boolean).join(' · ')),
+          );
+        }
+        marker.bindPopup(popupEl);
+        marker.addTo(layer);
+
+        const matchedTraveler = pinnable.find(
+          (t) =>
+            t.driverName &&
+            t.driverName.toLowerCase() === drv.name.toLowerCase() &&
+            t.lat != null &&
+            t.lng != null,
+        );
+        if (matchedTraveler && matchedTraveler.lat != null && matchedTraveler.lng != null) {
+          L.polyline(
+            [
+              [drv.lat, drv.lng],
+              [matchedTraveler.lat, matchedTraveler.lng],
+            ],
+            {
+              color: '#38bdf8',
+              weight: 2.5,
+              opacity: 0.75,
+              dashArray: '6, 8',
+            },
+          ).addTo(layer);
+        }
+      });
+    };
 
     if (showClusters) {
       const cells = new Map<string, TravelerLive[]>();
@@ -932,7 +1114,7 @@ export default function LiveMapPage() {
             iconAnchor: [20, 20],
           }),
           keyboard: true,
-          title: `${bucket.length} travellers`,
+          title: `${bucket.length} travelers`,
         });
 
         cluster.on('click', () => {
@@ -940,11 +1122,13 @@ export default function LiveMapPage() {
         });
         cluster.addTo(layer);
       });
+      pushLeafletDrivers();
       return;
     }
 
     pinnable.forEach((traveler) => addMarker(traveler, layer, setSelectedKey, selectedKey));
-  }, [filteredTravelers, selectedKey, zoom, fitToTravelers, mapEngine, mapReady]);
+    pushLeafletDrivers();
+  }, [filteredTravelers, selectedKey, zoom, fitToTravelers, mapEngine, mapReady, showDrivers, liveDriverPins]);
 
   /* ── Render ── */
   if (!operator?.uid) {
@@ -979,12 +1163,20 @@ export default function LiveMapPage() {
             <span className="badge-blue">{stats.activeJourneys} active journeys</span>
             <button
               type="button"
+              onClick={() => setShowDrivers((v) => !v)}
+              className={showDrivers ? 'btn-primary px-3 py-2 text-xs' : 'btn-secondary px-3 py-2 text-xs'}
+              aria-pressed={showDrivers}
+            >
+              <Car className="h-3.5 w-3.5" /> Drivers ({liveDriverPins.length})
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 hasFittedRef.current = true;
                 fitToTravelers(filteredTravelers);
               }}
               className="btn-secondary px-3 py-2 text-xs"
-              aria-label="Fit map to travellers"
+              aria-label="Fit map to travelers"
             >
               <Crosshair className="h-3.5 w-3.5" /> Fit map
             </button>
@@ -997,7 +1189,7 @@ export default function LiveMapPage() {
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
             {presenceError} Enable Realtime Database and set the database URL so online / background
-            states can sync. Travellers are shown as offline until presence is available.
+            states can sync. Travelers are shown as offline until presence is available.
           </span>
         </div>
       )}
@@ -1010,7 +1202,7 @@ export default function LiveMapPage() {
       )}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <StatCard label="Total travellers" value={stats.total} icon={Users} tone="brand" />
+        <StatCard label="Total travelers" value={stats.total} icon={Users} tone="brand" />
         <StatCard label="Online" value={stats.online} icon={Activity} tone="success" hint={stats.background ? `${stats.background} in background` : 'Foreground presence'} />
         <StatCard label="Offline" value={stats.offline} icon={WifiOff} tone="neutral" hint="Includes background" />
         <StatCard label="Sharing location" value={stats.sharingLocation} icon={MapPinned} tone="accent" hint="Fresh GPS within 2 min" />
@@ -1227,7 +1419,21 @@ export default function LiveMapPage() {
                   <DetailRow icon={Activity} label="Trip status" value={selectedTraveler.tripStatus.replace(/_/g, ' ')} />
                 )}
                 {selectedTraveler.tripArrival && (
-                  <DetailRow icon={Clock} label="Scheduled arrival" value={selectedTraveler.tripArrival} />
+                  <DetailRow
+                    icon={Clock}
+                    label="Scheduled arrival"
+                    value={(() => {
+                      const d = new Date(selectedTraveler.tripArrival);
+                      return Number.isNaN(d.getTime())
+                        ? selectedTraveler.tripArrival
+                        : d.toLocaleString(undefined, {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          });
+                    })()}
+                  />
                 )}
                 {selectedTraveler.driverName && (
                   <DetailRow icon={Car} label="Driver" value={selectedTraveler.driverName} />

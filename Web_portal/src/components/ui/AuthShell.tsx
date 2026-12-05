@@ -19,9 +19,15 @@ interface AuthShellProps {
   title: string;
   subtitle: string;
   children: ReactNode;
+  maxWidth?: 'sm' | 'lg';
 }
 
-export default function AuthShell({ title, subtitle, children }: AuthShellProps) {
+const MAX_WIDTH_CLASS = {
+  sm: 'max-w-sm',
+  lg: 'max-w-xl',
+} as const;
+
+export default function AuthShell({ title, subtitle, children, maxWidth = 'sm' }: AuthShellProps) {
   const [activeSlide, setActiveSlide] = useState(0);
 
   useEffect(() => {
@@ -33,9 +39,8 @@ export default function AuthShell({ title, subtitle, children }: AuthShellProps)
   }, []);
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4 py-8 sm:px-6">
-      <div className="grid w-full max-w-[1040px] overflow-hidden rounded-4xl border border-brand-500/30 bg-navy-800 shadow-float lg:grid-cols-[1.02fr_1fr]">
-        <aside className="relative hidden flex-col justify-between overflow-hidden border-r border-brand-500/20 lg:flex">
+    <div className="grid min-h-screen w-full overflow-hidden bg-navy-800 lg:h-screen lg:grid-cols-[1.02fr_1fr]">
+      <aside className="relative hidden flex-col justify-between overflow-hidden border-r border-brand-500/20 lg:flex">
           <div className="absolute inset-0" aria-hidden="true">
             {SLIDES.map((src, index) => (
               <img
@@ -103,17 +108,16 @@ export default function AuthShell({ title, subtitle, children }: AuthShellProps)
           </div>
         </aside>
 
-        <div className="flex flex-col justify-center bg-navy-800 p-6 sm:p-10">
-          <div className="mx-auto w-full max-w-sm">
-            <div className="mb-8 lg:hidden">
+        <div className="flex flex-col bg-navy-800 p-6 sm:px-10 sm:py-6 lg:overflow-y-auto">
+          <div className={`mx-auto my-auto w-full ${MAX_WIDTH_CLASS[maxWidth]}`}>
+            <div className="mb-6 lg:hidden">
               <Brand to="/login" />
             </div>
             <h1 className="text-2xl font-semibold tracking-tight text-ink">{title}</h1>
-            <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{subtitle}</p>
-            <div className="mt-7">{children}</div>
+            <p className="mt-1 text-sm leading-relaxed text-ink-muted">{subtitle}</p>
+            <div className={maxWidth === 'lg' ? 'mt-5' : 'mt-7'}>{children}</div>
           </div>
         </div>
-      </div>
     </div>
   );
 }

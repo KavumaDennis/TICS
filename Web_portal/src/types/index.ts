@@ -31,11 +31,18 @@ export interface OperatorUser {
   location?: string;
   contactPhone?: string;
   contactEmail?: string;
+  website?: string;
+  languages?: string[];
   availableDrivers?: number;
   priceFrom?: number;
   priceCurrency?: string;
   servicePricing?: Record<string, number>;
   fleetSize?: number;
+  rating?: number | null;
+  reviewCount?: number | null;
+  averageRating?: number | null;
+  totalRatings?: number | null;
+  verifiedTier?: 'premier' | 'verified' | null;
   avgResponseMinutes?: number | null;
   acceptanceRate?: number | null;
   completedBookings?: number;
@@ -58,6 +65,11 @@ export interface TripDoc {
   monitoringEnabled?: boolean;
   monitoringStatus?: 'on_track' | 'at_risk' | 'unknown';
   lastMileStatus?: 'scheduled' | 'none' | 'in_progress' | 'completed' | 'assigned' | 'pending';
+  assignmentId?: string;
+  assignedDriverId?: string;
+  pickupEta?: string;
+  destination?: string;
+  destinationAirport?: string;
   hotels?: Array<{ name?: string; lat?: number; lng?: number }>;
   destinations?: Array<{ city?: string; country?: string; lat?: number; lng?: number }>;
   createdAt?: any;
@@ -66,11 +78,15 @@ export interface TripDoc {
 
 export interface DriverDoc {
   id?: string;
+  driverUid?: string | null;
+  email?: string | null;
   name: string;
   phone: string;
   vehicle: string;
   plateNumber: string;
+  licenseNumber?: string | null;
   active: boolean;
+  online?: boolean;
   lodgeId?: string;
   operatorId?: string;
   createdAt?: any;
@@ -84,6 +100,7 @@ export interface AssignmentDoc {
   operatorId?: string;
   operatorName?: string;
   driverId?: string;
+  driverUid?: string | null;
   driverName: string;
   driverPhone: string;
   vehicle: string;
@@ -96,18 +113,31 @@ export interface AssignmentDoc {
   notes?: string;
   phone?: string;
 
-  // Ride tracking fields (updated by traveler app)
+  // Ride tracking fields (updated by traveler/driver app & ecosystem functions)
   driverArrivedAt?: any;
   rideStartedAt?: any;
   completedAt?: any;
-  destination?: string;
+  destination?: string | { name?: string };
   destinationLat?: number;
   destinationLng?: number;
   currentLat?: number;
   currentLng?: number;
+  driverLocation?: { latitude?: number; longitude?: number; lat?: number; lng?: number; updatedAt?: any };
   distanceRemaining?: number;
   rideDurationSeconds?: number;
   finalDistanceMeters?: number;
+  pickupPin?: string;
+  handshakeVerifiedAt?: any;
+  handshakeVerifiedBy?: string;
+  pickupShiftedMinutes?: number;
+  rideRequestId?: string;
+  flightDisruption?: {
+    type?: string;
+    delayMinutes?: number;
+    acknowledgedAt?: any;
+    acknowledgedBy?: string;
+    [key: string]: any;
+  };
   updatedAt?: any;
 }
 

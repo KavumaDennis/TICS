@@ -64,7 +64,7 @@ export default function ExploreNearbyRoute() {
 
   return (
     <ThemeProvider value={darkNavTheme}>
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <View style={{ flex: 1, backgroundColor: 'transparent' }}>
         <NearMeScreen
           onCoordinateJourney={coordinateJourney}
           onBack={() => router.back()}

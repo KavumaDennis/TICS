@@ -69,42 +69,47 @@ function LiveClock() {
 
 function SidebarNav({ collapsed }: { collapsed: boolean }) {
   const location = useLocation();
+  const isAdmin = useAuthStore((state) => state.operator?.role === 'admin');
 
   return (
     <nav aria-label="Primary" className="flex-1 overflow-y-auto px-2.5 py-3">
-      {NAV_GROUPS.map((group, groupIndex) => (
-        <div key={group.label}>
-          {collapsed ? (
-            groupIndex > 0 && <div className="mx-2 my-3 h-px bg-white/[0.06]" />
-          ) : (
-            <p className="nav-group-label">{group.label}</p>
-          )}
-          <div className="space-y-0.5">
-            {group.items.map((item) => {
-              const Icon = item.icon;
-              const active = isActivePath(location.pathname, item.path);
-              return (
-                <Link
-                  key={item.path}
-                  to={item.path}
-                  title={collapsed ? item.label : undefined}
-                  aria-label={collapsed ? item.label : undefined}
-                  aria-current={active ? 'page' : undefined}
-                  className={`nav-item ${active ? 'nav-item-active' : ''} ${
-                    collapsed ? 'justify-center px-0' : ''
-                  }`}
-                >
-                  <Icon
-                    className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-brand-300' : 'text-ink-subtle'}`}
-                    strokeWidth={1.85}
-                  />
-                  {!collapsed && <span className="truncate">{item.label}</span>}
-                </Link>
-              );
-            })}
+      {NAV_GROUPS.map((group, groupIndex) => {
+        const visibleItems = group.items.filter((item) => !item.adminOnly || isAdmin);
+        if (visibleItems.length === 0) return null;
+        return (
+          <div key={group.label}>
+            {collapsed ? (
+              groupIndex > 0 && <div className="mx-2 my-3 h-px bg-white/[0.06]" />
+            ) : (
+              <p className="nav-group-label">{group.label}</p>
+            )}
+            <div className="space-y-0.5">
+              {visibleItems.map((item) => {
+                const Icon = item.icon;
+                const active = isActivePath(location.pathname, item.path);
+                return (
+                  <Link
+                    key={item.path}
+                    to={item.path}
+                    title={collapsed ? item.label : undefined}
+                    aria-label={collapsed ? item.label : undefined}
+                    aria-current={active ? 'page' : undefined}
+                    className={`nav-item ${active ? 'nav-item-active' : ''} ${
+                      collapsed ? 'justify-center px-0' : ''
+                    }`}
+                  >
+                    <Icon
+                      className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-brand-300' : 'text-ink-subtle'}`}
+                      strokeWidth={1.85}
+                    />
+                    {!collapsed && <span className="truncate">{item.label}</span>}
+                  </Link>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
     </nav>
   );
 }
@@ -263,32 +268,38 @@ function MobileDrawer({ open, onClose }: { open: boolean; onClose: () => void })
         </div>
 
         <div className="flex-1 overflow-y-auto px-2.5 py-2">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.label}>
-              <p className="nav-group-label">{group.label}</p>
-              <div className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = isActivePath(location.pathname, item.path);
-                  return (
-                    <Link
-                      key={item.path}
-                      to={item.path}
-                      onClick={onClose}
-                      aria-current={active ? 'page' : undefined}
-                      className={`nav-item ${active ? 'nav-item-active' : ''}`}
-                    >
-                      <Icon
-                        className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-brand-300' : 'text-ink-subtle'}`}
-                        strokeWidth={1.85}
-                      />
-                      <span className="truncate">{item.label}</span>
-                    </Link>
-                  );
-                })}
+          {NAV_GROUPS.map((group) => {
+            const visibleItems = group.items.filter(
+              (item) => !item.adminOnly || operator?.role === 'admin',
+            );
+            if (visibleItems.length === 0) return null;
+            return (
+              <div key={group.label}>
+                <p className="nav-group-label">{group.label}</p>
+                <div className="space-y-0.5">
+                  {visibleItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = isActivePath(location.pathname, item.path);
+                    return (
+                      <Link
+                        key={item.path}
+                        to={item.path}
+                        onClick={onClose}
+                        aria-current={active ? 'page' : undefined}
+                        className={`nav-item ${active ? 'nav-item-active' : ''}`}
+                      >
+                        <Icon
+                          className={`h-[18px] w-[18px] shrink-0 ${active ? 'text-brand-300' : 'text-ink-subtle'}`}
+                          strokeWidth={1.85}
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         <div className="border-t border-brand-500/15 p-3">
@@ -332,9 +343,17 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   });
 
   const currentItem = useMemo(() => findNavItem(location.pathname), [location.pathname]);
+  const fallbackRouteMeta = useMemo(() => {
+    if (location.pathname.startsWith('/assignments/new/')) {
+      return { group: 'Operations', label: 'Assign Pickup' };
+    }
+    return null;
+  }, [location.pathname]);
   const currentGroup = useMemo(
-    () => NAV_GROUPS.find((group) => group.items.some((item) => item.path === currentItem?.path))?.label,
-    [currentItem]
+    () =>
+      NAV_GROUPS.find((group) => group.items.some((item) => item.path === currentItem?.path))?.label ??
+      fallbackRouteMeta?.group,
+    [currentItem, fallbackRouteMeta]
   );
 
   const toggleCollapsed = useCallback(() => {
@@ -390,7 +409,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             {collapsed ? <Brand markOnly /> : <Brand />}
           </div>
           <SidebarNav collapsed={collapsed} />
-          <div className="b p-2.5">
+          <div className="p-2.5">
             <OperatorPanel collapsed={collapsed} onCollapse={toggleCollapsed} />
           </div>
         </aside>
@@ -406,7 +425,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 <span className="font-sharetech text-xs uppercase tracking-[0.08em] text-brand-300/75">{currentGroup ?? 'Operator Console'}</span>
                 <ChevronRight className="h-3 w-3 text-brand-400/60" />
                 <span className="truncate font-sharetech text-[14px] text-ink">
-                  {currentItem?.label ?? 'Overview'}
+                  {currentItem?.label ?? fallbackRouteMeta?.label ?? 'Overview'}
                 </span>
               </div>
 

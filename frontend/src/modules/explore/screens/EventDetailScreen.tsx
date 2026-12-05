@@ -25,6 +25,7 @@ import { useTripStore } from '@/src/store/tripStore';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useAlertModal } from '@/src/components/AlertModal';
 import { ScreenHeader, StateView, StatusBadge } from '@/src/components/ui/TicsPrimitives';
+import { openSafeExternalUrl } from '@/src/utils/safeUrl';
 
 interface EventDetailScreenProps {
   eventId: string;
@@ -162,7 +163,7 @@ export function EventDetailScreen({
 
   if (loading && !event) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Event Details" onBack={onBack} />
         <ExploreScreenSkeleton />
       </View>
@@ -171,7 +172,7 @@ export function EventDetailScreen({
 
   if (error || !event) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Event Details" onBack={onBack} />
         <StateView
           variant="error"
@@ -188,7 +189,7 @@ export function EventDetailScreen({
   }
 
   return (
-    <View className="flex-1 bg-[#0a0b1e] p-1">
+    <View className="flex-1 p-1">
       <View
         className="absolute left-1 right-1 top-2 z-10 flex-row justify-between items-center p-2 bg-[#0a0b1e]/75 border border-white/5 rounded-full"
       >
@@ -318,7 +319,7 @@ export function EventDetailScreen({
               </View>
               <TouchableOpacity
                 className="border border-tics-green/70 rounded-full px-4 py-2.5 flex-row items-center gap-1.5"
-                onPress={() => Linking.openURL(event.ticketUrl!).catch(() => undefined)}
+                onPress={() => void openSafeExternalUrl(event.ticketUrl)}
               >
                 <Ionicons name="ticket-outline" size={15} color="#22C55E" />
                 <SafeText className="text-tics-green text-xs font-sharetech">Get Tickets</SafeText>

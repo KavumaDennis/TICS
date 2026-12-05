@@ -24,7 +24,7 @@ export function ExploreHeader({
   searchQuery,
 }: ExploreHeaderProps) {
   return (
-    <View className="bg-[#0a0b1e] px-4 pt-12 pb-3">
+    <View className="px-4 pt-12 pb-3">
       <View className="flex-row items-center justify-between mb-3">
         <View className="flex-row items-center gap-2 flex-1">
           <SafeText className="text-2xl text-tics-text font-sharetech">Explore</SafeText>

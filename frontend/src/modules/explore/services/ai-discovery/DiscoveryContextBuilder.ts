@@ -400,29 +400,13 @@ export const DiscoveryContextBuilder = {
       if (likedRaw) context.recentlyLiked = JSON.parse(likedRaw).slice(0, 20);
     } catch {}
 
-    // ── Weather (best effort) ──────────────────────────────────────────────
+    // ── Weather (via cached backend proxy — never exposes client API keys) ──
     if (location) {
       try {
-        const apiKey = process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY;
-        if (apiKey) {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 3000);
-          const response = await fetch(
-            `https://api.openweathermap.org/data/2.5/weather?lat=${location.lat}&lon=${location.lng}&units=metric&appid=${apiKey}`,
-            { signal: controller.signal }
-          );
-          clearTimeout(timeout);
-          if (response.ok) {
-            const data = await response.json();
-            const main = data?.weather?.[0]?.main?.toLowerCase() || '';
-            context.weather = {
-              tempC: typeof data?.main?.temp === 'number' ? data.main.temp : undefined,
-              condition: data?.weather?.[0]?.description || undefined,
-              weatherMain: main,
-              humidity: typeof data?.main?.humidity === 'number' ? data.main.humidity : undefined,
-              windKph: typeof data?.wind?.speed === 'number' ? Math.round(data.wind.speed * 3.6) : undefined,
-            };
-          }
+        const { getDiscoveryWeather } = await import('@/src/firebase/callables');
+        const weather = await getDiscoveryWeather(location.lat, location.lng);
+        if (weather) {
+          context.weather = weather;
         }
       } catch {}
     }

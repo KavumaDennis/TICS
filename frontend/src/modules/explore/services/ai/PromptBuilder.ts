@@ -177,9 +177,10 @@ Return ONLY valid JSON. No markdown, no code blocks, no explanation outside the 
   },
 
   /**
-   * Build the complete prompt for Gemini.
+   * Build the user prompt (without repeating the system prompt) for callables
+   * that accept a dedicated `systemPrompt` field.
    */
-  buildCompletePrompt(params: {
+  buildUserPrompt(params: {
     prompt: string;
     intent: TravelIntent;
     entities: ExtractedEntities;
@@ -197,10 +198,6 @@ Return ONLY valid JSON. No markdown, no code blocks, no explanation outside the 
     conversationHistory?: string;
   }): string {
     const parts: string[] = [];
-
-    // System prompt
-    parts.push(this.buildSystemPrompt());
-    parts.push('');
 
     // User context
     if (params.userContext) {
@@ -227,5 +224,28 @@ Return ONLY valid JSON. No markdown, no code blocks, no explanation outside the 
     ));
 
     return parts.join('\n');
+  },
+
+  /**
+   * Build the complete prompt for Gemini.
+   */
+  buildCompletePrompt(params: {
+    prompt: string;
+    intent: TravelIntent;
+    entities: ExtractedEntities;
+    userContext?: AIUserContext;
+    destinations: Array<{
+      name: string;
+      country: string;
+      description?: string;
+      categories?: string[];
+      bestTimeToVisit?: string;
+      estimatedBudget?: { min?: number; max?: number; currency?: string };
+      topAttractions?: string[];
+    }>;
+    isFollowUp?: boolean;
+    conversationHistory?: string;
+  }): string {
+    return `${this.buildSystemPrompt()}\n\n${this.buildUserPrompt(params)}`;
   },
 };

@@ -9,10 +9,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Dimensions,
   Linking,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -47,6 +45,10 @@ import {
 import type { TravelerLocation } from '@/src/services/LocationService';
 import type { DirectionResult } from '@/src/services/DirectionsService';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { showAppAlert } from '@/src/components/AlertModal';
+import BottomSheet from '@/src/components/ui/BottomSheet';
+import EcosystemChatModal from '@/src/components/EcosystemChatModal';
+import { ensurePickupPin } from '@/src/services/EcosystemService';
 import { useLocationSharingStore } from '@/src/store/locationSharingStore';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { MorphIcon } from '@/src/components/ui/MorphIcon';
@@ -73,22 +75,35 @@ const STATUS_COLORS = {
 export default function RideTrackingScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { assignmentId, tripId, destName, destLat, destLng, driverArrived } = useLocalSearchParams<{ 
+  const { assignmentId, tripId, destName, destLat, destLng, pickupName, pickupLat, pickupLng, preview, driverArrived } = useLocalSearchParams<{ 
     assignmentId: string; 
     tripId?: string;
     destName?: string;
     destLat?: string;
     destLng?: string;
+    pickupName?: string;
+    pickupLat?: string;
+    pickupLng?: string;
+    preview?: string;
     driverArrived?: string;
   }>();
   const uid = useAuthStore((s) => s.token);
 
   const driverAlreadyArrived = driverArrived === 'true';
   const destCoord = parseSafeLatLng(destLat, destLng);
+  const pickupCoord = parseSafeLatLng(pickupLat, pickupLng);
   const hasDestParams = !!destCoord;
+  const isPreviewMode = preview === 'true' || (!assignmentId && (hasDestParams || !!pickupCoord));
 
   const [assignment, setAssignment] = useState<AssignmentDoc | null>(
-    destCoord ? { destination: destName || '', destinationLat: destCoord.latitude, destinationLng: destCoord.longitude } as any : null
+    destCoord
+      ? ({
+          destination: destName || '',
+          destinationLat: destCoord.latitude,
+          destinationLng: destCoord.longitude,
+          pickupLocation: pickupName || 'Airport arrival',
+        } as any)
+      : null,
   );
   const [currentLoc, setCurrentLoc] = useState<TravelerLocation | null>(null);
   const [route, setRoute] = useState<DirectionResult | null>(null);
@@ -98,11 +113,13 @@ export default function RideTrackingScreen() {
   const [distance, setDistance] = useState(0);
   const [duration, setDuration] = useState(0);
   const [rideStartTime, setRideStartTime] = useState<number>(0);
-  const [loading, setLoading] = useState(!hasDestParams);
+  const [loading, setLoading] = useState(!hasDestParams && !isPreviewMode);
   const [initialRegion, setInitialRegion] = useState<any>(
     destCoord
       ? { ...destCoord, latitudeDelta: 0.05, longitudeDelta: 0.05 }
-      : { latitude: 0.3136, longitude: 32.5811, latitudeDelta: 0.5, longitudeDelta: 0.5 }
+      : pickupCoord
+        ? { ...pickupCoord, latitudeDelta: 0.05, longitudeDelta: 0.05 }
+        : { latitude: 0.3136, longitude: 32.5811, latitudeDelta: 0.5, longitudeDelta: 0.5 }
   );
   const [elapsed, setElapsed] = useState(0);
   const [speed, setSpeed] = useState(0);
@@ -110,6 +127,15 @@ export default function RideTrackingScreen() {
   const [progress, setProgress] = useState(0);
   const [showInfoOverlay, setShowInfoOverlay] = useState(true);
   const [cancelling, setCancelling] = useState(false);
+  const [pickupPin, setPickupPin] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+
+  useEffect(() => {
+    if (!assignmentId || !uid) return;
+    ensurePickupPin(assignmentId)
+      .then((res) => setPickupPin(res.pickupPin))
+      .catch(() => undefined);
+  }, [assignmentId, uid]);
 
   // Ride location consent is per ride: the ride may only publish position after
   // the traveller has been told and has explicitly authorized it. General app
@@ -140,6 +166,38 @@ export default function RideTrackingScreen() {
   const animatedProgress = useAnimatedStyle(() => ({
     width: `${withSpring(progressAnim.value * 100)}%` as any,
   }));
+
+  // Preview mode: immediately compute route & ETA between pickup and destination
+  // even before an operator confirms or assigns a driver.
+  useEffect(() => {
+    if (!isPreviewMode || !pickupCoord || !destCoord) return;
+    let cancelled = false;
+    fetchDirections(
+      pickupCoord.latitude,
+      pickupCoord.longitude,
+      destCoord.latitude,
+      destCoord.longitude,
+    ).then((r) => {
+      if (cancelled) return;
+      if (r) {
+        setRoute(r);
+        setDistance(r.distanceMeters);
+        setDuration(r.durationSeconds);
+      } else {
+        const directDist = haversineDistance(
+          pickupCoord.latitude,
+          pickupCoord.longitude,
+          destCoord.latitude,
+          destCoord.longitude,
+        );
+        setDistance(directDist);
+        setDuration((directDist / 1000 / 35) * 3600);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPreviewMode, pickupCoord, destCoord]);
 
   // Listen to assignment changes directly by assignmentId (works with or without tripId)
   useEffect(() => {
@@ -302,7 +360,10 @@ export default function RideTrackingScreen() {
   // Privacy & data) covers the ride; otherwise the traveller is asked once and
   // must explicitly opt in before any position is published.
   useEffect(() => {
-    if (!uid) return;
+    if (!uid || isPreviewMode) {
+      setShowRideSharePrompt(false);
+      return;
+    }
 
     const rideActive = rideStep === 'tracking' || rideStep === 'near_destination';
     if (!rideActive || sharingEnabled || !sharingHydrated) {
@@ -363,7 +424,7 @@ export default function RideTrackingScreen() {
       await markDriverArrived(assignmentId);
       setRideStep('tracking');
     } catch (e: any) {
-      Alert.alert('Error', e?.message ?? 'Failed to update status');
+      showAppAlert('Error', e?.message ?? 'Failed to update status');
     }
   }, [assignmentId]);
 
@@ -390,7 +451,7 @@ export default function RideTrackingScreen() {
         params: { tripId: tId },
       } as any);
     } catch (e: any) {
-      Alert.alert('Error', e?.message ?? 'Failed to complete ride');
+      showAppAlert('Error', e?.message ?? 'Failed to complete ride');
     }
   }, [assignmentId, assignment?.tripId, currentLoc, distance, rideStartTime, router, tripId]);
 
@@ -416,7 +477,7 @@ export default function RideTrackingScreen() {
   }, [assignmentId, router]);
 
   const handleCancelRide = useCallback(() => {
-    Alert.alert(
+    showAppAlert(
       'Cancel Ride',
       'Are you sure you want to cancel this ride?',
       [
@@ -438,7 +499,7 @@ export default function RideTrackingScreen() {
               await completeRide(assignmentId, consentedLoc, 0, 0, 'cancelled');
               router.back();
             } catch (e: any) {
-              Alert.alert(
+              showAppAlert(
                 'Ride not cancelled',
                 e?.message ?? 'We could not cancel this ride. Please check your connection and try again.',
                 [{ text: 'OK' }],
@@ -453,7 +514,7 @@ export default function RideTrackingScreen() {
   }, [assignmentId, currentLoc, router]);
 
   const handleEmergency = useCallback(() => {
-    Alert.alert(
+    showAppAlert(
       'Emergency',
       'Contact emergency services?\n\nThis will call the local emergency number.',
       [
@@ -475,7 +536,7 @@ export default function RideTrackingScreen() {
 
   if (loading) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e', alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ flex: 1, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center' }}>
         <ActivityIndicator size="large" color="#8B5CF6" />
         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 14, marginTop: 12 }}>
           Loading ride data...
@@ -486,7 +547,7 @@ export default function RideTrackingScreen() {
 
   if (rideStep === 'completed') {
     return (
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e', alignItems: 'center', justifyContent: 'center', padding: 8 }}>
+      <View style={{ flex: 1, backgroundColor: 'transparent', alignItems: 'center', justifyContent: 'center', padding: 8 }}>
         <View style={{ width: 80, height: 80, borderRadius: 40, backgroundColor: 'rgba(34,197,94,0.15)', alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
           <Ionicons name="checkmark-circle" size={48} color="#22C55E" />
         </View>
@@ -513,17 +574,27 @@ export default function RideTrackingScreen() {
   const rideActive = rideStep === 'tracking' || rideStep === 'near_destination';
   const locationShared = sharingEnabled || rideSharingActive;
 
-  // Always show markers when we have an assignment
-  const showMarkers = !!assignment;
+  // Always show markers when we have an assignment or route preview
+  const showMarkers = !!assignment || isPreviewMode;
   const trackingMarkers: MapMarkerItem[] = [];
-  const safeDest = parseSafeLatLng(assignment?.destinationLat, assignment?.destinationLng);
+  if (showMarkers && pickupCoord) {
+    trackingMarkers.push({
+      id: 'pickup',
+      latitude: pickupCoord.latitude,
+      longitude: pickupCoord.longitude,
+      title: 'Pickup',
+      description: pickupName || (assignment as any)?.pickupLocation || 'Airport arrival',
+      color: '#3B82F6',
+    });
+  }
+  const safeDest = parseSafeLatLng(assignment?.destinationLat, assignment?.destinationLng) ?? destCoord;
   if (showMarkers && safeDest) {
     trackingMarkers.push({
       id: 'dropoff',
       latitude: safeDest.latitude,
       longitude: safeDest.longitude,
       title: 'Drop-off',
-      description: assignment?.destination || 'Arranged location',
+      description: assignment?.destination || destName || 'Arranged location',
       color: '#8B5CF6',
     });
   }
@@ -539,8 +610,12 @@ export default function RideTrackingScreen() {
     });
   }
 
+  const previewFallbackPolyline =
+    isPreviewMode && pickupCoord && safeDest ? [pickupCoord, safeDest] : [];
+  const mapPolyline = route?.polylinePoints?.length ? route.polylinePoints : previewFallbackPolyline;
+
   return (
-    <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+    <View style={{ flex: 1, backgroundColor: 'transparent' }}>
       {isOffline && (
         <View style={{ position: 'absolute', top: insets.top + (rideActive ? 104 : 60), left: 16, right: 16, zIndex: 20, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(245,158,11,0.15)', borderWidth: 1, borderColor: 'rgba(245,158,11,0.3)', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Ionicons name="cloud-offline" size={16} color="#F59E0B" />
@@ -548,7 +623,16 @@ export default function RideTrackingScreen() {
         </View>
       )}
 
-      {rideActive && (
+      {isPreviewMode && (
+        <View style={{ position: 'absolute', top: insets.top + 60, left: 16, right: 16, zIndex: 20, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, backgroundColor: 'rgba(245,158,11,0.16)', borderWidth: 1, borderColor: 'rgba(245,158,11,0.35)', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Ionicons name="time-outline" size={15} color="#F59E0B" />
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#FDE68A', fontSize: 11, flex: 1 }}>
+            Route preview — awaiting operator confirmation & driver assignment
+          </SafeText>
+        </View>
+      )}
+
+      {rideActive && !isPreviewMode && (
         <View style={{ position: 'absolute', top: insets.top + 60, left: 16, right: 16, zIndex: 20, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, backgroundColor: locationShared ? 'rgba(34,197,94,0.14)' : 'rgba(148,163,184,0.14)', borderWidth: 1, borderColor: locationShared ? 'rgba(34,197,94,0.32)' : 'rgba(148,163,184,0.28)', flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Ionicons name={locationShared ? 'navigate' : 'navigate-outline'} size={15} color={locationShared ? '#22C55E' : '#94A3B8'} />
           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: locationShared ? '#86EFAC' : '#94A3B8', fontSize: 11, flex: 1 }}>
@@ -572,9 +656,9 @@ export default function RideTrackingScreen() {
       <InteractiveMapView
         style={{ width: SCREEN_WIDTH, height: SCREEN_HEIGHT }}
         markers={trackingMarkers}
-        polyline={route?.polylinePoints ?? []}
+        polyline={mapPolyline}
         polylineColor="#8B5CF6"
-        polylineDashed
+        polylineDashed={!route?.polylinePoints?.length}
         initialCenter={{
           latitude: initialRegion?.latitude ?? 0.3136,
           longitude: initialRegion?.longitude ?? 32.5811,
@@ -602,7 +686,7 @@ export default function RideTrackingScreen() {
       </View>
       
       {/* Map overlay action buttons — Fitts's Law ≥44×44pt targets */}
-      {(rideStep === 'tracking' || rideStep === 'idle' || rideStep === 'driver_arrived') && !assignment?.destination && (
+      {!isPreviewMode && (rideStep === 'tracking' || rideStep === 'idle' || rideStep === 'driver_arrived') && !assignment?.destination && (
         <View style={{ position: 'absolute', top: insets.top + 56, right: 8, zIndex: 10, gap: 8 }}>
           <Pressable onPress={handleChangeDestination} hitSlop={4} accessibilityRole="button" accessibilityLabel="Change destination" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(139,92,246,0.85)', alignItems: 'center', justifyContent: 'center', shadowColor: '#8B5CF6', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
             <Ionicons name="location-outline" size={20} color="#fff" />
@@ -613,7 +697,7 @@ export default function RideTrackingScreen() {
         </View>
       )}
       
-      {(rideStep === 'tracking') && assignment?.destination && (
+      {!isPreviewMode && (rideStep === 'tracking') && assignment?.destination && (
         <View style={{ position: 'absolute', top: insets.top + 56, left: 8, zIndex: 10, gap: 8 }}>
           <Pressable onPress={handleChangeDestination} hitSlop={4} accessibilityRole="button" accessibilityLabel="Change destination" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: 'rgba(139,92,246,0.85)', alignItems: 'center', justifyContent: 'center', shadowColor: '#8B5CF6', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.4, shadowRadius: 4, elevation: 4 }}>
             <Ionicons name="swap-horizontal" size={20} color="#fff" />
@@ -756,51 +840,82 @@ export default function RideTrackingScreen() {
         </View>
       )}
 
-      <Modal
-        visible={showRideSharePrompt}
-        transparent
-        animationType="fade"
-        onRequestClose={declineRideSharing}
-      >
-        <View style={{ flex: 1, backgroundColor: 'rgba(2,6,23,0.74)', justifyContent: 'center', paddingHorizontal: 24 }}>
-          <View style={{ backgroundColor: '#121332', borderRadius: 22, padding: 22, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: 'rgba(59,130,246,0.16)', alignItems: 'center', justifyContent: 'center' }}>
-                <Ionicons name="navigate" size={20} color="#60A5FA" />
-              </View>
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F8FAFC', fontSize: 18, flex: 1 }}>
-                Share location for this ride?
+      {/* Phase 2: 4-Digit Safety Handshake PIN & Driver Chat Floating Pill */}
+      {assignmentId && (
+        <View
+          style={{
+            position: 'absolute',
+            top: insets.top + 66,
+            right: 14,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: 8,
+            zIndex: 30,
+          }}
+        >
+          {pickupPin && (
+            <View className="rounded-full border border-tics-amber/40 bg-tics-navy2/95 px-3.5 py-2">
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-tics-text">
+                PIN: {pickupPin}
               </SafeText>
             </View>
-
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94A3B8', fontSize: 13, lineHeight: 20 }}>
-              Your live position will be sent to {assignment?.operatorName || 'your operator'} while this ride is active and TICS is open. It pauses when you leave the app and stops when the ride ends or you stop sharing.
+          )}
+          <Pressable
+            onPress={() => setChatOpen(true)}
+            className="flex-row items-center gap-1.5 rounded-full border border-tics-amber/30 bg-tics-amber/90 px-3.5 py-2 active:opacity-80"
+          >
+            <Ionicons name="chatbubble-ellipses-outline" size={14} color="#F8FAFC" />
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-tics-text">
+              Chat
             </SafeText>
-
-            <Pressable
-              onPress={grantRideSharing}
-              style={{ marginTop: 18, borderRadius: 14, backgroundColor: '#3B82F6', paddingVertical: 14, alignItems: 'center' }}
-            >
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#FFFFFF', fontSize: 14 }}>
-                Share for this ride
-              </SafeText>
-            </Pressable>
-
-            <Pressable
-              onPress={declineRideSharing}
-              style={{ marginTop: 8, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)', paddingVertical: 14, alignItems: 'center' }}
-            >
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#CBD5E1', fontSize: 14 }}>
-                Not now
-              </SafeText>
-            </Pressable>
-
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748B', fontSize: 10, lineHeight: 15, marginTop: 12, textAlign: 'center' }}>
-              You can keep using the map and ETA without sharing. Only your operator&apos;s live map is affected.
-            </SafeText>
-          </View>
+          </Pressable>
         </View>
-      </Modal>
+      )}
+
+      {assignmentId && uid && (
+        <EcosystemChatModal
+          visible={chatOpen}
+          onClose={() => setChatOpen(false)}
+          title={assignment?.driverName ? `Driver · ${assignment.driverName}` : 'Pickup Coordination'}
+          subtitle={pickupPin ? `Safety Handshake PIN: ${pickupPin}` : 'Live pickup thread'}
+          entityType="assignment"
+          entityId={assignmentId}
+          tripId={tripId || (assignment as any)?.tripId || null}
+          travelerId={uid}
+          operatorId={(assignment as any)?.operatorId || null}
+          driverUid={(assignment as any)?.driverUid || null}
+          currentUserId={uid}
+        />
+      )}
+
+      <BottomSheet
+        visible={showRideSharePrompt}
+        onClose={declineRideSharing}
+        title="Share location for this ride?"
+        description={`Your live position will be sent to ${assignment?.operatorName || 'your operator'} while this ride is active and TICS is open. It pauses when you leave the app and stops when the ride ends or you stop sharing.`}
+        maxHeightRatio={0.7}
+        actions={[
+          {
+            label: 'Share for this ride',
+            variant: 'primary',
+            onPress: grantRideSharing,
+          },
+          {
+            label: 'Not now',
+            variant: 'ghost',
+            onPress: declineRideSharing,
+          },
+        ]}
+      >
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(59,130,246,0.16)', alignItems: 'center', justifyContent: 'center' }}>
+            <Ionicons name="navigate" size={18} color="#60A5FA" />
+          </View>
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748B', fontSize: 11, lineHeight: 16, flex: 1 }}>
+            You can keep using the map and ETA without sharing. Only your operator&apos;s live map is affected.
+          </SafeText>
+        </View>
+      </BottomSheet>
     </View>
   );
 }

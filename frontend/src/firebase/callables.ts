@@ -3,6 +3,29 @@ import { getFirebaseFunctions } from '@/src/firebase/firebaseApp';
 
 export type AssistantHistoryItem = { role: 'user' | 'assistant'; text: string };
 
+export type AssistantSuggestedAction = {
+  id: string;
+  label: string;
+  icon: string;
+  route: string;
+};
+
+export type AssistantExecutedTool = {
+  name: string;
+  label: string;
+  status: 'ok' | 'info';
+};
+
+export type ProactiveTripBriefing = {
+  tripId: string;
+  stage: 'disrupted' | 't_minus_3h' | 't_minus_24h' | 'arrived' | 'upcoming';
+  badge: string;
+  headline: string;
+  summary: string;
+  prompt: string;
+  actions: AssistantSuggestedAction[];
+};
+
 export type AlertContext = {
   alertTitle: string;
   alertMessage: string;
@@ -40,7 +63,23 @@ export async function assistantChat(input: {
     answer: String(data?.answer ?? ''),
     conversationId: data?.conversationId ? String(data.conversationId) : null,
     degraded: Boolean(data?.degraded),
+    suggestedActions: Array.isArray(data?.suggestedActions)
+      ? (data.suggestedActions as AssistantSuggestedAction[])
+      : [],
+    executedTools: Array.isArray(data?.executedTools)
+      ? (data.executedTools as AssistantExecutedTool[])
+      : [],
   };
+}
+
+/** Proactive trip-stage briefing for AI Assistant */
+export async function getProactiveTripBriefing(
+  tripId?: string | null,
+): Promise<ProactiveTripBriefing | null> {
+  const fn = httpsCallable(getFirebaseFunctions(), 'getProactiveTripBriefing');
+  const res = await fn({ tripId: tripId ?? null });
+  const data: any = res.data;
+  return (data?.briefing as ProactiveTripBriefing) ?? null;
 }
 
 /** Stateless structured AI callable for Explore Discovery & Ranking */
@@ -49,6 +88,7 @@ export async function exploreDiscoverAI(input: {
   userPrompt: string;
   maxOutputTokens?: number;
   temperature?: number;
+  responseSchema?: Record<string, unknown>;
 }): Promise<{ text: string; model: string }> {
   const fn = httpsCallable(getFirebaseFunctions(), 'exploreDiscoverAI');
   const res = await fn(input);
@@ -57,6 +97,53 @@ export async function exploreDiscoverAI(input: {
     text: String(data?.text ?? ''),
     model: String(data?.model ?? ''),
   };
+}
+
+/** Cached backend weather proxy for AI Discovery & Insights (no client API key required) */
+export async function getDiscoveryWeather(
+  latOrInput: number | { lat?: number; lng?: number; city?: string },
+  lng?: number,
+): Promise<{
+  location?: string;
+  tempC?: number;
+  condition?: string;
+  weatherMain?: string;
+  icon?: string;
+  humidity?: number;
+  windKph?: number;
+} | null> {
+  const payload =
+    typeof latOrInput === 'number'
+      ? { lat: latOrInput, lng }
+      : latOrInput;
+  const fn = httpsCallable(getFirebaseFunctions(), 'getDiscoveryWeather');
+  const res = await fn(payload);
+  const data: any = res.data;
+  return data?.weather ?? null;
+}
+
+/** Cached backend Pexels image search proxy (no client API key required) */
+export async function searchPexelsImages(input: {
+  query: string;
+  perPage?: number;
+  orientation?: string;
+}): Promise<string[]> {
+  const fn = httpsCallable(getFirebaseFunctions(), 'searchPexelsImages');
+  const res = await fn(input);
+  const data: any = res.data;
+  return Array.isArray(data?.urls) ? data.urls.map(String) : [];
+}
+
+/** Unified backend events proxy: curated Firestore regional events + Ticketmaster v2 */
+export async function discoverEventsProxy(input: {
+  lat?: number;
+  lng?: number;
+  radiusKm?: number;
+} = {}): Promise<any[]> {
+  const fn = httpsCallable(getFirebaseFunctions(), 'discoverEventsProxy');
+  const res = await fn(input);
+  const data: any = res.data;
+  return Array.isArray(data?.events) ? data.events : [];
 }
 
 /** Unregister a push token on sign-out */

@@ -143,8 +143,8 @@ function severityMeta(sev: Alert['severity'] | string, isResolved: boolean): {
         tone: 'info',
         icon: 'information-circle-outline',
         color: '#60A5FA',
-        surfaceBg: 'rgba(255,255,255,0.05)',
-        borderColor: 'rgba(59,130,246,0.22)',
+        surfaceBg: 'rgba(255,255,255,0.22)',
+        borderColor: 'rgba(59,130,246,0.05)',
         label: 'INFO',
       };
     default:
@@ -198,7 +198,15 @@ export default function AlertsCenterScreen() {
 
   const uniqueAlerts = useMemo(() => dedupeAlerts(rawAlerts), [rawAlerts]);
 
-  // Auto-load monitoring once per trip when no alerts are loaded yet
+  // Always ensure the Firestore listener is active for the selected trip (including archived trips)
+  // and clear any stale error from a previously selected trip.
+  useEffect(() => {
+    setLoadError(null);
+    if (!trip || !uid) return;
+    useAlertStore.getState().startAlertsListener(uid, trip.id);
+  }, [trip?.id, uid]);
+
+  // Auto-load monitoring once per active trip when no alerts are loaded yet
   const autoLoadedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!trip || !uid || refreshing || tripEnded) return;
@@ -211,7 +219,6 @@ export default function AlertsCenterScreen() {
       setLoadError(null);
       try {
         await refreshTripMonitoring(trip.id);
-        useAlertStore.getState().startAlertsListener(uid, trip.id);
       } catch (e: any) {
         setLoadError(e?.message ?? null);
       } finally {
@@ -240,6 +247,10 @@ export default function AlertsCenterScreen() {
 
   async function handleMarkAllRead() {
     if (!trip || markingRead) return;
+    if (counts.unread === 0) {
+      toast.info('All alerts are already read');
+      return;
+    }
     setMarkingRead(true);
     try {
       await useAlertStore.getState().markAllRead(trip.id);
@@ -307,7 +318,7 @@ export default function AlertsCenterScreen() {
   );
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       <ScreenHeader
         title="Alerts Center"
         subtitle={

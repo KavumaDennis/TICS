@@ -6,6 +6,12 @@ import { ExpoConfig, ConfigContext } from "expo/config";
 const googleMapsApiKey =
   process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? process.env.GOOGLE_MAPS_API_KEY;
 
+// Web OAuth Client ID (client_type: 3 in google-services.json) required by
+// @react-native-google-signin/google-signin to return a Firebase-compatible ID token.
+const googleWebClientId =
+  process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ??
+  "956886937569-s0db9qdqbkrgvpid8tv6179h17260bi5.apps.googleusercontent.com";
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: "TICS",
@@ -68,6 +74,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
 
   extra: {
     router: {},
+    googleWebClientId,
     eas: {
       projectId: "a1d93211-154a-47bc-ad0f-0c31d7ac0b60"
     },

@@ -139,6 +139,8 @@ export interface AIRecommendation {
   bestTimeToVisit: string;
   travelStyle: string;
   matchReasons: string[];
+  verifiedOperatorCount?: number;
+  candidateType?: string;
 }
 
 /* ── AI Discovery Response ─────────────────────────────────────────────────── */
@@ -197,6 +199,8 @@ export interface AIUserContext {
 
 export interface AIDiscoveryOptions {
   userId?: string;
+  conversationId?: string;
+  isFollowUp?: boolean;
   location?: DestinationCoordinates;
   preferences?: Record<string, unknown>;
   season?: string;

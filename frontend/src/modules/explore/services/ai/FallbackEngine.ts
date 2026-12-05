@@ -84,6 +84,8 @@ export const FallbackEngine = {
       bestTimeToVisit: result.destination.bestTimeToVisit || 'Year-round',
       travelStyle: entities.travelStyle || 'General',
       matchReasons: result.matchReasons,
+      verifiedOperatorCount: result.destination.verifiedOperatorCount,
+      candidateType: result.destination.candidateType,
     }));
 
     return {

@@ -127,9 +127,10 @@ export default function DashboardPage() {
       todayEnd.setDate(todayEnd.getDate() + 1);
 
       items.forEach((data) => {
-        if (data.monitoringStatus === 'at_risk') riskCount++;
-        if (data.lastMileStatus === 'in_progress' || data.lastMileStatus === 'scheduled' || data.lastMileStatus === 'assigned') progressCount++;
-        if (data.status === 'completed' || data.status === 'canceled') completedCount++;
+        const isClosed = data.status === 'completed' || data.status === 'canceled';
+        if (!isClosed && data.monitoringStatus === 'at_risk') riskCount++;
+        if (!isClosed && (data.lastMileStatus === 'in_progress' || data.lastMileStatus === 'scheduled' || data.lastMileStatus === 'assigned')) progressCount++;
+        if (isClosed) completedCount++;
         const arrival = new Date(data.arrivalTime);
         if (arrival >= todayStart && arrival < todayEnd) todayCount++;
       });
@@ -180,12 +181,15 @@ export default function DashboardPage() {
       },
     );
 
-    // Driver total
+    // Driver total (prefer live active drivers collection over static profile field)
     const driverUnsub = onSnapshot(
       query(collection(db, 'drivers'), where('operatorId', '==', operator.uid), where('active', '==', true)),
       (snap) => {
         const declared = operator.availableDrivers ?? 0;
-        setLastMileStats((prev) => ({ ...prev, driversTotal: declared > 0 ? declared : snap.size }));
+        setLastMileStats((prev) => ({ ...prev, driversTotal: snap.size > 0 ? snap.size : declared }));
+      },
+      (err) => {
+        console.error('Dashboard driver count error:', err);
       },
     );
 
@@ -198,6 +202,9 @@ export default function DashboardPage() {
       ),
       (snap) => {
         setLastMileStats((prev) => ({ ...prev, pendingRequests: snap.size }));
+      },
+      (err) => {
+        console.error('Dashboard ride requests error:', err);
       },
     );
 
@@ -212,6 +219,9 @@ export default function DashboardPage() {
         setAllTravelRequests(docs);
         const pendingCount = docs.filter((r) => r.status === 'pending').length;
         setLastMileStats((prev) => ({ ...prev, pendingTravelRequests: pendingCount }));
+      },
+      (err) => {
+        console.error('Dashboard travel requests error:', err);
       },
     );
 
@@ -344,7 +354,10 @@ export default function DashboardPage() {
     <div className="space-y-6">
       <PageHeader
         eyebrow={todayLabel}
-        title={`Good ${new Date().getHours() < 12 ? 'morning' : 'afternoon'}, ${firstName}`}
+        title={`Good ${(() => {
+          const h = new Date().getHours();
+          return h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening';
+        })()}, ${firstName}`}
         description="Arrivals, transfers and last-mile activity across your operation."
         actions={
           <>
@@ -418,14 +431,18 @@ export default function DashboardPage() {
           {
             id: 'in_progress',
             label: 'Active pickups',
-            count: stats.inProgress,
+            count: onTrackTrips.filter(
+              (t) => t.lastMileStatus === 'in_progress' || t.lastMileStatus === 'scheduled' || t.lastMileStatus === 'assigned',
+            ).length,
             color: 'bg-warning-400',
             onClick: () => setView('active'),
           },
           {
             id: 'on_track',
             label: 'On track',
-            count: onTrackTrips.length,
+            count: onTrackTrips.filter(
+              (t) => t.lastMileStatus !== 'in_progress' && t.lastMileStatus !== 'scheduled' && t.lastMileStatus !== 'assigned',
+            ).length,
             color: 'bg-brand-400',
             onClick: () => setView('active'),
           },
@@ -655,7 +672,7 @@ export default function DashboardPage() {
                 </p>
               </div>
               <div className=" border border-white/[0.06] bg-navy-900/50 p-2.5">
-                <p className="micro-label">Median reply</p>
+                <p className="micro-label">Avg reply</p>
                 <p className="mt-1 font-data text-base text-ink">
                   {demandInsights.avgResponseMinutes != null ? `${demandInsights.avgResponseMinutes}m` : '—'}
                 </p>

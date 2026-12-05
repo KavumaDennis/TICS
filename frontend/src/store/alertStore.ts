@@ -7,6 +7,7 @@ import {
   query,
   updateDoc,
   where,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 
@@ -48,8 +49,8 @@ type AlertState = {
   markAllRead: (tripId: string) => Promise<void>;
 };
 
-const unsubByTrip: Record<string, Unsubscribe | undefined> = {};
-let unsubUser: Unsubscribe | null = null;
+const unsubByTrip: Record<string, { userId: string; unsub: Unsubscribe } | undefined> = {};
+let activeUserListener: { userId: string; unsub: Unsubscribe } | null = null;
 
 function mapAlert(d: any): Alert {
   const data = d.data ? d.data() : d;
@@ -87,6 +88,8 @@ export const useAlertStore = create<AlertState>((set, get) => ({
   ========================= */
 
   startUserAlertsListener: (userId) => {
+    if (!userId) return;
+    if (activeUserListener?.userId === userId) return;
     get().stopUserAlertsListener();
     set({ loading: true, error: null });
 
@@ -97,18 +100,22 @@ export const useAlertStore = create<AlertState>((set, get) => ({
       orderBy('createdAt', 'desc')
     );
 
-    unsubUser = onSnapshot(
+    const unsub = onSnapshot(
       q,
       (snap) => {
         const alerts: Alert[] = snap.docs.map(mapAlert);
-        set({ userAlerts: alerts, loading: false });
+        set({ userAlerts: alerts, loading: false, error: null });
       },
       (err) => set({ loading: false, error: err?.message ?? 'Failed to load alerts' })
     );
+    activeUserListener = { userId, unsub };
   },
 
   stopUserAlertsListener: () => {
-    if (unsubUser) { unsubUser(); unsubUser = null; }
+    if (activeUserListener) {
+      try { activeUserListener.unsub(); } catch { /* ignore */ }
+      activeUserListener = null;
+    }
     set({ userAlerts: [] });
   },
 
@@ -117,7 +124,16 @@ export const useAlertStore = create<AlertState>((set, get) => ({
   ========================= */
 
   startAlertsListener: (userId, tripId) => {
-    get().stopAlertsListener(tripId);
+    if (!userId || !tripId) return;
+    // Idempotent: avoid tearing down & wiping alerts when already subscribed for this user+trip
+    if (unsubByTrip[tripId]?.userId === userId) return;
+
+    const existing = unsubByTrip[tripId];
+    if (existing) {
+      try { existing.unsub(); } catch { /* ignore */ }
+      delete unsubByTrip[tripId];
+    }
+
     set({ loading: true, error: null });
 
     const db = getFirebaseFirestore();
@@ -128,22 +144,27 @@ export const useAlertStore = create<AlertState>((set, get) => ({
       orderBy('createdAt', 'desc')
     );
 
-    unsubByTrip[tripId] = onSnapshot(
+    const unsub = onSnapshot(
       q,
       (snap) => {
         const alerts: Alert[] = snap.docs.map(mapAlert);
         set((state) => ({
           loading: false,
+          error: null,
           alertsByTripId: { ...state.alertsByTripId, [tripId]: alerts },
         }));
       },
       (err) => set({ loading: false, error: err?.message ?? 'Failed to load alerts' })
     );
+    unsubByTrip[tripId] = { userId, unsub };
   },
 
   stopAlertsListener: (tripId) => {
-    const unsub = unsubByTrip[tripId];
-    if (unsub) { unsub(); delete unsubByTrip[tripId]; }
+    const entry = unsubByTrip[tripId];
+    if (entry) {
+      delete unsubByTrip[tripId];
+      try { entry.unsub(); } catch { /* ignore */ }
+    }
     set((state) => {
       const copy = { ...state.alertsByTripId };
       delete copy[tripId];
@@ -198,9 +219,15 @@ export const useAlertStore = create<AlertState>((set, get) => ({
 
     try {
       const db = getFirebaseFirestore();
-      await Promise.all(
-        Array.from(unreadIds).map((id) => updateDoc(doc(db, 'alerts', id), { read: true })),
-      );
+      const ids = Array.from(unreadIds);
+      // Firestore writeBatch limit is 500 operations per batch
+      for (let i = 0; i < ids.length; i += 450) {
+        const batch = writeBatch(db);
+        ids.slice(i, i + 450).forEach((id) => {
+          batch.update(doc(db, 'alerts', id), { read: true });
+        });
+        await batch.commit();
+      }
     } catch (e: any) {
       set({ alertsByTripId: prevByTrip, userAlerts: prevUserAlerts });
       toast.error(e?.message ?? 'Could not mark alerts read. Restored.');

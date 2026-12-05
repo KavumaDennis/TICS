@@ -10,7 +10,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import PersistentTabBar from '@/src/components/PersistentTabBar';
@@ -20,6 +21,7 @@ import { createRideRequest, listenToTravelerRideRequests } from '@/src/services/
 import { getCurrentPosition } from '@/src/services/LocationService';
 import type { RideRequestDoc } from '@/src/firebase/lastMileTypes';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
 
 export default function RideRequestScreen() {
   const router = useRouter();
@@ -32,6 +34,7 @@ export default function RideRequestScreen() {
   const [destination, setDestination] = useState('');
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [requested, setRequested] = useState(false);
   const [operatorId, setOperatorId] = useState<string | null>(null);
   const [operatorName, setOperatorName] = useState('');
   const [loadingOp, setLoadingOp] = useState(true);
@@ -67,24 +70,25 @@ export default function RideRequestScreen() {
         setPickupLocation(`${loc.latitude.toFixed(4)}, ${loc.longitude.toFixed(4)}`);
         setUseCurrentLocation(true);
       } else {
-        Alert.alert('Error', 'Could not get current location. Please enter manually.');
+        showAppAlert('Error', 'Could not get current location. Please enter manually.');
       }
     } catch {
-      Alert.alert('Error', 'Location permission required. Please enter manually.');
+      showAppAlert('Error', 'Location permission required. Please enter manually.');
     }
   };
 
   const handleSubmit = async () => {
     if (!uid || !operatorId || !tripId) {
-      Alert.alert('No Operator', 'Please select a tour operator first in the Bookings screen.');
+      showAppAlert('No Operator', 'Please select a tour operator first in the Bookings screen.');
       return;
     }
     if (!pickupLocation.trim() || !destination.trim()) {
-      Alert.alert('Required', 'Please enter pickup and destination locations.');
+      showAppAlert('Required', 'Please enter pickup and destination locations.');
       return;
     }
 
     setSubmitting(true);
+    setRequested(false);
     try {
       const id = await createRideRequest(
         uid,
@@ -99,20 +103,22 @@ export default function RideRequestScreen() {
         notes.trim(),
         user?.name || user?.email || 'Traveler',
       );
-      Alert.alert(
+      setSubmitting(false);
+      setRequested(true);
+      await new Promise((r) => setTimeout(r, 750));
+      showAppAlert(
         'Ride Requested',
         `Your request has been sent to ${operatorName}. They will assign a driver shortly.`,
         [{ text: 'OK', onPress: () => router.back() }],
       );
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Failed to create ride request');
-    } finally {
       setSubmitting(false);
+      showAppAlert('Error', e?.message || 'Failed to create ride request');
     }
   };
 
   return (
-    <View className="flex-1 p-1" style={{ backgroundColor: '#0a0b1e' }}>
+    <View className="flex-1 p-1" style={{ backgroundColor: 'transparent' }}>
       {/* Header */}
       <View className='p-2 mb-4 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full'>
         <Pressable
@@ -242,29 +248,22 @@ export default function RideRequestScreen() {
                 />
               </View>
 
-              <Pressable
+              <InteractiveActionButton
+                label="Request Ride"
+                confirmedLabel="Ride Requested!"
+                loading={submitting}
+                confirmed={requested}
+                disabled={submitting || requested || !pickupLocation.trim() || !destination.trim()}
                 onPress={handleSubmit}
-                disabled={submitting || !pickupLocation.trim() || !destination.trim()}
-                className='rounded-full p-6'
+                effect="celebrate"
+                dotColor="#FFFFFF"
+                icon={<Ionicons name="navigate" size={18} color="#fff" />}
+                className="rounded-full p-6"
                 style={{
                   backgroundColor: (submitting || !pickupLocation.trim() || !destination.trim()) ? 'rgba(59,130,246,0.2)' : '#3B82F6',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexDirection: 'row',
-                  gap: 8,
                 }}
-              >
-                {submitting ? (
-                  <ActivityIndicator size={18} color="#fff" />
-                ) : (
-                  <>
-                    <Ionicons name="navigate" size={18} color="#fff" />
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 15 }}>
-                      Request Ride
-                    </SafeText>
-                  </>
-                )}
-              </Pressable>
+                textStyle={{ color: '#fff', fontSize: 15 }}
+              />
             </View>
 
             {/* Recent/Pending Requests */}

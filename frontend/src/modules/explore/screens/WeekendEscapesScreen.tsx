@@ -65,17 +65,18 @@ export function WeekendEscapesScreen({
   }, [onCoordinateJourney]);
 
   const filteredEscapes = useMemo(() => {
-    const base = filterBy === 'all' ? escapes : escapes.filter((e) => e.type === filterBy);
+    const valid = escapes.filter((e) => Boolean(e && e.destination));
+    const base = filterBy === 'all' ? valid : valid.filter((e) => e.type === filterBy);
     return [...base].sort((a, b) => {
       if (sortBy === 'rating') return (b.destination.rating || 0) - (a.destination.rating || 0);
       if (sortBy === 'popularity') return (b.destination.popularity || 0) - (a.destination.popularity || 0);
-      return a.distance - b.distance;
+      return (a.distance ?? Number.POSITIVE_INFINITY) - (b.distance ?? Number.POSITIVE_INFINITY);
     });
   }, [escapes, filterBy, sortBy]);
 
   if (loading && !escapes.length) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Weekend Escapes" onBack={onBack} />
         <ExploreScreenSkeleton />
       </View>
@@ -83,7 +84,7 @@ export function WeekendEscapesScreen({
   }
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       <ScreenHeader
         title="Weekend Escapes"
         subtitle={`${filteredEscapes.length} ${filteredEscapes.length === 1 ? 'escape' : 'escapes'} nearby`}
@@ -139,7 +140,8 @@ export function WeekendEscapesScreen({
                   <View className="flex-row items-center gap-1">
                     <Ionicons name="location-outline" size={13} color="#94A3B8" />
                     <SafeText className="text-xs text-tics-muted font-sharetech">
-                      {escape.distance.toFixed(1)} km · {escape.travelTime}
+                      {Number.isFinite(escape.distance) ? `${escape.distance.toFixed(1)} km` : 'Nearby'}
+                      {escape.travelTime ? ` · ${escape.travelTime}` : ''}
                     </SafeText>
                   </View>
                 </View>

@@ -16,12 +16,12 @@ export default function TripCard({ trip, onPress }: { trip: Trip; onPress: () =>
     <Pressable onPress={onPress} className="active:opacity-85">
       <Card
         accent="blue"
-        className={`flex-row items-center justify-between p-4 rounded-3xl bg-tics-amber/25 border border-tics-amber/10
+        className={`flex-row items-center justify-between p-4 rounded-4xl bg-tics-amber/25 border border-tics-amber/10
           }`}
       >
         <View className='flex-row flex-1 min-w-0 items-center gap-5'>
-          <View className={`py-3 px-3 rounded-full ${isCompletedOrCancelled ? 'bg-tics-navy/30' : 'bg-tics-amber/20 border border-tics-amber/10'}`}>
-            <Fontisto name="plane" size={24} color={isCompletedOrCancelled ? '#64748B' : '#64748B'} />
+          <View className={`py-3 px-3 rounded-full ${isCompletedOrCancelled ? 'bg-tics-navy/30' : 'bg-tics-amber/35 border border-tics-amber/20'}`}>
+            <Fontisto name="plane" size={24} color={isCompletedOrCancelled ? '#64748B' : 'rgba(226,232,240,0.72)'} />
           </View>
           <View>
             <View className="flex-row items-center">

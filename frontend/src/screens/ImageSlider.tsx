@@ -48,7 +48,7 @@ export default function ImageSlider() {
   return (
     <View
       style={{
-        height: 220,
+        height: 250,
         marginVertical: 18,
         overflow: "hidden",
         position: "relative",

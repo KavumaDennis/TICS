@@ -2,16 +2,19 @@ import { create } from 'zustand';
 import {
   collection,
   getDocs,
+  limit,
   onSnapshot,
   orderBy,
   query,
   type Unsubscribe,
-  Timestamp,
 } from 'firebase/firestore';
 
 import {
   assistantChat,
+  getProactiveTripBriefing,
+  type AssistantExecutedTool,
   type AssistantHistoryItem,
+  type ProactiveTripBriefing,
 } from '@/src/firebase/callables';
 
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
@@ -20,17 +23,38 @@ import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
    TYPES
 ========================= */
 
+export type AssistantSuggestedAction = {
+  id: string;
+  label: string;
+  icon: string;
+  route: string;
+};
+
 export type AssistantMessage = {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  executedTools?: AssistantExecutedTool[];
   createdAt?: any;
+};
+
+export type AssistantConversationSummary = {
+  id: string;
+  tripId?: string | null;
+  summary?: string;
+  lastMessage?: string;
+  status?: 'active' | 'archived';
+  messageCount?: number;
+  updatedAt?: any;
 };
 
 type AssistantState = {
   conversationId: string | null;
   tripId: string | null;
   messages: AssistantMessage[];
+  conversations: AssistantConversationSummary[];
+  suggestedActions: AssistantSuggestedAction[];
+  briefing: ProactiveTripBriefing | null;
   loading: boolean;
   sending: boolean;
   error: string | null;
@@ -42,10 +66,17 @@ type AssistantState = {
   thinking: boolean;
   /** Timestamp when conversation was last cleared — used to filter old messages */
   clearedAt: number | null;
+  /** When true, next sendMessage sends reset: true to backend to archive prior history and open a fresh server conversationId */
+  pendingReset: boolean;
+  /** Previous conversationId to archive when pendingReset triggers */
+  resetSourceConversationId: string | null;
 
-  startConversation: (uid: string, tripId: string | null) => void;
+  startConversation: (uid: string, tripId: string | null, explicitConversationId?: string | null) => void;
   stopConversation: () => void;
   resetConversation: (uid: string) => Promise<void>;
+  loadConversations: (uid: string) => Promise<void>;
+  selectConversation: (uid: string, conversationId: string, tripId?: string | null) => void;
+  fetchBriefing: (tripId: string | null) => Promise<void>;
   sendMessage: (input: {
     uid: string;
     tripId: string | null;
@@ -124,6 +155,9 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
   conversationId: null,
   tripId: null,
   messages: [],
+  conversations: [],
+  suggestedActions: [],
+  briefing: null,
   loading: false,
   sending: false,
   error: null,
@@ -131,6 +165,48 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
   pendingTripId: null,
   thinking: false,
   clearedAt: null,
+  pendingReset: false,
+  resetSourceConversationId: null,
+
+  loadConversations: async (uid) => {
+    try {
+      const db = getFirebaseFirestore();
+      const convCol = collection(db, 'users', uid, 'conversations');
+      const q = query(convCol, orderBy('updatedAt', 'desc'), limit(15));
+      const snap = await getDocs(q);
+      const conversations: AssistantConversationSummary[] = snap.docs
+        .map((d) => {
+          const data: any = d.data();
+          return {
+            id: d.id,
+            tripId: data.tripId ?? null,
+            summary: data.summary ? String(data.summary) : undefined,
+            lastMessage: data.lastMessage ? String(data.lastMessage) : undefined,
+            status: data.status === 'archived' ? ('archived' as const) : ('active' as const),
+            messageCount: typeof data.messageCount === 'number' ? data.messageCount : 0,
+            updatedAt: data.updatedAt,
+          };
+        })
+        .filter((c) => (c.messageCount ?? 0) > 0 || Boolean(c.lastMessage));
+      set({ conversations });
+    } catch (e) {
+      console.warn('[assistantStore] loadConversations error:', e);
+    }
+  },
+
+  selectConversation: (uid, conversationId, tripId = null) => {
+    set({ pendingReset: false, resetSourceConversationId: null, clearedAt: null });
+    get().startConversation(uid, tripId ?? null, conversationId);
+  },
+
+  fetchBriefing: async (tripId) => {
+    try {
+      const briefing = await getProactiveTripBriefing(tripId);
+      set({ briefing });
+    } catch {
+      // Non-critical — chat works fine without proactive briefing
+    }
+  },
 
   setPendingMessage: (message, tripId) => {
     console.log('[assistantStore] setPendingMessage called', {
@@ -149,10 +225,10 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
      START CONVERSATION
   ========================= */
 
-  startConversation: (uid, tripId) => {
+  startConversation: (uid, tripId, explicitConversationId) => {
     const db = getFirebaseFirestore();
     const effectiveTripId = get().pendingTripId ?? tripId;
-    const conversationId = buildConversationId(uid, effectiveTripId);
+    const conversationId = explicitConversationId || buildConversationId(uid, effectiveTripId);
 
     console.log('[assistantStore] startConversation', {
       uid,
@@ -175,27 +251,32 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       unsubMessages = null;
     }
 
+    const switchingConversation = activeConversationId !== null && activeConversationId !== conversationId;
     activeConversationId = conversationId;
 
-    // Don't clear messages here — start with whatever is in state.
-    // Only set loading if messages are empty.
-    const currentMessages = get().messages;
+    // Clear stale messages/actions when switching to a different trip or conversation
+    const currentMessages = switchingConversation ? [] : get().messages;
     set({
       conversationId,
       tripId: effectiveTripId,
+      messages: currentMessages,
+      suggestedActions: switchingConversation ? [] : get().suggestedActions,
       loading: currentMessages.length === 0,
       error: null,
       thinking: false,
     });
 
+    // Single Source of Truth: read from users/{uid}/conversations/{conversationId}/messages
     const msgCol = collection(
       db,
-      'assistant_conversations',
+      'users',
+      uid,
+      'conversations',
       conversationId,
-      'assistant_messages'
+      'messages',
     );
 
-    const q = query(msgCol, orderBy('createdAt', 'asc'));
+    const q = query(msgCol, orderBy('timestamp', 'asc'));
 
     unsubMessages = onSnapshot(
       q,
@@ -206,8 +287,9 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
           return {
             id: d.id,
             role: data.role === 'assistant' ? 'assistant' : 'user',
-            text: String(data.text ?? data.content ?? ''),
-            createdAt: data.createdAt ?? data.timestamp,
+            text: String(data.content ?? data.text ?? ''),
+            executedTools: Array.isArray(data.executedTools) ? data.executedTools : undefined,
+            createdAt: data.timestamp ?? data.createdAt,
           };
         });
 
@@ -261,6 +343,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       conversationId: null,
       tripId: null,
       messages: [],
+      suggestedActions: [],
       loading: false,
       sending: false,
       error: null,
@@ -270,8 +353,7 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
 
   /* =========================
      RESET CONVERSATION
-     Hides all previous messages from the UI permanently.
-     Messages remain in Firestore but are filtered by clearedAt timestamp.
+     Archives prior server conversation on next send and starts a fresh thread.
   ========================= */
 
   resetConversation: async (uid) => {
@@ -283,26 +365,29 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       unsubMessages = null;
     }
 
+    const previousConvId = get().conversationId ?? activeConversationId;
     activeConversationId = null;
-    const currentTripId = get().tripId;
 
     // Set the cleared timestamp to NOW — all messages before this point
     // will be filtered out by the snapshot listener
     const now = Date.now();
 
-    // Clear local state
+    // Clear local state and mark pendingReset so backend archives old history
     set({
       conversationId: null,
       tripId: null,
       messages: [],
+      suggestedActions: [],
       loading: false,
       sending: false,
       error: null,
       thinking: false,
       clearedAt: now,
+      pendingReset: true,
+      resetSourceConversationId: previousConvId,
     });
 
-    console.log('[assistantStore] resetConversation: clearedAt set to', new Date(now).toISOString());
+    console.log('[assistantStore] resetConversation: pendingReset armed, clearedAt =', new Date(now).toISOString());
   },
 
   /* =========================
@@ -316,45 +401,58 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
       return;
     }
 
-    // If no conversation is active, start one
-    if (!get().conversationId) {
-      get().startConversation(uid, tripId);
-      // Small delay for listener to register
-      await new Promise((r) => setTimeout(r, 500));
-    }
-
-    console.log('[assistantStore] sendMessage called', {
-      textPreview: trimmed.substring(0, 80) + '...',
-      uid,
-      tripId,
-      currentSending: get().sending,
-      conversationId: get().conversationId,
-    });
-
     if (get().sending) {
       console.warn('[assistantStore] already sending, skipping');
       return;
     }
 
-    set({ sending: true, error: null, thinking: true });
+    const shouldReset = get().pendingReset;
+    const resetSourceId = get().resetSourceConversationId;
+
+    // If no conversation is active and we aren't resetting, start the default one
+    if (!get().conversationId && !shouldReset) {
+      get().startConversation(uid, tripId);
+      // Small delay for listener to register
+      await new Promise((r) => setTimeout(r, 200));
+    }
+
+    const optimisticId = `local_user_${Date.now()}`;
+    set((state) => ({
+      sending: true,
+      error: null,
+      thinking: true,
+      messages: [
+        ...state.messages,
+        {
+          id: optimisticId,
+          role: 'user' as const,
+          text: trimmed,
+          createdAt: Date.now(),
+        },
+      ],
+    }));
 
     try {
-      const conversationId = get().conversationId;
-
-      console.log('[assistantStore] calling assistantChat function', {
-        conversationId,
-        hasConversationId: !!conversationId,
-      });
-
-      if (!conversationId) {
-        throw new Error('No conversation ID available');
-      }
+      const conversationId = shouldReset ? resetSourceId : get().conversationId;
 
       const chatRes = await assistantChat({
         message: trimmed,
         tripId,
-        conversationId,
+        conversationId: conversationId ?? undefined,
+        reset: shouldReset || undefined,
       });
+
+      const resolvedConvId = chatRes.conversationId || conversationId || buildConversationId(uid, tripId);
+
+      // If backend created a new conversationId (e.g. after reset), re-bind listener to it
+      if (shouldReset || (resolvedConvId && resolvedConvId !== activeConversationId)) {
+        set({ pendingReset: false, resetSourceConversationId: null, clearedAt: null });
+        get().startConversation(uid, tripId, resolvedConvId);
+      }
+
+      if (Array.isArray(chatRes?.suggestedActions)) {
+        set({ suggestedActions: chatRes.suggestedActions });
+      }
 
       // If Gemini is temporarily degraded, surface the message locally without persisting error noise
       if (chatRes.degraded && chatRes.answer) {
@@ -376,18 +474,19 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
 
       console.log('[assistantStore] assistantChat succeeded');
 
-      // Force-fetch messages after send to ensure UI updates even if snapshot
-      // doesn't fire in time for brand new conversations
-      const convId = conversationId as string;
+      // Force-fetch messages after send from canonical single-source collection
+      const convId = resolvedConvId;
       try {
         const db = getFirebaseFirestore();
         const msgCol = collection(
           db,
-          'assistant_conversations',
+          'users',
+          uid,
+          'conversations',
           convId,
-          'assistant_messages'
+          'messages',
         );
-        const q = query(msgCol, orderBy('createdAt', 'asc'));
+        const q = query(msgCol, orderBy('timestamp', 'asc'));
         const snap = await getDocs(q);
         const clearedAt = get().clearedAt;
         let msgs: AssistantMessage[] = snap.docs.map((d) => {
@@ -395,8 +494,9 @@ export const useAssistantStore = create<AssistantState>((set, get) => ({
           return {
             id: d.id,
             role: data.role === 'assistant' ? 'assistant' : 'user',
-            text: String(data.text ?? data.content ?? ''),
-            createdAt: data.createdAt ?? data.timestamp,
+            text: String(data.content ?? data.text ?? ''),
+            executedTools: Array.isArray(data.executedTools) ? data.executedTools : undefined,
+            createdAt: data.timestamp ?? data.createdAt,
           };
         });
 

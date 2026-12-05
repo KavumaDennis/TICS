@@ -8,7 +8,8 @@
  */
 import { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'expo-router';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -82,17 +83,17 @@ export default function MyPickupScreen() {
         setPickupLocation(`${loc.latitude.toFixed(4)}, ${loc.longitude.toFixed(4)}`);
         setUseCurrentLocation(true);
       } else {
-        Alert.alert('Error', 'Could not get current location. Please enter manually.');
+        showAppAlert('Error', 'Could not get current location. Please enter manually.');
       }
     } catch {
-      Alert.alert('Error', 'Location permission required. Please enter manually.');
+      showAppAlert('Error', 'Location permission required. Please enter manually.');
     }
   }, []);
 
   const handleRequestRide = useCallback(async () => {
     if (!uid || !operatorId || !activeTripId) {
       if (!operatorId) {
-        Alert.alert(
+        showAppAlert(
           'No Operator Selected',
           'Please go to the Bookings screen and select a tour operator first.',
           [
@@ -111,7 +112,7 @@ export default function MyPickupScreen() {
       return;
     }
     if (!pickupLocation.trim() || !destination.trim()) {
-      Alert.alert('Required', 'Please enter pickup and destination locations.');
+      showAppAlert('Required', 'Please enter pickup and destination locations.');
       return;
     }
 
@@ -131,7 +132,7 @@ export default function MyPickupScreen() {
         user?.name || user?.email || 'Traveler',
       );
 
-      Alert.alert(
+      showAppAlert(
         'Ride Requested!',
         `Your request has been sent to ${operatorName}. They will assign a driver shortly.`,
         [{ text: 'OK' }],
@@ -145,7 +146,7 @@ export default function MyPickupScreen() {
       setUseCurrentLocation(false);
       setShowForm(false);
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Failed to create ride request');
+      showAppAlert('Error', e?.message || 'Failed to create ride request');
     } finally {
       setSubmitting(false);
     }

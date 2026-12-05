@@ -71,16 +71,10 @@ export interface WeekendEscapeResult {
 /* ── Weather Enrichment ──────────────────────────────────────────────────────── */
 
 async function fetchWeather(lat: number, lng: number): Promise<string | null> {
-  const key = process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY;
-  if (!key) return null;
   try {
-    const res = await fetch(
-      `https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lng}&appid=${key}&units=metric`,
-      { signal: AbortSignal.timeout(5_000) }
-    );
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data.weather?.[0]?.description || null;
+    const { getDiscoveryWeather } = await import('@/src/firebase/callables');
+    const data = await getDiscoveryWeather(lat, lng);
+    return data?.condition || null;
   } catch {
     return null;
   }

@@ -115,7 +115,7 @@ export default function OperatorMatchingScreen() {
 
   if (loading) {
     return (
-      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <View className='p-1' style={{ flex: 1, backgroundColor: 'transparent' }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <ActivityIndicator size={32} color="#3B82F6" />
@@ -127,7 +127,7 @@ export default function OperatorMatchingScreen() {
 
   if (error) {
     return (
-      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <View className='p-1' style={{ flex: 1, backgroundColor: 'transparent' }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <Ionicons name="alert-circle" size={48} color="#EF4444" style={{ marginBottom: 16 }} />
@@ -155,7 +155,7 @@ export default function OperatorMatchingScreen() {
 
   if (results.length === 0) {
     return (
-      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e', }}>
+      <View className='p-1' style={{ flex: 1, backgroundColor: 'transparent' }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <Ionicons name="people" size={48} color="#64748b" style={{ marginBottom: 16 }} />
@@ -170,8 +170,7 @@ export default function OperatorMatchingScreen() {
           </SafeText>
           <Pressable
             onPress={() => router.back()}
-            className="rounded-full px-6 py-4 flex-row items-center"
-            style={{ backgroundColor: 'rgba(59,130,246,0.2)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.35)' }}
+            className="rounded-full px-6 py-4 flex-row items-center bg-tics-amber/35 border border-tics-amber/20"
           >
             <Ionicons name="options-outline" size={18} color="#60A5FA" style={{ marginRight: 8 }} />
             <SafeText className="font-sharetech" style={{ color: '#F8FAFC', fontSize: 14 }}>Edit Trip & Services</SafeText>
@@ -183,11 +182,11 @@ export default function OperatorMatchingScreen() {
   }
 
   return (
-    <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+    <View className='p-1' style={{ flex: 1, backgroundColor: 'transparent' }}>
       <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
       {(activeCountryLabel || activeServiceLabels.length > 0) && (
         <View
-          className="mx-1 mt-3 mb-2 rounded-2xl border border-tics-amber/30 bg-tics-amber/15 px-3.5 py-2.5 flex-row items-center gap-2"
+          className="mx-1 mt-3 mb-2 rounded-full border border-tics-amber/20 bg-tics-amber/35 px-3.5 py-3 flex-row items-center gap-2"
         >
           <Ionicons name="funnel-outline" size={14} color="#60A5FA" />
           <SafeText className="font-sharetech flex-1" style={{ color: '#cbd5e1', fontSize: 11 }} numberOfLines={2}>
@@ -246,11 +245,8 @@ function OperatorCard({
     <View style={{
       marginBottom: 14,
       overflow: 'hidden',
-      borderWidth: 1,
-      borderColor: selected ? 'rgba(34,197,94,0.5)' : 'rgba(59,130,246,0.32)',
-      backgroundColor: selected ? 'rgba(34,197,94,0.08)' : undefined,
     }}
-    className='rounded-3xl bg-tics-amber/20'
+    className='rounded-3xl bg-tics-amber/25 border border-tics-amber/10'
     >
       <View style={{ flexDirection: 'row', padding: 14, alignItems: 'center' }}>
         {avatar ? (
@@ -321,7 +317,7 @@ function OperatorCard({
                 gap: 3,
               }}>
                 <Ionicons name="checkmark-circle" size={10} color="#22C55E" />
-                <SafeText style={{ color: '#22C55E', fontSize: 9, fontWeight: '700' }}>
+                <SafeText className='font-sharetech' style={{ color: '#22C55E', fontSize: 9 }}>
                   Selected
                 </SafeText>
               </View>
@@ -335,7 +331,7 @@ function OperatorCard({
                 paddingVertical: 1,
                 alignSelf: 'flex-start',
               }}>
-                <SafeText style={{ color: '#22C55E', fontSize: 9, fontWeight: '700' }}>
+                <SafeText className='font-sharetech' style={{ color: '#22C55E', fontSize: 9,}}>
                   Strong Match
                 </SafeText>
               </View>
@@ -348,7 +344,7 @@ function OperatorCard({
         {countries.length > 0 && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 8 }}>
             <Ionicons name="globe-outline" size={12} color="#60A5FA" />
-            <SafeText className="font-sharetech" style={{ color: '#94a3b8', fontSize: 11 }}>
+            <SafeText className="font-sharetech text-tics-text" style={{ fontSize: 11 }}>
               Operates in: {countries.join(', ')}
             </SafeText>
           </View>
@@ -358,7 +354,7 @@ function OperatorCard({
             {declaredServices.slice(0, 4).map((svc) => {
               const label = TRIP_SERVICES.find((s) => s.key === svc)?.label || svc.replace(/_/g, ' ');
               return (
-                <View key={svc} className="rounded-full px-2.5 py-0.5" style={{ backgroundColor: 'rgba(59,130,246,0.16)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.28)' }}>
+                <View key={svc} className="rounded-full px-2.5 py-1" style={{ backgroundColor: 'rgba(59,130,246,0.35)', borderWidth: 1, borderColor: 'rgba(59,130,246,0.28)' }}>
                   <SafeText className="font-sharetech" style={{ color: '#93C5FD', fontSize: 10 }}>
                     {label}
                   </SafeText>
@@ -401,10 +397,10 @@ function OperatorCard({
               flex: 1,
               backgroundColor: 'rgba(255,255,255,0.05)',
               borderWidth: 1,
-              borderColor: 'rgba(59,130,246,0.35)',
+              borderColor: 'rgba(59,130,246,0.45)',
               alignItems: 'center',
             }}
-            className='rounded-full p-4 font-sharetech'
+            className='rounded-full p-5 font-sharetech'
           >
             <SafeText className='font-sharetech' style={{ color: '#60A5FA', fontSize: 12 }}>
               View Details
@@ -417,9 +413,9 @@ function OperatorCard({
               backgroundColor: '#22C55E',
               alignItems: 'center',
             }}
-            className='rounded-full p-4 font-sharetech'
+            className='rounded-full p-5 font-sharetech'
           >
-            <SafeText className='font-sharetech' style={{ color: '#0a0b1e', fontSize: 12, fontWeight: '700' }}>
+            <SafeText className='font-sharetech' style={{ color: '#0a0b1e', fontSize: 12,}}>
               Continue
             </SafeText>
           </Pressable>
@@ -429,10 +425,9 @@ function OperatorCard({
           <Pressable
             onPress={() => onChoose(op)}
             style={{
-              backgroundColor: '#3B82F6',
               alignItems: 'center',
             }}
-            className='rounded-full p-4 font-sharetech'
+            className='rounded-full p-4 font-sharetech bg-tics-amber/25 border border-tics-amber/10 py-5'
           >
             <SafeText className='font-sharetech' style={{ color: '#FFF', fontSize: 12 }}>
               {hasSelection ? 'Change to this operator' : 'Select this operator'}

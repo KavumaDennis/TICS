@@ -213,6 +213,8 @@ export function filterAndSortAlerts<T extends AlertLike>(
 
 export interface RecommendationLike {
   id: string;
+  tripId?: string;
+  title?: string;
   kind: string;
   urgency?: 'high' | 'medium' | 'low';
   confidenceScore?: number;
@@ -233,6 +235,53 @@ const REC_TAB_KINDS: Record<RecTabId, string[]> = {
 
 const URGENCY_RANK: Record<string, number> = { high: 0, medium: 1, low: 2 };
 
+export function isRecommendationExpired(rec: RecommendationLike, nowMs = Date.now()): boolean {
+  const exp = toMillis(rec.expiresAt);
+  return exp != null && exp <= nowMs;
+}
+
+/**
+ * Deduplicate recommendations that share the same trip, kind, and normalized
+ * title — keeping the newest record so repeated monitoring cycles never stack
+ * duplicate cards.
+ */
+export function dedupeRecommendations<T extends RecommendationLike>(items: T[]): T[] {
+  const sorted = [...items].sort(
+    (a, b) => (toMillis(b.createdAt) ?? 0) - (toMillis(a.createdAt) ?? 0),
+  );
+
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of sorted) {
+    const titleKey = (item.title || '').trim().toLowerCase();
+    const key = titleKey
+      ? [item.tripId ?? '', item.kind, titleKey].join('|')
+      : item.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+export function countRecommendationsByTab<T extends RecommendationLike>(
+  items: T[],
+  opts: { dismissedIds?: Set<string>; nowMs?: number } = {},
+): Record<RecTabId, number> {
+  const active = filterAndSortRecommendations(items, {
+    tab: 'all',
+    dismissedIds: opts.dismissedIds,
+    nowMs: opts.nowMs,
+  });
+  return {
+    all: active.length,
+    weather: active.filter((r) => REC_TAB_KINDS.weather.includes(r.kind)).length,
+    flight: active.filter((r) => REC_TAB_KINDS.flight.includes(r.kind)).length,
+    timing: active.filter((r) => REC_TAB_KINDS.timing.includes(r.kind)).length,
+    tips: active.filter((r) => REC_TAB_KINDS.tips.includes(r.kind)).length,
+  };
+}
+
 export function filterAndSortRecommendations<T extends RecommendationLike>(
   items: T[],
   opts: {
@@ -245,10 +294,10 @@ export function filterAndSortRecommendations<T extends RecommendationLike>(
   const { tab = 'all', sort = 'priority', dismissedIds, nowMs = Date.now() } = opts;
   const kinds = REC_TAB_KINDS[tab] ?? [];
 
-  const filtered = items.filter((item) => {
+  const unique = dedupeRecommendations(items);
+  const filtered = unique.filter((item) => {
     if (dismissedIds?.has(item.id)) return false;
-    const exp = toMillis(item.expiresAt);
-    if (exp != null && exp <= nowMs) return false;
+    if (isRecommendationExpired(item, nowMs)) return false;
     if (kinds.length > 0 && !kinds.includes(item.kind)) return false;
     return true;
   });
@@ -383,6 +432,12 @@ export function detectRecoveryLiveConflict(input: RecoveryLiveCheckInput): strin
     }
     if (typeof input.delayMinutes === 'number' && input.delayMinutes <= 15 && fs === 'active') {
       return 'Live flight monitoring currently shows minimal or no delay. Verify with your airline before making changes.';
+    }
+  }
+
+  if (input.planDisruptionType === 'flight_diverted') {
+    if (fs === 'landed' || fs === 'arrived') {
+      return 'Live flight monitoring shows your flight has landed. Confirm your arrival airport and complete or dismiss this plan.';
     }
   }
 

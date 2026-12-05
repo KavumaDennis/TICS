@@ -28,7 +28,9 @@ import {
 import { SafeText } from '@/src/components/responsive/SafeText';
 import PersistentTabBar from '@/src/components/PersistentTabBar';
 import BottomSheet from '@/src/components/ui/BottomSheet';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
 import { useAlertModal } from '@/src/components/AlertModal';
+import { toast } from '@/src/components/ui/ToastProvider';
 import {
   FilterChip,
   HeaderIconButton,
@@ -273,11 +275,58 @@ export default function RecoveryTripScreen() {
 
   // 4: traveler actions
   const toggleAction = async (action: RecoveryAction) => {
-    const current = planRef.current;
+    let current = planRef.current;
     if (!current || action.completed) return;
     setCompletingIds((prev) => new Set(prev).add(action.id));
     setActionError(null);
     try {
+      // Auto-accept an 'active' plan when the traveler begins executing steps
+      // so they can cleanly reach "Mark Recovery Complete" without getting stuck.
+      if (current.status === 'active') {
+        await updateRecoveryPlanStatus(current, 'accepted');
+        current = { ...current, status: 'accepted' };
+        setPlan(current);
+      }
+
+      // Execute real server-side ecosystem ripple when applicable
+      const actionLabel = String((action as any).label || (action as any).title || '');
+      const lower = `${actionLabel} ${action.description || ''}`.toLowerCase();
+      const canShiftPickup =
+        current.disruption.type !== 'flight_cancelled' &&
+        current.disruption.type !== 'flight_diverted';
+
+      if (trip?.id) {
+        const { executeRecoveryAction } = await import('@/src/services/EcosystemService');
+        const resolvedDelayMinutes =
+          (typeof flight?.delayMinutes === 'number' && flight.delayMinutes > 0
+            ? flight.delayMinutes
+            : typeof current.disruption.details?.delayMinutes === 'number' &&
+                current.disruption.details.delayMinutes > 0
+              ? current.disruption.details.delayMinutes
+              : 45);
+
+        if (canShiftPickup && (action.target === 'driver' || /(pickup|transfer|shift)/.test(lower))) {
+          await executeRecoveryAction({
+            tripId: trip.id,
+            actionType: 'shift_pickup',
+            delayMinutes: resolvedDelayMinutes,
+            note: actionLabel || action.description,
+          }).catch((syncErr) => {
+            console.warn('[RecoveryTripScreen] shift_pickup sync warning:', syncErr);
+            toast.info('Step checked off. Operator pickup sync will retry.');
+          });
+        } else if (action.target === 'hotel' || /(hotel|accommodation|check-in|lodge)/.test(lower)) {
+          await executeRecoveryAction({
+            tripId: trip.id,
+            actionType: 'notify_hotel_late_arrival',
+            note: actionLabel || action.description,
+          }).catch((syncErr) => {
+            console.warn('[RecoveryTripScreen] hotel notify sync warning:', syncErr);
+            toast.info('Step checked off. Hotel late-arrival sync will retry.');
+          });
+        }
+      }
+
       const updated = await persistRecoveryAction(current, action.id);
       setPlan(updated);
     } catch (err: any) {
@@ -295,15 +344,35 @@ export default function RecoveryTripScreen() {
     nextStatus: 'accepted' | 'dismissed' | 'completed' | 'assistance_requested',
     assistanceMessage?: string,
   ) => {
-    const current = planRef.current;
+    let current = planRef.current;
     if (!current) return;
     setBusyStatus(nextStatus);
     setActionError(null);
     try {
+      // If completing from 'assistance_requested' or 'active' with all steps done,
+      // transition through 'accepted' first to satisfy the strict state machine.
+      if (nextStatus === 'completed' && current.status !== 'accepted') {
+        await updateRecoveryPlanStatus(current, 'accepted');
+        current = { ...current, status: 'accepted' };
+        setPlan(current);
+      }
+
       await updateRecoveryPlanStatus(current, nextStatus, { assistanceMessage });
+
       if (nextStatus === 'assistance_requested') {
         setAssistVisible(false);
         setAssistMessage('');
+        // Create/update the contextual recovery chat thread on the backend
+        if (trip?.id) {
+          const { executeRecoveryAction } = await import('@/src/services/EcosystemService');
+          await executeRecoveryAction({
+            tripId: trip.id,
+            actionType: 'request_operator_assist',
+            note: assistanceMessage,
+          }).catch((err) => {
+            console.warn('[RecoveryTripScreen] request_operator_assist chat sync:', err);
+          });
+        }
         const operatorId = await getActiveOperator(uid ?? '', trip?.id ?? '')
           .then((rel) => rel?.operatorId ?? null)
           .catch(() => null);
@@ -313,6 +382,7 @@ export default function RecoveryTripScreen() {
           tripId: trip?.id ?? '',
           message: assistanceMessage ?? null,
         });
+        toast.success('Operator notified for recovery assistance.');
       }
     } catch (err: any) {
       setActionError(err?.message ?? 'Action failed. Please retry.');
@@ -365,7 +435,7 @@ export default function RecoveryTripScreen() {
 
   if (!trip) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Trip Recovery" onBack={() => router.back()} />
         <StateView
           variant="empty"
@@ -381,7 +451,7 @@ export default function RecoveryTripScreen() {
 
   if (phase === 'loading') {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Trip Recovery" subtitle={trip.title} onBack={() => router.back()} />
         <StateView
           variant="loading"
@@ -394,7 +464,7 @@ export default function RecoveryTripScreen() {
 
   if (phase === 'error') {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Trip Recovery" subtitle={trip.title} onBack={() => router.back()} />
         <StateView
           variant="error"
@@ -414,7 +484,7 @@ export default function RecoveryTripScreen() {
 
   if (!plan) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Trip Recovery" subtitle={trip.title} onBack={() => router.back()} />
         <StateView
           variant="empty"
@@ -443,7 +513,7 @@ export default function RecoveryTripScreen() {
   const planHistory = Array.isArray(plan.history) ? plan.history : [];
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       <ScreenHeader
         title="Recovery Plan"
         subtitle={`${trip.title}${trip.flightNumber ? ` · ${trip.flightNumber}` : ''}`}
@@ -489,6 +559,32 @@ export default function RecoveryTripScreen() {
             </SafeText>
           </View>
         )}
+
+        {/* Traveler Assistance Request (Visible once submitted) */}
+        {plan.assistanceMessage ? (
+          <View className="rounded-3xl border border-tics-blue/35 bg-tics-blue/12 p-4">
+            <View className="flex-row items-center justify-between gap-2 mb-1.5">
+              <View className="flex-row items-center gap-2">
+                <Ionicons name="chatbubble-ellipses-outline" size={16} color="#60A5FA" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-300 text-[11px] uppercase tracking-wider">
+                  Your Assistance Request
+                </SafeText>
+              </View>
+              <Pressable
+                onPress={() => router.push(`/chat/recovery_${trip.id}` as any)}
+                className="flex-row items-center gap-1 rounded-full bg-tics-blue/25 border border-tics-blue/40 px-2.5 py-1"
+              >
+                <Ionicons name="open-outline" size={11} color="#93C5FD" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-200 text-[10px]">
+                  Open Chat
+                </SafeText>
+              </Pressable>
+            </View>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[13px] leading-5">
+              {plan.assistanceMessage}
+            </SafeText>
+          </View>
+        ) : null}
 
         {/* Confirmed Operator Response */}
         {plan.operatorResponse?.note ? (
@@ -707,73 +803,77 @@ export default function RecoveryTripScreen() {
             {plan.status !== 'completed' && (
               <View className="flex-row gap-2.5">
                 {plan.status !== 'accepted' && (
-                  <Pressable
-                    onPress={() => void changeStatus('accepted')}
+                  <InteractiveActionButton
+                    label="Accept Plan"
+                    confirmedLabel="Accepted"
+                    loading={busyStatus === 'accepted'}
                     disabled={busyStatus != null}
-                    className="flex-1 rounded-full bg-tics-green/20 border border-tics-green/40 py-3.5 px-4 items-center flex-row justify-center gap-1.5 active:opacity-80"
-                  >
-                    {busyStatus === 'accepted' ? (
-                      <ActivityIndicator size="small" color="#22C55E" />
-                    ) : (
-                      <>
-                        <Ionicons name="checkmark-circle-outline" size={16} color="#22C55E" />
-                        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-green text-[12px]">
-                          Accept Plan
-                        </SafeText>
-                      </>
-                    )}
-                  </Pressable>
+                    onPress={() => void changeStatus('accepted')}
+                    effect="spark"
+                    dotColor="#22C55E"
+                    icon={<Ionicons name="checkmark-circle-outline" size={16} color="#22C55E" />}
+                    containerClassName="flex-1"
+                    className="rounded-full bg-tics-green/20 border border-tics-green/40 py-3.5 px-4"
+                    textClassName="text-tics-green text-[12px]"
+                  />
                 )}
 
-                <Pressable
-                  onPress={() => setAssistVisible(true)}
-                  disabled={busyStatus != null}
-                  className="flex-1 rounded-full bg-tics-blue/20 border border-tics-blue/40 py-3.5 px-4 items-center flex-row justify-center gap-1.5 active:opacity-80"
-                >
-                  <Ionicons name="chatbubble-ellipses-outline" size={16} color="#93C5FD" />
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-blue-200 text-[12px]">
-                    Ask Operator
-                  </SafeText>
-                </Pressable>
+                {plan.status === 'assistance_requested' ? (
+                  <InteractiveActionButton
+                    label="Recovery Chat"
+                    disabled={busyStatus != null}
+                    onPress={() => router.push(`/chat/recovery_${trip.id}` as any)}
+                    effect="pulse"
+                    icon={<Ionicons name="chatbubbles-outline" size={16} color="#93C5FD" />}
+                    containerClassName="flex-1"
+                    className="rounded-full bg-tics-blue/25 border border-tics-blue/45 py-3.5 px-4"
+                    textClassName="text-blue-200 text-[12px]"
+                  />
+                ) : (
+                  <InteractiveActionButton
+                    label="Ask Operator"
+                    disabled={busyStatus != null}
+                    onPress={() => setAssistVisible(true)}
+                    effect="pulse"
+                    icon={<Ionicons name="chatbubble-ellipses-outline" size={16} color="#93C5FD" />}
+                    containerClassName="flex-1"
+                    className="rounded-full bg-tics-blue/20 border border-tics-blue/40 py-3.5 px-4"
+                    textClassName="text-blue-200 text-[12px]"
+                  />
+                )}
 
-                <Pressable
-                  onPress={confirmDismiss}
+                <InteractiveActionButton
+                  label="Dismiss"
+                  loading={busyStatus === 'dismissed'}
                   disabled={busyStatus != null}
-                  className="rounded-full border border-white/15 bg-white/[0.05] px-4 py-3.5 items-center justify-center active:opacity-80"
-                >
-                  {busyStatus === 'dismissed' ? (
-                    <ActivityIndicator size="small" color="#94A3B8" />
-                  ) : (
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[12px]">
-                      Dismiss
-                    </SafeText>
-                  )}
-                </Pressable>
+                  onPress={confirmDismiss}
+                  effect="pulse"
+                  hapticStyle="warning"
+                  dotColor="#94A3B8"
+                  className="rounded-full border border-white/15 bg-white/[0.05] px-4 py-3.5"
+                  textClassName="text-tics-muted text-[12px]"
+                />
               </View>
             )}
 
-            {plan.status === 'accepted' && (
-              <Pressable
-                onPress={confirmComplete}
+            {(plan.status === 'accepted' || (plan.status === 'assistance_requested' && complete)) && (
+              <InteractiveActionButton
+                label={complete ? 'Mark Recovery Complete' : `Complete all ${pendingCount} remaining step${pendingCount !== 1 ? 's' : ''} to finish`}
+                confirmedLabel="Recovery Complete!"
+                loading={busyStatus === 'completed'}
                 disabled={!complete || busyStatus != null}
+                onPress={confirmComplete}
+                effect="celebrate"
+                dotColor="#F8FAFC"
+                icon={<Ionicons name="shield-checkmark-outline" size={17} color="#F8FAFC" />}
                 className={[
-                  'rounded-full py-4 px-5 items-center justify-center flex-row gap-2 border',
+                  'rounded-full py-4 px-5 border',
                   complete
-                    ? 'bg-tics-amber/40 border-tics-amber/50 active:opacity-80'
+                    ? 'bg-tics-amber/40 border-tics-amber/50'
                     : 'bg-white/[0.03] border-white/10 opacity-50',
                 ].join(' ')}
-              >
-                {busyStatus === 'completed' ? (
-                  <ActivityIndicator size="small" color="#F8FAFC" />
-                ) : (
-                  <>
-                    <Ionicons name="shield-checkmark-outline" size={17} color="#F8FAFC" />
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[13px]">
-                      {complete ? 'Mark Recovery Complete' : `Complete all ${pendingCount} remaining step${pendingCount !== 1 ? 's' : ''} to finish`}
-                    </SafeText>
-                  </>
-                )}
-              </Pressable>
+                textClassName="text-tics-text text-[13px]"
+              />
             )}
           </View>
         )}
@@ -897,7 +997,7 @@ export default function RecoveryTripScreen() {
           multiline
           numberOfLines={3}
           className="rounded-2xl border border-white/10 bg-white/[0.05] px-4 py-3 text-tics-text text-[13px]"
-          style={{ textAlignVertical: 'top', minHeight: 96 }}
+          style={{ fontFamily: 'ShareTech_400Regular', textAlignVertical: 'top', minHeight: 96 }}
         />
         {actionError && (
           <SafeText allowUnlimited className="mt-3 text-tics-red text-[12px]">

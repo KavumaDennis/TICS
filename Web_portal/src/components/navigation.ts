@@ -9,6 +9,13 @@ import {
   Inbox,
   LifeBuoy,
   UserCog,
+  MessageSquare,
+  Smartphone,
+  Building2,
+  Sparkles,
+  Wallet,
+  Star,
+  ShieldCheck,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -17,6 +24,7 @@ export interface NavItem {
   label: string;
   icon: LucideIcon;
   description: string;
+  adminOnly?: boolean;
 }
 
 export interface NavGroup {
@@ -92,16 +100,59 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: LifeBuoy,
         description: 'Disruption plans needing operator input',
       },
+      {
+        path: '/inbox',
+        label: 'Traveler Inbox',
+        icon: MessageSquare,
+        description: 'Contextual traveler & pickup coordination threads',
+      },
+      {
+        path: '/driver',
+        label: 'Driver Companion',
+        icon: Smartphone,
+        description: 'Live driver dispatch & 4-digit Pickup PIN handshake',
+      },
+      {
+        path: '/payments',
+        label: 'Payments & Escrow',
+        icon: Wallet,
+        description: 'Traveler deposits held in escrow and completed payouts',
+      },
+      {
+        path: '/reviews',
+        label: 'Reviews & Trust',
+        icon: Star,
+        description: 'Verified post-trip ratings, tags and Premier tier status',
+      },
     ],
   },
   {
     label: 'Account',
     items: [
       {
+        path: '/wrapped',
+        label: 'Year Wrapped',
+        icon: Sparkles,
+        description: 'Annual operator impact showcase & shareable award card',
+      },
+      {
+        path: '/organization',
+        label: 'Organization & B2B',
+        icon: Building2,
+        description: 'Agency, hotel concierge & corporate duty-of-care desk',
+      },
+      {
         path: '/profile',
         label: 'My Profile',
         icon: UserCog,
         description: 'Operator details and contact information',
+      },
+      {
+        path: '/admin/applications',
+        label: 'Approval Queue',
+        icon: ShieldCheck,
+        description: 'Admin-only operator onboarding review and claims approval',
+        adminOnly: true,
       },
     ],
   },

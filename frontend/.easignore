@@ -3,3 +3,13 @@ android/
 ios/
 .cxx/
 build/
+dist/
+tmp/
+.env
+.env.local
+.env.*.local
+serviceAccountKey.json
+*.log
+*.pem
+*.p12
+*.keystore

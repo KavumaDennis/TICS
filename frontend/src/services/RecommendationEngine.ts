@@ -15,7 +15,7 @@
  */
 
 import { fetchCountryImages } from '@/src/services/PexelsService';
-import { assistantChat } from '@/src/firebase/callables';
+import { exploreDiscoverAI } from '@/src/firebase/callables';
 import {
   getAllDestinations,
   getDestinationsByCategories,
@@ -142,17 +142,13 @@ async function checkDestinationWeather(
   lat: number,
   lng: number
 ): Promise<{ score: number; isSevere: boolean }> {
-  const apiKey = process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY;
-  if (!apiKey) return { score: 15, isSevere: false }; // default if no key
-
   try {
-    const url = `https://api.openweathermap.org/data/2.5/weather?lat=${lat}&lon=${lng}&units=metric&appid=${apiKey}`;
-    const res = await fetch(url);
-    if (!res.ok) return { score: 15, isSevere: false };
+    const { getDiscoveryWeather } = await import('@/src/firebase/callables');
+    const data = await getDiscoveryWeather(lat, lng);
+    if (!data) return { score: 15, isSevere: false };
 
-    const data = await res.json();
-    const main = data.weather?.[0]?.main?.toLowerCase() ?? '';
-    const temp = data.main?.temp ?? 25;
+    const main = (data.weatherMain ?? '').toLowerCase();
+    const temp = data.tempC ?? 25;
 
     // Severe weather conditions
     const severeConditions = ['thunderstorm', 'hurricane', 'tornado', 'extreme'];
@@ -276,14 +272,16 @@ async function callGeminiForDestinations(
 ): Promise<GeminiDestination[]> {
   try {
     const prompt = buildGeminiPrompt(userContext);
-    const res = await assistantChat({
-      message: prompt,
-      instruction: 'You are a travel recommendation AI. Generate personalized travel destinations in JSON only. Return ONLY valid JSON, no markdown, no explanation.',
+    const res = await exploreDiscoverAI({
+      systemPrompt: 'You are a travel recommendation AI. Generate personalized travel destinations in JSON only. Return ONLY valid JSON, no markdown, no explanation.',
+      userPrompt: prompt,
+      maxOutputTokens: 1600,
+      temperature: 0.4,
     });
 
-    if (res?.answer) {
+    if (res?.text) {
       // Try to parse JSON from the response
-      const jsonMatch = res.answer.match(/\{[\s\S]*\}/);
+      const jsonMatch = res.text.match(/\{[\s\S]*\}/);
       if (jsonMatch) {
         const parsed: GeminiResponse = JSON.parse(jsonMatch[0]);
         if (parsed.destinations?.length) {
@@ -393,16 +391,28 @@ async function generateAIInsight(
   userContext: UserTravelContext
 ): Promise<string> {
   try {
-    const res = await assistantChat({
-      message: `Generate a 2-3 sentence personalized travel insight for ${destination.name}, ${destination.country}.`,
-      instruction: `You are a travel AI. Generate a brief personalized insight about why ${destination.name} is ideal for this traveler based on: 
+    const res = await exploreDiscoverAI({
+      systemPrompt: `You are a travel AI. Return ONLY valid JSON matching {"insight": "2-3 concise sentences"} explaining why ${destination.name} is ideal for this traveler based on:
       - Traveler's country: ${userContext.country || 'Unknown'}
       - Season: ${getCurrentSeason().season}
       - Reason recommended: ${destination.reason}
       - Current month: ${new Date(0, getCurrentSeason().month - 1).toLocaleString('en', { month: 'long' })}
-      Keep it concise, specific, and actionable. Return ONLY the insight text, no prefixes.`,
+      Keep it concise, specific, and actionable.`,
+      userPrompt: `Generate a 2-3 sentence personalized travel insight for ${destination.name}, ${destination.country}.`,
+      maxOutputTokens: 256,
+      temperature: 0.5,
     });
-    return res?.answer || destination.reason;
+    if (res?.text) {
+      try {
+        const parsed = JSON.parse(res.text);
+        if (typeof parsed?.insight === 'string' && parsed.insight.trim()) {
+          return parsed.insight.trim();
+        }
+      } catch {
+        return res.text.trim();
+      }
+    }
+    return destination.reason;
   } catch {
     return destination.reason;
   }

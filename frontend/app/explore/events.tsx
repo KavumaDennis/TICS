@@ -33,7 +33,7 @@ export default function ExploreEventsRoute() {
 
   return (
     <ThemeProvider value={darkNavTheme}>
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <View style={{ flex: 1, backgroundColor: 'transparent' }}>
         <EventsScreen
           onNavigateToEvent={navigateToEvent}
           onCoordinateJourney={coordinateJourney}

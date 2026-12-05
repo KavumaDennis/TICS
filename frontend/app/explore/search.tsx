@@ -25,7 +25,7 @@ export default function ExploreSearchRoute() {
 
   return (
     <ThemeProvider value={darkNavTheme}>
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <View style={{ flex: 1, backgroundColor: 'transparent' }}>
         <SearchScreen
           initialQuery={q}
           onNavigateToDestination={navigateToDestination}

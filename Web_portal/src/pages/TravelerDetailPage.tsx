@@ -136,8 +136,22 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
 
     mapRef.current = map;
 
-    // Add destination marker
-    if (hasDest && assignment.destinationLat && assignment.destinationLng) {
+    const buildSafePopup = (heading: string, body: string) => {
+      const container = document.createElement('div');
+      const strong = document.createElement('strong');
+      strong.textContent = heading;
+      container.appendChild(strong);
+      container.appendChild(document.createElement('br'));
+      container.appendChild(document.createTextNode(body));
+      return container;
+    };
+
+    // Add destination marker (use != null because Uganda crosses the Equator at lat 0.0)
+    if (hasDest && assignment.destinationLat != null && assignment.destinationLng != null) {
+      const destLabel =
+        typeof assignment.destination === 'string'
+          ? assignment.destination
+          : assignment.destination?.name || 'Drop-off point';
       const destMarker = L.marker([assignment.destinationLat, assignment.destinationLng], {
         icon: L.divIcon({
           html: `<div style="width: 24px; height: 24px; background: #8B5CF6; border: 4px solid white; border-radius: 50%;"></div>`,
@@ -146,12 +160,12 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
           iconAnchor: [12, 12],
         }),
       }).addTo(map);
-      destMarker.bindPopup(`<strong>Destination</strong><br/>${assignment.destination || 'Drop-off point'}`);
+      destMarker.bindPopup(buildSafePopup('Destination', destLabel));
       markersRef.current.push(destMarker);
     }
 
     // Add traveler/driver location marker
-    if (hasLocation && assignment.currentLat && assignment.currentLng) {
+    if (hasLocation && assignment.currentLat != null && assignment.currentLng != null) {
       const travelerMarker = L.marker([assignment.currentLat, assignment.currentLng], {
         icon: L.divIcon({
           html: `<div style="width: 24px; height: 24px; background: #3B82F6; border: 4px solid white; border-radius: 50%;"></div>`,
@@ -160,12 +174,19 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
           iconAnchor: [12, 12],
         }),
       }).addTo(map);
-      travelerMarker.bindPopup(`<strong>Current Location</strong><br/>${assignment.driverName || 'Traveler'}`);
+      travelerMarker.bindPopup(buildSafePopup('Current Location', assignment.driverName || 'Traveler'));
       markersRef.current.push(travelerMarker);
     }
 
     // Draw route line if we have both points
-    if (hasLocation && hasDest && assignment.currentLat && assignment.currentLng && assignment.destinationLat && assignment.destinationLng) {
+    if (
+      hasLocation &&
+      hasDest &&
+      assignment.currentLat != null &&
+      assignment.currentLng != null &&
+      assignment.destinationLat != null &&
+      assignment.destinationLng != null
+    ) {
       const routeLine = L.polyline(
         [[assignment.currentLat, assignment.currentLng], [assignment.destinationLat, assignment.destinationLng]],
         {
@@ -235,7 +256,11 @@ function LiveMap({ assignment }: { assignment: AssignmentDoc & { id: string } })
             <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent-500" />
             <div className="min-w-0">
               <span className="micro-label block">Destination</span>
-              <span className="truncate text-xs font-medium text-ink">{assignment.destination}</span>
+              <span className="truncate text-xs font-medium text-ink">
+                {typeof assignment.destination === 'string'
+                  ? assignment.destination
+                  : assignment.destination?.name || 'Drop-off point'}
+              </span>
             </div>
           </div>
         )}
@@ -321,13 +346,23 @@ export default function TravelerDetailPage() {
           }, () => {}),
         );
 
-        const ridesQ = query(
-          collection(db, 'rides'),
-          where('travelerId', '==', userId),
-          where('tripId', '==', snap.id),
-          orderBy('completedAt', 'desc'),
-          firestoreLimit(50),
-        );
+        const ridesQ =
+          operator.role === 'admin'
+            ? query(
+                collection(db, 'rides'),
+                where('travelerId', '==', userId),
+                where('tripId', '==', snap.id),
+                orderBy('completedAt', 'desc'),
+                firestoreLimit(50),
+              )
+            : query(
+                collection(db, 'rides'),
+                where('operatorId', '==', operator.uid),
+                where('travelerId', '==', userId),
+                where('tripId', '==', snap.id),
+                orderBy('completedAt', 'desc'),
+                firestoreLimit(50),
+              );
         innerCleanups.push(
           onSnapshot(ridesQ, (ridesSnap) => {
             setRides(ridesSnap.docs.map(d => ({ id: d.id, ...d.data() } as RideRecord)));
@@ -432,9 +467,17 @@ export default function TravelerDetailPage() {
 
   const actAssign = assignments.find(a => a.status !== 'cancelled' && a.status !== 'completed');
   const trackableAssign = assignments.find(a =>
-    // Include assigned (when operator assigns via web portal, status is 'assigned')
-    // Include all active ride statuses for live tracking
-    ['assigned', 'driver_arrived', 'ride_started', 'near_destination', 'in_progress'].includes(a.status)
+    // Include all active canonical and legacy ride statuses for live tracking
+    [
+      'assigned',
+      'en_route',
+      'driver_en_route',
+      'arrived',
+      'driver_arrived',
+      'ride_started',
+      'in_progress',
+      'near_destination',
+    ].includes(a.status)
   );
   const showMap = trackableAssign != null && (trackableAssign.currentLat != null || trackableAssign.destinationLat != null);
 

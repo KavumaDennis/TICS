@@ -41,6 +41,7 @@ import {
   type SemanticTone,
 } from '@/src/components/ui/TicsPrimitives';
 import {
+  countRecommendationsByTab,
   filterAndSortRecommendations,
   formatRelativeFreshness,
   type RecSortOption,
@@ -87,7 +88,7 @@ export default function SmartRecommendationsScreen() {
   const router = useRouter();
   const [tab, setTab] = useState<RecTabId>('all');
   const [sortBy, setSortBy] = useState<RecSortOption>('priority');
-  const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
+  const [dismissedByTripId, setDismissedByTripId] = useState<Record<string, string[]>>({});
   const [refreshing, setRefreshing] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [showOptions, setShowOptions] = useState(false);
@@ -112,21 +113,28 @@ export default function SmartRecommendationsScreen() {
   const items = useMemo(() => (trip ? byTripId[trip.id] ?? [] : []), [byTripId, trip]);
   const { toggleSave, isSaved } = useSaveStore();
 
+  const dismissedIds = useMemo(
+    () => new Set(trip ? dismissedByTripId[trip.id] ?? [] : []),
+    [dismissedByTripId, trip],
+  );
+
   const filtered = useMemo(
     () => filterAndSortRecommendations(items, { tab, sort: sortBy, dismissedIds }),
     [items, tab, sortBy, dismissedIds],
   );
 
-  const counts = useMemo(() => {
-    const activeItems = filterAndSortRecommendations(items, { tab: 'all', dismissedIds });
-    return {
-      all: activeItems.length,
-      weather: activeItems.filter((r) => r.kind === 'weather_advisory').length,
-      flight: activeItems.filter((r) => ['action', 'alternative_flight'].includes(r.kind)).length,
-      timing: activeItems.filter((r) => ['time_optimization', 'transport'].includes(r.kind)).length,
-      tips: activeItems.filter((r) => ['smart_tip', 'alternative_route'].includes(r.kind)).length,
-    };
-  }, [items, dismissedIds]);
+  const counts = useMemo(
+    () => countRecommendationsByTab(items, { dismissedIds }),
+    [items, dismissedIds],
+  );
+
+  // Ensure the Firestore recommendations listener is active for the selected trip
+  // and clear stale error state when switching trips.
+  useEffect(() => {
+    setLoadError(null);
+    if (!trip || !uid) return;
+    useRecommendationStore.getState().startRecommendationsListener(uid, trip.id);
+  }, [trip?.id, uid]);
 
   const autoLoadedRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -154,6 +162,7 @@ export default function SmartRecommendationsScreen() {
     setLoadError(null);
     try {
       await refreshTripMonitoring(trip.id);
+      useRecommendationStore.getState().startRecommendationsListener(uid, trip.id);
     } catch (e: any) {
       const msg =
         e?.message === 'Unavailable' || e?.code === 'unavailable'
@@ -211,7 +220,22 @@ export default function SmartRecommendationsScreen() {
   }
 
   function handleDismiss(recId: string) {
-    setDismissedIds((prev) => new Set(prev).add(recId));
+    if (!trip) return;
+    setDismissedByTripId((prev) => {
+      const existing = prev[trip.id] ?? [];
+      if (existing.includes(recId)) return prev;
+      return { ...prev, [trip.id]: [...existing, recId] };
+    });
+  }
+
+  function clearDismissedForTrip() {
+    if (!trip) return;
+    setDismissedByTripId((prev) => {
+      if (!prev[trip.id]?.length) return prev;
+      const next = { ...prev };
+      delete next[trip.id];
+      return next;
+    });
   }
 
   function handleAskAIDestinationTips(rec: Recommendation) {
@@ -232,6 +256,8 @@ export default function SmartRecommendationsScreen() {
       const tripRecSnap = await getDocs(collection(db, 'trips', trip.id, 'recommendations'));
       tripRecSnap.docs.forEach((d) => batch.delete(d.ref));
       await batch.commit();
+      useRecommendationStore.getState().clearTripRecommendations(trip.id);
+      clearDismissedForTrip();
       showAlertModal('Cleared', `Recommendations cleared for "${trip.title}".`, [{ text: 'OK', style: 'primary' }]);
     } catch (e: any) {
       showAlertModal('Error', e?.message ?? 'Could not clear recommendations.', [{ text: 'OK', style: 'primary' }]);
@@ -239,7 +265,7 @@ export default function SmartRecommendationsScreen() {
   }
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       <ScreenHeader
         title="Recommendations"
         subtitle={
@@ -273,6 +299,7 @@ export default function SmartRecommendationsScreen() {
           showsHorizontalScrollIndicator={false}
           style={{ maxHeight: 44 }}
           contentContainerStyle={{ paddingHorizontal: 10, gap: 8, alignItems: 'center' }}
+          className='mb-2'
         >
           {trips.map((t) => (
             <FilterChip
@@ -324,7 +351,7 @@ export default function SmartRecommendationsScreen() {
             onPress={() => {
               haptics.selection();
               setTab('all');
-              setDismissedIds(new Set());
+              clearDismissedForTrip();
             }}
             hitSlop={makeHitSlop(56, 28)}
             className="px-3 py-1.5 rounded-full bg-white/10"
@@ -333,6 +360,15 @@ export default function SmartRecommendationsScreen() {
               Reset
             </SafeText>
           </Pressable>
+        </View>
+      )}
+
+      {isCompletedOrCancelled && trip && (
+        <View className="mx-3 mb-2 px-3.5 py-2.5 rounded-2xl border border-white/10 bg-white/[0.04] flex-row items-center gap-2">
+          <Ionicons name="archive-outline" size={15} color="#94A3B8" />
+          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-slate-300 flex-1">
+            This trip has ended — recommendations below are archived for reference.
+          </SafeText>
         </View>
       )}
 
@@ -392,7 +428,11 @@ export default function SmartRecommendationsScreen() {
                 </View>
 
                 <View className="flex-row items-center gap-2">
-                  {rec.urgency && <StatusBadge label={urgency.label} tone={urgency.tone} />}
+                  {isCompletedOrCancelled ? (
+                    <StatusBadge label="ARCHIVED" tone="neutral" />
+                  ) : (
+                    rec.urgency && <StatusBadge label={urgency.label} tone={urgency.tone} />
+                  )}
                   <Pressable
                     onPress={() => {
                       haptics.light();
@@ -485,7 +525,7 @@ export default function SmartRecommendationsScreen() {
                   }}
                   className="rounded-full items-center justify-center active:opacity-80"
                 >
-                  <Ionicons name="sparkles-outline" size={17} color="#A78BFA" />
+                  <Ionicons name="bulb-outline" size={17} color="#A78BFA" />
                 </Pressable>
               </View>
             </View>
@@ -523,7 +563,7 @@ export default function SmartRecommendationsScreen() {
                     : 'Explore Destinations'
             }
             onAction={() => {
-              if (dismissedIds.size > 0) setDismissedIds(new Set());
+              if (dismissedIds.size > 0) clearDismissedForTrip();
               else if (tab !== 'all') setTab('all');
               else if (trip && !isCompletedOrCancelled) void handleRefresh();
               else router.push('/explore' as any);
@@ -565,7 +605,7 @@ export default function SmartRecommendationsScreen() {
                   variant: 'secondary' as const,
                   onPress: () => {
                     setShowOptions(false);
-                    setDismissedIds(new Set());
+                    clearDismissedForTrip();
                   },
                 },
               ]

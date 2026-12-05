@@ -128,6 +128,7 @@ export interface DiscoveryCandidate {
   topAttractions?: string[];
   weatherSuitability?: 'indoor' | 'outdoor' | 'any';
   isOpen?: boolean;
+  verifiedOperatorCount?: number;
 }
 
 /* ── AI Recommendation ──────────────────────────────────────────────────────── */
@@ -165,6 +166,7 @@ export interface AIRecommendation {
   tripTypeSuitability?: ('local' | 'regional' | 'international')[];
   noveltyScore?: number;
   diversityScore?: number;
+  verifiedOperatorCount?: number;
 }
 
 /* ── Discovery Section ──────────────────────────────────────────────────────── */

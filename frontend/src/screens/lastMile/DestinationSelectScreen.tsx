@@ -1,30 +1,30 @@
 /**
  * DestinationSelectScreen.tsx
- * Choose destination via Google Places Autocomplete or manual entry.
- * Searches globally (not restricted to a single country).
+ * Choose destination via 3-tier cascading place search
+ * (Google Places → Geoapify → Photon / Nominatim / Device Geocoder) or manual entry.
+ * Searches globally (with optional proximity bias toward the trip arrival airport).
  */
 import { useState, useRef } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
+import { KeyboardSafeView } from '@/src/components/ui/KeyboardSafeView';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import ScreenBackground from '@/src/components/ScreenBackground';
 import { saveDestinationAndStartRide } from '@/src/services/RideStatusService';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { useTripStore } from '@/src/store/tripStore';
 import { createRideRequest } from '@/src/services/RideRequestService';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { SearchField } from '@/src/components/SearchField';
-
-const API_KEY = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
-
-interface PlaceResult {
-  place_id: string;
-  description: string;
-  structured_formatting: {
-    main_text: string;
-    secondary_text: string;
-  };
-}
+import {
+  searchPlaceSuggestions,
+  resolvePlaceSuggestion,
+  geocodeAddress,
+  type PlaceSuggestion,
+  type BiasCoordinates,
+} from '@/src/services/PlaceAutocompleteService';
 
 export default function DestinationSelectScreen() {
   const router = useRouter();
@@ -37,54 +37,57 @@ export default function DestinationSelectScreen() {
   }>();
   const uid = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
+  const trip = useTripStore((s) => (tripId ? s.trips.find((t) => t.id === tripId) ?? null : null));
+  const tripPickupLabel = trip?.destinationAirport?.airportName
+    ? `${trip.destinationAirport.airportCode} — ${trip.destinationAirport.airportName}`
+    : trip?.to
+      ? `${trip.to} Airport Arrival`
+      : 'Airport arrival';
+  const savedHotelName: string | null =
+    (trip as any)?.hotels?.[0]?.name || (trip as any)?.hotelName || null;
+  const biasCoords: BiasCoordinates | undefined =
+    typeof trip?.destinationAirport?.latitude === 'number' &&
+    typeof trip?.destinationAirport?.longitude === 'number'
+      ? {
+          latitude: trip.destinationAirport.latitude,
+          longitude: trip.destinationAirport.longitude,
+        }
+      : undefined;
+
   const [query, setQuery] = useState('');
-  const [suggestions, setSuggestions] = useState<PlaceResult[]>([]);
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [loading, setLoading] = useState(false);
   const [searching, setSearching] = useState(false);
   const [manualAddr, setManualAddr] = useState('');
   const [showManual, setShowManual] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchSeqRef = useRef(0);
 
   const fetchSuggestions = async (input: string) => {
-    if (!input || input.length < 2) {
+    const trimmed = input.trim();
+    if (!trimmed || trimmed.length < 2) {
       setSuggestions([]);
       setSearching(false);
       return;
     }
-    if (!API_KEY) {
-      setError('Google Maps API key is not configured');
-      setSearching(false);
-      return;
-    }
+
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     setError(null);
     try {
-      // Search globally — no country restriction so it works for any destination
-      const url = `https://maps.googleapis.com/maps/api/place/autocomplete/json?input=${encodeURIComponent(input)}&key=${API_KEY}&types=geocode|establishment`;
-      const res = await fetch(url);
-      const data = await res.json();
-      if (data.status === 'OK' && data.predictions) {
-        setSuggestions(data.predictions);
-        if (data.predictions.length === 0) {
-          setError('No results found. Try a different search or enter manually.');
-        }
-      } else if (data.status === 'ZERO_RESULTS') {
-        setSuggestions([]);
-        setError('No results found. Try a different search or enter manually.');
-      } else {
-        setSuggestions([]);
-        if (data.status === 'REQUEST_DENIED') {
-          setError('Google Places API is not enabled. Please check your API key.');
-        } else if (data.status === 'INVALID_REQUEST') {
-          setError('Invalid search. Please try again.');
-        }
-      }
+      const result = await searchPlaceSuggestions(trimmed, biasCoords);
+      if (seq !== searchSeqRef.current) return;
+      setSuggestions(result.suggestions);
+      setError(result.error);
     } catch {
+      if (seq !== searchSeqRef.current) return;
       setSuggestions([]);
       setError('Network error. Check your connection and try again.');
     } finally {
-      setSearching(false);
+      if (seq === searchSeqRef.current) {
+        setSearching(false);
+      }
     }
   };
 
@@ -95,65 +98,60 @@ export default function DestinationSelectScreen() {
       debounceRef.current = null;
     }
     if (text.length < 2) {
+      searchSeqRef.current++;
       setSuggestions([]);
       setError(null);
+      setSearching(false);
       return;
     }
     debounceRef.current = setTimeout(() => fetchSuggestions(text), 400);
   };
 
-  const resolvePlace = async (placeId: string, description: string) => {
+  const commitDestination = async (name: string, latitude: number, longitude: number) => {
+    if (assignmentId) {
+      await saveDestinationAndStartRide(assignmentId, {
+        name,
+        latitude,
+        longitude,
+      });
+      router.replace({
+        pathname: '/last-mile/tracking' as any,
+        params: { assignmentId, tripId: tripId || '', step: 'tracking' },
+      } as any);
+    } else if (uid && operatorId && tripId) {
+      setError(null);
+      await createRideRequest(
+        uid,
+        operatorId,
+        tripId,
+        tripPickupLabel,
+        trip?.destinationAirport?.latitude,
+        trip?.destinationAirport?.longitude,
+        name,
+        latitude,
+        longitude,
+        '',
+        user?.name || user?.email || undefined,
+      );
+      router.replace({
+        pathname: `/last-mile/${tripId}` as any,
+      } as any);
+    } else {
+      router.back();
+    }
+  };
+
+  const resolvePlace = async (suggestion: PlaceSuggestion) => {
     setLoading(true);
     setError(null);
     try {
-      const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${placeId}&key=${API_KEY}&fields=geometry,name,formatted_address`;
-      const res = await fetch(url);
-      const data = await res.json();
-      const loc = data.result?.geometry?.location;
-      if (!loc) {
+      const resolved = await resolvePlaceSuggestion(suggestion, biasCoords);
+      if (!resolved) {
         throw new Error('Could not find location coordinates');
       }
-      const name = data.result?.formatted_address || description;
-      
-      if (assignmentId) {
-        // If we have an assignment, save the destination and navigate to tracking
-        await saveDestinationAndStartRide(assignmentId, {
-          name,
-          latitude: loc.lat,
-          longitude: loc.lng,
-        });
-        router.replace({
-          pathname: '/last-mile/tracking' as any,
-          params: { assignmentId, step: 'tracking' },
-        } as any);
-      } else if (uid && operatorId && tripId) {
-        // Create a ride request so the operator can assign a driver
-        setError(null);
-        const requestId = await createRideRequest(
-          uid,
-          operatorId,
-          tripId,
-          'Airport arrival',
-          undefined,
-          undefined,
-          name,
-          loc.lat,
-          loc.lng,
-          '',
-          user?.name || user?.email || undefined,
-        );
-        
-        // Navigate back to coordination screen - it will show the pending request status
-        // and listen for the assignment
-        router.replace({
-          pathname: `/last-mile/${tripId}` as any,
-        } as any);
-      } else {
-        // Fallback: navigate to coordination screen
-        router.back();
-      }
+      await commitDestination(resolved.name, resolved.latitude, resolved.longitude);
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Failed to save destination. Please try again.');
+      showAppAlert('Error', e?.message || 'Failed to save destination. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -165,42 +163,13 @@ export default function DestinationSelectScreen() {
     setLoading(true);
     setError(null);
     try {
-      const url = `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(manualAddr)}&key=${API_KEY}`;
-      const res = await fetch(url);
-      const data = await res.json();
-      const loc = data.results?.[0]?.geometry?.location;
-      const formatted = data.results?.[0]?.formatted_address || manualAddr;
-      if (!loc) {
+      const resolved = await geocodeAddress(manualAddr, biasCoords);
+      if (!resolved) {
         throw new Error('Could not find that address. Please be more specific.');
       }
-      if (assignmentId) {
-        await saveDestinationAndStartRide(assignmentId, {
-          name: formatted,
-          latitude: loc.lat,
-          longitude: loc.lng,
-        });
-        router.replace({
-          pathname: '/last-mile/tracking' as any,
-          params: { assignmentId, tripId: tripId || '', step: 'tracking' },
-        } as any);
-      } else if (uid && operatorId && tripId) {
-        await createRideRequest(
-          uid,
-          operatorId,
-          tripId,
-          'Airport arrival',
-          undefined,
-          undefined,
-          formatted,
-          loc.lat,
-          loc.lng,
-          '',
-          user?.name || user?.email || undefined,
-        );
-        router.replace({ pathname: `/last-mile/${tripId}` as any } as any);
-      }
+      await commitDestination(resolved.name, resolved.latitude, resolved.longitude);
     } catch (e: any) {
-      Alert.alert('Geocoding Error', e?.message || 'Could not find that address.');
+      showAppAlert('Geocoding Error', e?.message || 'Could not find that address.');
     } finally {
       setLoading(false);
     }
@@ -208,9 +177,8 @@ export default function DestinationSelectScreen() {
 
   return (
     <ScreenBackground variant="slate">
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        className='p-1'
+      <KeyboardSafeView
+        className='flex-1 p-1'
       >
         {/* Header */}
         <View className='bg-tics-amber/35 border border-tics-amber/20 p-2 rounded-full' style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 20 }}>
@@ -227,6 +195,29 @@ export default function DestinationSelectScreen() {
         </View>
 
         <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
+          {savedHotelName && (
+            <Pressable
+              onPress={() => {
+                setQuery(savedHotelName);
+                setManualAddr(savedHotelName);
+                fetchSuggestions(savedHotelName);
+              }}
+              className="mb-3 flex-row items-center gap-3 rounded-full border border-tics-amber/30 bg-tics-amber/25 px-4 py-3.5 active:opacity-80"
+            >
+              <View className="h-9 w-9 items-center justify-center rounded-full bg-tics-amber/35">
+                <Ionicons name="bed-outline" size={18} color="#F8FAFC" />
+              </View>
+              <View className="flex-1">
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[10px] text-blue-200">
+                  LINKED TRIP ACCOMMODATION · TAP TO USE
+                </SafeText>
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[13px] text-tics-text">
+                  {savedHotelName}
+                </SafeText>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color="#F8FAFC" />
+            </Pressable>
+          )}
           {/* Search input */}
           <SearchField
             value={query}
@@ -272,7 +263,7 @@ export default function DestinationSelectScreen() {
               {suggestions.map((s) => (
                 <Pressable
                   key={s.place_id}
-                  onPress={() => resolvePlace(s.place_id, s.description)}
+                  onPress={() => resolvePlace(s)}
                   style={{
                     paddingHorizontal: 14,
                     paddingVertical: 14,
@@ -368,7 +359,7 @@ export default function DestinationSelectScreen() {
             </View>
           )}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardSafeView>
     </ScreenBackground>
   );
 }

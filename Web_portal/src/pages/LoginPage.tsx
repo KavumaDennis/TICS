@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { Eye, EyeOff, AlertCircle, UserPlus, Mail, Lock } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
@@ -11,6 +11,10 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const { login, error, clearError } = useAuthStore();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    clearError();
+  }, [clearError]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

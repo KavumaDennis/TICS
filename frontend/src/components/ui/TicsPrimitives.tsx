@@ -20,6 +20,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
 import { haptics } from '@/src/motion/haptics';
 import { DURATION, MIN_TOUCH_TARGET, SPRING_SNAPPY } from '@/src/motion/tokens';
 
@@ -54,7 +55,7 @@ export const TONE_STYLES: Record<
   accent: {
     color: '#93C5FD',
     bg: 'rgba(30,86,205,0.28)',
-    icon: 'sparkles-outline',
+    icon: 'hardware-chip-outline',
   },
   neutral: {
     color: '#94A3B8',
@@ -91,8 +92,8 @@ export function ScreenHeader({
         {onBack && (
           <Pressable
             onPress={() => {
-              haptics.light();
               onBack();
+              haptics.light();
             }}
             hitSlop={4}
             accessibilityRole="button"
@@ -157,8 +158,8 @@ export function HeaderIconButton({
     <Animated.View style={animStyle}>
       <Pressable
         onPress={() => {
-          haptics.light();
           onPress();
+          haptics.light();
         }}
         onPressIn={() => {
           if (!reducedMotion && !disabled && !loading) {
@@ -218,8 +219,8 @@ export function FilterChip({
     <Animated.View style={animStyle}>
       <Pressable
         onPress={() => {
-          haptics.selection();
           onPress();
+          haptics.selection();
         }}
         onPressIn={() => {
           if (!reducedMotion) {
@@ -237,6 +238,8 @@ export function FilterChip({
         style={{
           minHeight: MIN_TOUCH_TARGET,
           backgroundColor: active ? toneCfg.bg : 'rgba(255,255,255,0.05)',
+          borderWidth: 1,
+          borderColor: active ? `${toneCfg.color}55` : 'rgba(255,255,255,0.08)',
         }}
         className="flex-row items-center gap-1.5 rounded-full px-3.5 py-2.5"
       >
@@ -364,30 +367,22 @@ export function StateView({
       {(actionLabel && onAction) || (secondaryLabel && onSecondaryAction) ? (
         <View className="flex-row items-center gap-3 mt-5">
           {actionLabel && onAction && (
-            <Pressable
+            <InteractiveActionButton
+              label={actionLabel}
               onPress={onAction}
-              className="rounded-full bg-tics-amber/35 border border-tics-amber/40 px-12 py-4 active:opacity-80"
-            >
-              <SafeText
-                style={{ fontFamily: 'ShareTech_400Regular' }}
-                className="text-tics-text text-[13px]"
-              >
-                {actionLabel}
-              </SafeText>
-            </Pressable>
+              effect="pulse"
+              className="rounded-full bg-tics-amber/65 border border-tics-blue/50 px-12 py-4"
+              textClassName="text-white text-[13px]"
+            />
           )}
           {secondaryLabel && onSecondaryAction && (
-            <Pressable
+            <InteractiveActionButton
+              label={secondaryLabel}
               onPress={onSecondaryAction}
-              className="rounded-full bg-white/[0.06] border border-white/15 px-5 py-3 active:opacity-80"
-            >
-              <SafeText
-                style={{ fontFamily: 'ShareTech_400Regular' }}
-                className="text-tics-muted text-[13px]"
-              >
-                {secondaryLabel}
-              </SafeText>
-            </Pressable>
+              effect="pulse"
+              className="rounded-full bg-white/[0.06] border border-white/15 px-5 py-3"
+              textClassName="text-tics-muted text-[13px]"
+            />
           )}
         </View>
       ) : null}

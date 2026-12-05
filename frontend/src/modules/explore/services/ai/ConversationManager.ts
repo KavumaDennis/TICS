@@ -130,6 +130,8 @@ export const ConversationManager = {
 
   /**
    * Get conversation history as a formatted string for prompts.
+   * Includes prior recommended destinations so follow-up questions
+   * ("which is cheapest?", "tell me more about the first one") have full context.
    */
   getConversationHistory(id: string, maxMessages: number = 6): string {
     const conv = conversations.get(id);
@@ -137,7 +139,22 @@ export const ConversationManager = {
 
     const recentMessages = conv.messages.slice(-maxMessages);
     return recentMessages
-      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+      .map((m) => {
+        const speaker = m.role === 'user' ? 'User' : 'Assistant';
+        if (m.role === 'assistant' && m.recommendations && m.recommendations.length > 0) {
+          const recSummary = m.recommendations
+            .slice(0, 6)
+            .map((r, idx) => {
+              const budget = r.estimatedBudget?.max
+                ? ` (${r.estimatedBudget.currency || 'USD'} ${r.estimatedBudget.min}-${r.estimatedBudget.max})`
+                : '';
+              return `${idx + 1}. ${r.destination?.name || 'Unknown'}${r.destination?.country ? `, ${r.destination.country}` : ''}${budget}`;
+            })
+            .join('; ');
+          return `${speaker}: ${m.content} [${recSummary}]`;
+        }
+        return `${speaker}: ${m.content}`;
+      })
       .join('\n');
   },
 

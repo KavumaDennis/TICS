@@ -14,7 +14,7 @@ export default function OnboardingRecommendationsScreen() {
       subtitle="Our AI instantly finds the best alternatives and rebooks options so you can keep moving forward."
       hero={
         <View className="w-20 h-20 rounded-3xl items-center justify-center bg-tics-amber/20 border border-tics-amber/50">
-          <Ionicons name="sparkles" size={40} color="#A78BFA" />
+          <Ionicons name="swap-horizontal" size={40} color="#60A5FA" />
         </View>
       }
       primaryLabel="Next"

@@ -71,6 +71,9 @@ export function getFirebaseFunctions(): Functions {
   return _functions;
 }
 
+export const db = getFirebaseFirestore();
+export const functions = getFirebaseFunctions();
+
 export function getFirebaseDatabase(): Database {
   if (_rtdb) return _rtdb;
   _rtdb = getDatabase(getApp());

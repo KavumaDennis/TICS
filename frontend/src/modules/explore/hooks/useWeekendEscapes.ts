@@ -33,11 +33,18 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
   const [escapes, setEscapes] = useState<WeekendEscape[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [limit, setLimit] = useState(20);
   const loadRef = useRef<Promise<void> | null>(null);
   const requestIdRef = useRef(0);
+  const escapesCountRef = useRef(0);
 
   const lat = location?.lat;
   const lng = location?.lng;
+  const hasValidCoords =
+    typeof lat === 'number' &&
+    typeof lng === 'number' &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lng);
 
   /* ── Load weekend escapes ─────────────────────────────────────────────────── */
 
@@ -50,16 +57,38 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
         setLoading(true);
         setError(null);
 
-        if (!lat || !lng) {
-          setEscapes([]);
+        if (!hasValidCoords) {
+          // Fall back to any cached or orchestrator weekend escapes so View All
+          // is never blank while waiting for GPS or if location is unavailable.
+          const cachedAny = await ExploreCacheService.getCachedWeekendEscapes().catch(() => null);
+          if (requestId !== requestIdRef.current) return;
+          if (cachedAny && cachedAny.length > 0) {
+            escapesCountRef.current = cachedAny.length;
+            setEscapes(cachedAny);
+            setLoading(false);
+            return;
+          }
+          const { DiscoveryOrchestrator } = await import(
+            '@/src/modules/explore/services/discovery/DiscoveryOrchestrator'
+          );
+          const lastEscapes = DiscoveryOrchestrator.lastRankedResult?.weekendEscapes;
+          if (requestId !== requestIdRef.current) return;
+          if (lastEscapes && lastEscapes.length > 0) {
+            escapesCountRef.current = lastEscapes.length;
+            setEscapes(lastEscapes);
+          }
           setLoading(false);
           return;
         }
 
+        const safeLat = lat as number;
+        const safeLng = lng as number;
+
         // Cache-first: attempt immediate cached render
         try {
-          const cached = await ExploreCacheService.getCachedWeekendEscapes(lat, lng);
-          if (cached && cached.length > 0) {
+          const cached = await ExploreCacheService.getCachedWeekendEscapes(safeLat, safeLng);
+          if (cached && cached.length > 0 && requestId === requestIdRef.current) {
+            escapesCountRef.current = cached.length;
             setEscapes(cached);
             setLoading(false);
           }
@@ -71,14 +100,15 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
         // Prioritizes in-country getaways (Google Places / OSM) + same-country
         // and neighboring-country regional getaways from Firestore.
         if (isExploreFirestoreMode()) {
-          const waterfallResult = await getRegionalWeekendEscapesWaterfall(lat, lng, {
-            limit: 20,
+          const waterfallResult = await getRegionalWeekendEscapesWaterfall(safeLat, safeLng, {
+            limit,
             maxRegionalKm: 1500,
           });
           if (requestId !== requestIdRef.current) return;
           if (waterfallResult.escapes.length > 0) {
+            escapesCountRef.current = waterfallResult.escapes.length;
             setEscapes(waterfallResult.escapes);
-            await ExploreCacheService.setCachedWeekendEscapes(waterfallResult.escapes, lat, lng);
+            await ExploreCacheService.setCachedWeekendEscapes(waterfallResult.escapes, safeLat, safeLng);
           }
           console.log(
             `[useWeekendEscapes] Regional weekend escapes (${waterfallResult.source}): ${waterfallResult.escapes.length}`
@@ -91,12 +121,12 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
         // routinely time out on public endpoints, which is why View All came
         // back empty. 50km still covers genuine weekend trips.
         const result = await ExploreEngine.getNearbyPlaces({
-          lat,
-          lng,
+          lat: safeLat,
+          lng: safeLng,
           radiusKm: 50,
           types: ['tourist_attraction', 'park', 'museum', 'beach'],
           sortBy: 'distance',
-          pageSize: 20,
+          pageSize: limit,
         });
 
         if (requestId !== requestIdRef.current) return; // stale response
@@ -147,9 +177,10 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
               updatedAt: new Date(),
             } as any,
           }));
+          escapesCountRef.current = weekendEscapes.length;
           setEscapes(weekendEscapes);
           // Cache the result with location-aware key
-          await ExploreCacheService.setCachedWeekendEscapes(weekendEscapes, lat, lng);
+          await ExploreCacheService.setCachedWeekendEscapes(weekendEscapes, safeLat, safeLng);
         } else {
           // FALLBACK: map whatever the last discover() run cached (dynamic
           // OSM nearby places) into escapes so View All is never empty.
@@ -157,11 +188,11 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
             '@/src/modules/explore/services/discovery/DestinationCache'
           );
           const kmTo = (dLat2: number, dLng2: number) => {
-            const dLat = ((dLat2 - lat) * Math.PI) / 180;
-            const dLng = ((dLng2 - lng) * Math.PI) / 180;
+            const dLat = ((dLat2 - safeLat) * Math.PI) / 180;
+            const dLng = ((dLng2 - safeLng) * Math.PI) / 180;
             const h =
               Math.sin(dLat / 2) ** 2 +
-              Math.cos((lat * Math.PI) / 180) *
+              Math.cos((safeLat * Math.PI) / 180) *
                 Math.cos((dLat2 * Math.PI) / 180) *
                 Math.sin(dLng / 2) ** 2;
             return 6371 * 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
@@ -177,7 +208,7 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
             .filter((x) => x.km >= 5 && x.km <= 120)
             .sort((a, b) => a.km - b.km);
           if (cachedDests.length > 0) {
-            const fallbackEscapes: WeekendEscape[] = cachedDests.slice(0, 20).map((x, index) => ({
+            const fallbackEscapes: WeekendEscape[] = cachedDests.slice(0, limit).map((x, index) => ({
               id: `escape_${x.dest.id}`,
               destinationId: x.dest.id,
               type: (index < 5 ? 'day_trip' : index < 12 ? 'weekend' : 'road_trip') as any,
@@ -186,6 +217,7 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
               reason: getEscapeReason(index),
               destination: x.dest,
             }));
+            escapesCountRef.current = fallbackEscapes.length;
             setEscapes(fallbackEscapes);
             console.log(`[useWeekendEscapes] OSM empty — using ${fallbackEscapes.length} cached dynamic places`);
           }
@@ -194,7 +226,7 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
         if (requestId !== requestIdRef.current) return;
         console.error('[useWeekendEscapes] Error loading escapes:', err);
         // Keep existing cached data visible on error
-        if (escapes.length === 0) {
+        if (escapesCountRef.current === 0) {
           setError('Failed to load weekend escapes');
         }
       } finally {
@@ -206,13 +238,13 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
     })();
 
     return loadRef.current;
-  }, [lat, lng, escapes.length]);
+  }, [hasValidCoords, lat, lng, limit]);
 
   /* ── Load on mount or location change ─────────────────────────────────────── */
 
   useEffect(() => {
     loadEscapes();
-  }, [location, loadEscapes]);
+  }, [loadEscapes]);
 
   /* ── Refresh ──────────────────────────────────────────────────────────────── */
 
@@ -223,7 +255,7 @@ export function useWeekendEscapes(location?: DestinationCoordinates): UseWeekend
   /* ── Load more ────────────────────────────────────────────────────────────── */
 
   const loadMore = useCallback(async () => {
-    // Implementation for pagination if needed
+    setLimit((prev) => prev + 15);
   }, []);
 
   /* ── Return ───────────────────────────────────────────────────────────────── */

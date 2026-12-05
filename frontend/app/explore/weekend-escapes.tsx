@@ -5,8 +5,9 @@
 
 import React, { useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { ThemeProvider } from '@react-navigation/native';
+import * as Location from 'expo-location';
 import { darkNavTheme } from '@/src/constants/theme';
 import { WeekendEscapesScreen } from '@/src/modules/explore/screens/WeekendEscapesScreen';
 import { logExploreDestinationNavigation } from '@/src/modules/explore/navigation/logExploreNavigation';
@@ -15,13 +16,48 @@ import { JourneyCoordinatorService } from '@/src/services/JourneyCoordinatorServ
 
 export default function ExploreWeekendEscapesRoute() {
   const router = useRouter();
-  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | undefined>(undefined);
+  const params = useLocalSearchParams<{ lat?: string; lng?: string }>();
+  const initialLocation = React.useMemo(() => {
+    const parsedLat = params.lat !== undefined ? Number(params.lat) : NaN;
+    const parsedLng = params.lng !== undefined ? Number(params.lng) : NaN;
+    if (Number.isFinite(parsedLat) && Number.isFinite(parsedLng)) {
+      return { lat: parsedLat, lng: parsedLng };
+    }
+    return undefined;
+  }, [params.lat, params.lng]);
+
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | undefined>(
+    initialLocation
+  );
 
   useEffect(() => {
+    if (initialLocation) {
+      setUserLocation(initialLocation);
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
-        const pos = await getCurrentPosition();
+        let { status } = await Location.getForegroundPermissionsAsync();
+        if (status === 'undetermined') {
+          ({ status } = await Location.requestForegroundPermissionsAsync());
+        }
+        if (cancelled || status !== 'granted') return;
+
+        let pos = await getCurrentPosition();
+        if (!pos) {
+          const last = await Location.getLastKnownPositionAsync();
+          if (last) {
+            pos = {
+              latitude: last.coords.latitude,
+              longitude: last.coords.longitude,
+              accuracy: last.coords.accuracy,
+              heading: last.coords.heading,
+              speed: last.coords.speed ?? undefined,
+              timestamp: last.timestamp ?? Date.now(),
+            };
+          }
+        }
         if (!cancelled && pos) {
           setUserLocation({ lat: pos.latitude, lng: pos.longitude });
         }
@@ -32,7 +68,7 @@ export default function ExploreWeekendEscapesRoute() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialLocation]);
 
   const navigateToDestination = (destination: any) => {
     logExploreDestinationNavigation(destination?.id, destination?.name);
@@ -54,7 +90,7 @@ export default function ExploreWeekendEscapesRoute() {
 
   return (
     <ThemeProvider value={darkNavTheme}>
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <View style={{ flex: 1, backgroundColor: 'transparent' }}>
         <WeekendEscapesScreen
           onNavigateToDestination={navigateToDestination}
           onCoordinateJourney={coordinateJourney}

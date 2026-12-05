@@ -25,6 +25,9 @@ import { useSaveStore } from '@/src/store/saveStore';
 import { ticsDisplayName } from '@/src/utils/displayName';
 import { ExplorerLevelService } from '@/src/services/profile/ExplorerLevelService';
 import { TravelStatsService, type TravelStats } from '@/src/services/profile/TravelStatsService';
+import TravelPassportCard from '@/src/components/TravelPassportCard';
+import TravelWrappedBanner from '@/src/components/wrapped/TravelWrappedBanner';
+import { isProActive } from '@/src/utils/proStatus';
 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
 
@@ -87,7 +90,7 @@ function MenuRow({ item, isLast }: { item: MenuItem; isLast: boolean }) {
       className={`py-4 active:opacity-80 ${!isLast ? 'border-b border-white/10' : ''}`}
     >
       <View className="flex-row items-center">
-        <View className="h-11 w-11 items-center justify-center rounded-full bg-white/[0.07]">
+        <View className="h-11 w-11 items-center justify-center rounded-full bg-tics-amber/30">
           <Ionicons name={item.icon} size={17} color="rgba(248,250,252,0.90)" />
         </View>
         <View style={{ marginLeft: 16 }} className="flex-1">
@@ -150,7 +153,18 @@ export default function ProfileScreen() {
   }, [token]);
 
   const menuItems: MenuItem[] = [
+    {
+      icon: 'car-sport',
+      label: userDoc?.isDriver ? 'Driver Mode' : 'Want to be a Driver?',
+      subtitle: userDoc?.isDriver
+        ? 'Manage active pickups, GPS & traveler chat'
+        : 'Create a driver account inside TICS',
+      href: userDoc?.isDriver ? '/driver' : '/driver/onboarding',
+    },
+    { icon: 'film', label: 'My Travel Wrapped', subtitle: 'Interactive year-in-travel stories & archive', href: '/wrapped' },
     { icon: 'compass', label: 'Travel Preferences', subtitle: 'Trip defaults & travel style', href: '/account/trips-preferences' },
+    { icon: 'card', label: 'Payments & Receipts', subtitle: 'Escrow wallet, cards & mobile money', href: '/account/payment' },
+    { icon: 'diamond', label: 'TICS Pro Membership', subtitle: 'Priority recovery & zero booking fees', href: '/premium/benefits' },
     { icon: 'location', label: 'Live Location', subtitle: 'Share your position with your operator', href: '/account/privacy' },
     { icon: 'help-circle', label: 'Support Center', subtitle: 'Help articles & contact', href: '/account/support' },
     { icon: 'settings', label: 'Settings', subtitle: 'Notifications, privacy & account', href: '/account/notifications' },
@@ -218,7 +232,7 @@ export default function ProfileScreen() {
         </Pressable>
 
         {/* ── Travel Statistics ── */}
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase text-[12px] ml-1">Travel Statistics</SafeText>
+        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text uppercase text-[12px] px-1 ml-1">Travel Statistics</SafeText>
 
         <View className="flex-row gap-2.5">
           <View className="flex-1 flex-col justify-between items-center bg-tics-amber/25 border border-tics-amber/10 rounded-3xl p-2">
@@ -253,7 +267,20 @@ export default function ProfileScreen() {
           </Pressable>
         </View>
 
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[14px] ml-1">Settings</SafeText>
+        {/* ── TICS Travel Passport ── */}
+        <TravelPassportCard
+          totalXP={totalXP}
+          visitedCountries={Array.isArray((userDoc as any)?.visitedCountries) ? (userDoc as any).visitedCountries : []}
+          completedTrips={travelStats.completedTrips}
+          lastXpReason={(userDoc as any)?.lastXpReason ?? null}
+          lastXpAwarded={(userDoc as any)?.lastXpAwarded ?? null}
+          isPremium={isProActive(userDoc)}
+        />
+
+        {/* ── Year in Travel Wrapped ── */}
+        <TravelWrappedBanner compact tripsCount={travelStats.totalTrips} />
+
+        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text uppercase text-[12px] px-1 ml-1">Settings</SafeText>
         <View className="bg-tics-amber/25 border border-tics-amber/10 py-3 px-5 rounded-4xl">
           {menuItems.map((item, i) => (
             <MenuRow key={item.href} item={item} isLast={i === menuItems.length - 1} />

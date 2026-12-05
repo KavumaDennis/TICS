@@ -9,6 +9,7 @@
 
 import React from 'react';
 import { View, useWindowDimensions } from 'react-native';
+import { usePathname } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
@@ -28,6 +29,7 @@ const MARGIN_TOP = 80;
 const MARGIN_BOTTOM = 120;
 
 export default function AIHubTab() {
+  const pathname = usePathname();
   const toggle = useAIHubStore((s) => s.toggle);
   const setOpen = useAIHubStore((s) => s.setOpen);
   const { height: screenHeight } = useWindowDimensions();
@@ -95,6 +97,11 @@ export default function AIHubTab() {
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }, { scaleY: activeScale.value }],
   }));
+
+  // Keep onboarding and auth flows distraction-free.
+  if (!pathname || pathname === '/' || pathname.startsWith('/onboarding') || pathname.startsWith('/auth')) {
+    return null;
+  }
 
   return (
     <GestureDetector gesture={composed}>

@@ -108,16 +108,48 @@ export async function dispatchNotification(
       ...(input.data ?? {}),
     };
 
+    const resolveAndroidChannel = (): string => {
+      if (input.priority === 'critical') return 'critical_alerts';
+      const t = input.type.toLowerCase();
+      if (
+        t.includes('assignment') ||
+        t.includes('pickup') ||
+        t.includes('ride') ||
+        t.includes('driver') ||
+        t.includes('transfer')
+      ) {
+        return 'assignments';
+      }
+      return 'default';
+    };
+
+    const androidChannelId = resolveAndroidChannel();
+    const isHighOrCritical = input.priority === 'critical' || input.priority === 'high';
+
     const response = await admin.messaging().sendEachForMulticast({
       tokens,
       notification: { title: input.title, body: input.message },
       data: dataPayload,
       android: {
-        priority: input.priority === 'critical' || input.priority === 'high' ? 'high' : 'normal',
+        priority: isHighOrCritical ? 'high' : 'normal',
+        notification: {
+          channelId: androidChannelId,
+          visibility: 'public',
+          priority: input.priority === 'critical' ? 'max' : isHighOrCritical ? 'high' : 'default',
+          sound: 'default',
+          color: '#1e56cd',
+          tag: docId,
+        },
       },
       apns: {
+        headers: {
+          'apns-priority': isHighOrCritical ? '10' : '5',
+        },
         payload: {
-          aps: { sound: 'default' },
+          aps: {
+            sound: 'default',
+            ...(isHighOrCritical ? { 'interruption-level': 'time-sensitive' } : {}),
+          },
         },
       },
     });

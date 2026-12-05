@@ -1,11 +1,22 @@
+import { View } from 'react-native';
 import { Stack } from 'expo-router';
+import AppBackgroundLayer from '@/src/components/AppBackgroundLayer';
+
+const renderScreenLayout = ({ children }: { children: React.ReactElement }) => (
+  <View style={{ flex: 1 }}>
+    <AppBackgroundLayer />
+    {children}
+  </View>
+);
 
 export default function AccountSectionLayout() {
   return (
     <Stack
+      screenLayout={renderScreenLayout}
       screenOptions={{
         headerShown: false,
-        contentStyle: { backgroundColor: '#0a0b1e' },
+        animation: 'none',
+        contentStyle: { backgroundColor: 'transparent' },
       }}
     />
   );

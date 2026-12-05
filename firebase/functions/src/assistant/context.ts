@@ -71,6 +71,19 @@ export interface LiveTripIntelligence {
     windKph?: number | null;
     riskScore?: number | null;
     riskSummary?: string | null;
+    arrivalDayForecast?: {
+      date?: string;
+      tempMaxC?: number;
+      tempMinC?: number;
+      rainProb?: number;
+      description?: string;
+    } | null;
+    metar?: {
+      icao?: string;
+      flightCategory?: string | null;
+      advisory?: string | null;
+      windGustKph?: number | null;
+    } | null;
   } | null;
   alerts: Array<{ severity: string; category: string; title: string; message: string; source?: string }>;
   recovery?: {
@@ -570,12 +583,14 @@ async function getLiveTripIntelligence(
       : null,
     weather: weatherData
       ? {
-          location: weatherData.location ?? null,
-          tempC: typeof weatherData.tempC === 'number' ? weatherData.tempC : null,
-          description: weatherData.description ?? null,
+          location: weatherData.location ?? weatherData.locations?.[0]?.label ?? null,
+          tempC: typeof weatherData.tempC === 'number' ? weatherData.tempC : (typeof weatherData.current?.temp === 'number' ? weatherData.current.temp : null),
+          description: weatherData.description ?? weatherData.current?.weather?.[0]?.description ?? null,
           windKph: typeof weatherData.windKph === 'number' ? weatherData.windKph : null,
           riskScore: typeof weatherData.riskScore === 'number' ? weatherData.riskScore : null,
           riskSummary: weatherData.riskSummary ?? null,
+          arrivalDayForecast: weatherData.arrivalDayForecast ?? null,
+          metar: weatherData.metar ?? null,
         }
       : null,
     alerts,
@@ -643,7 +658,7 @@ export async function buildAssistantContext(
     }
   } else if (!focusTrip) {
     // Fallback to nearest upcoming trip if no trip has status=='active'
-    const upcoming = tripCtx.recentTrips.find((t) => t.status === 'upcoming');
+    const upcoming = tripCtx.tripHistory.find((t) => t.status === 'upcoming');
     if (upcoming) focusTrip = upcoming;
   }
 
@@ -718,11 +733,17 @@ export function buildSystemPromptFromContext(
 
     if (live.weather) {
       const w = live.weather;
+      const arrivalFc = w.arrivalDayForecast
+        ? ` | Arrival-day forecast (${w.arrivalDayForecast.date}): ${w.arrivalDayForecast.tempMinC}–${w.arrivalDayForecast.tempMaxC}°C, ${w.arrivalDayForecast.description ?? 'n/a'} (rain ${Math.round((w.arrivalDayForecast.rainProb ?? 0) * 100)}%)`
+        : '';
+      const metarTxt = w.metar?.icao
+        ? ` | Airport METAR (${w.metar.icao}): ${w.metar.flightCategory ?? 'n/a'}${w.metar.advisory ? ` — ${w.metar.advisory}` : ''}`
+        : '';
       parts.push(
-        `LIVE WEATHER MONITORING (Provider: OpenWeather, location=${w.location ?? 'destination'}): ` +
+        `LIVE WEATHER MONITORING (location=${w.location ?? 'destination'}): ` +
         `${w.description ?? 'unknown'}, temp=${w.tempC != null ? `${Math.round(w.tempC)}°C` : 'n/a'}, ` +
         `wind=${w.windKph != null ? `${Math.round(w.windKph)} km/h` : 'n/a'}, ` +
-        `riskScore=${w.riskScore != null ? `${w.riskScore}/10` : 'n/a'} (${w.riskSummary ?? 'no summary'}).`,
+        `riskScore=${w.riskScore != null ? `${w.riskScore}/10` : 'n/a'} (${w.riskSummary ?? 'no summary'})${arrivalFc}${metarTxt}.`,
       );
     } else {
       parts.push('LIVE WEATHER MONITORING: Unavailable.');

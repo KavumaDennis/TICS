@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import ScreenBackground from '@/src/components/ScreenBackground';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
 
 export default function RideCompleteScreen() {
   const router = useRouter();
@@ -46,23 +47,21 @@ export default function RideCompleteScreen() {
 
         {/* Action buttons */}
         <View style={{ width: '100%', marginTop: 40, gap: 12 }}>
-          <Pressable
+          <InteractiveActionButton
+            label="View Trip Details"
             onPress={() => router.replace({ pathname: `/trips/${tripId}` } as any)}
-            style={{ borderRadius: 24, backgroundColor: '#22C55E', padding: 18, alignItems: 'center' }}
-          >
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 15 }}>
-              View Trip Details
-            </SafeText>
-          </Pressable>
+            effect="pulse"
+            style={{ borderRadius: 24, backgroundColor: '#22C55E', padding: 18 }}
+            textStyle={{ color: '#fff', fontSize: 15 }}
+          />
 
-          <Pressable
+          <InteractiveActionButton
+            label="Back to Home"
             onPress={() => router.replace('/home')}
-            style={{ borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', padding: 18, alignItems: 'center' }}
-          >
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 15 }}>
-              Back to Home
-            </SafeText>
-          </Pressable>
+            effect="pulse"
+            style={{ borderRadius: 24, borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)', padding: 18 }}
+            textStyle={{ color: '#f8fafc', fontSize: 15 }}
+          />
         </View>
       </View>
     </ScreenBackground>

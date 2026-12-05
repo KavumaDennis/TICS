@@ -62,8 +62,12 @@ type FilterKey = (typeof FILTERS)[number]['key'];
 function rideStatusBadge(status?: string) {
   switch (status) {
     case 'assigned': return 'badge-blue';
+    case 'en_route':
+    case 'driver_en_route':
+    case 'ride_started':
+    case 'in_progress': return 'badge-blue';
+    case 'arrived':
     case 'driver_arrived': return 'badge-green';
-    case 'ride_started': return 'badge-blue';
     case 'near_destination': return 'badge-yellow';
     case 'completed': return 'badge-gray';
     case 'cancelled': return 'badge-red';
@@ -95,6 +99,9 @@ export default function TravelerManagementPage() {
       query(collection(db, 'drivers'), where('operatorId', '==', operator.uid), where('active', '==', true)),
       (snap) => {
         setDrivers(snap.docs.map(d => ({ id: d.id, ...d.data() as any })));
+      },
+      (err) => {
+        console.error('Error loading drivers:', err);
       }
     );
 
@@ -125,19 +132,36 @@ export default function TravelerManagementPage() {
               online: false,
             };
 
+            const assignQuery =
+              operator.role === 'admin'
+                ? query(
+                    collection(db, 'assignments'),
+                    where('travelerId', '==', data.travelerId),
+                    where('tripId', '==', data.tripId)
+                  )
+                : query(
+                    collection(db, 'assignments'),
+                    where('operatorId', '==', operator.uid),
+                    where('travelerId', '==', data.travelerId),
+                    where('tripId', '==', data.tripId)
+                  );
+
             const [assignResult, locResult] = await Promise.allSettled([
-              getDocs(
-                query(
-                  collection(db, 'assignments'),
-                  where('travelerId', '==', data.travelerId),
-                  where('tripId', '==', data.tripId)
-                )
-              ),
+              getDocs(assignQuery),
               getDoc(doc(db, 'travelerLocations', data.travelerId)),
             ]);
 
             if (assignResult.status === 'fulfilled' && !assignResult.value.empty) {
-              const assign = assignResult.value.docs[0];
+              const sortedAssigns = [...assignResult.value.docs].sort((a, b) => {
+                const aMs = (a.data().assignedAt?.toMillis?.() ?? 0);
+                const bMs = (b.data().assignedAt?.toMillis?.() ?? 0);
+                return bMs - aMs;
+              });
+              const assign =
+                sortedAssigns.find((d) => {
+                  const s = d.data().status;
+                  return s !== 'cancelled' && s !== 'completed';
+                }) ?? sortedAssigns[0];
               const assignData = assign.data() as AssignmentDoc;
               traveler.assignmentId = assign.id;
               traveler.currentDriver = assignData.driverName;
@@ -146,7 +170,10 @@ export default function TravelerManagementPage() {
               traveler.vehicle = assignData.vehicle;
               traveler.plateNumber = assignData.plateNumber;
               traveler.rideStatus = assignData.status;
-              traveler.destination = assignData.destination;
+              traveler.destination =
+                typeof assignData.destination === 'string'
+                  ? assignData.destination
+                  : assignData.destination?.name;
               traveler.destinationLat = assignData.destinationLat;
               traveler.destinationLng = assignData.destinationLng;
               traveler.currentLat = assignData.currentLat;
@@ -193,13 +220,14 @@ export default function TravelerManagementPage() {
         status: 'cancelled',
         updatedAt: serverTimestamp(),
       });
-      // Also deactivate the traveler-operator relationship
-      await updateDoc(doc(db, 'travelerOperators', removeTarget.id), {
-        active: false,
-        updatedAt: serverTimestamp(),
-      });
+      if (removeTarget.tripId) {
+        await updateDoc(doc(db, 'trips', removeTarget.tripId), {
+          lastMileStatus: 'none',
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
       toast({
-        title: 'Assignment removed',
+        title: 'Assignment cancelled',
         description: `${removeTarget.travelerName} was released from ${removeTarget.currentDriver}.`,
         tone: 'success',
       });
@@ -220,10 +248,12 @@ export default function TravelerManagementPage() {
     try {
       const db = getFirebaseFirestore();
 
+      let assignedId = traveler.assignmentId;
       if (traveler.assignmentId) {
         // Reassign: update the existing assignment with new driver info
         await updateDoc(doc(db, 'assignments', traveler.assignmentId), {
           driverId: driver.id,
+          driverUid: (driver as any).driverUid || null,
           driverName: driver.name,
           driverPhone: driver.phone || '',
           vehicle: driver.vehicle,
@@ -235,13 +265,14 @@ export default function TravelerManagementPage() {
         });
       } else {
         // New assignment: create a new document with addDoc
-        await addDoc(collection(db, 'assignments'), {
+        const createdRef = await addDoc(collection(db, 'assignments'), {
           travelerId: traveler.travelerId,
           travelerName: traveler.travelerName || 'Traveler',
           tripId: traveler.tripId,
           operatorId: operator?.uid || '',
           operatorName: (operator as any)?.name || '',
           driverId: driver.id,
+          driverUid: (driver as any).driverUid || null,
           driverName: driver.name,
           driverPhone: driver.phone || '',
           vehicle: driver.vehicle,
@@ -251,6 +282,16 @@ export default function TravelerManagementPage() {
           assignedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        assignedId = createdRef.id;
+      }
+
+      if (traveler.tripId && assignedId) {
+        await updateDoc(doc(db, 'trips', traveler.tripId), {
+          lastMileStatus: 'assigned',
+          assignmentId: assignedId,
+          assignedDriverId: driver.id,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
       }
 
       toast({
@@ -308,14 +349,16 @@ export default function TravelerManagementPage() {
 
   const rowActions = (traveler: TravelerWithStatus) => (
     <div className="flex items-center justify-end gap-1">
-      <Link
-        to={`/travelers/${traveler.tripId}`}
-        aria-label={`View trip for ${traveler.travelerName}`}
-        title="View trip"
-        className="icon-btn"
-      >
-        <Eye className="h-4 w-4" />
-      </Link>
+      {traveler.tripId && (
+        <Link
+          to={`/travelers/${traveler.tripId}`}
+          aria-label={`View trip for ${traveler.travelerName}`}
+          title="View trip"
+          className="icon-btn"
+        >
+          <Eye className="h-4 w-4" />
+        </Link>
+      )}
       <button
         type="button"
         onClick={() => setAssigningTraveler(traveler)}
@@ -576,9 +619,11 @@ export default function TravelerManagementPage() {
                 </dl>
 
                 <div className="mt-3 flex items-center gap-2 border-t border-white/[0.06] pt-3">
-                  <Link to={`/travelers/${traveler.tripId}`} className="btn-secondary flex-1">
-                    <Eye className="h-4 w-4" /> Trip
-                  </Link>
+                  {traveler.tripId && (
+                    <Link to={`/travelers/${traveler.tripId}`} className="btn-secondary flex-1">
+                      <Eye className="h-4 w-4" /> Trip
+                    </Link>
+                  )}
                   <button type="button" onClick={() => setAssigningTraveler(traveler)} className="btn-primary flex-1">
                     <UserCheck className="h-4 w-4" /> {traveler.currentDriver ? 'Reassign' : 'Assign'}
                   </button>

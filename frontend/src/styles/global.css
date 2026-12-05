@@ -12,5 +12,10 @@
   body {
     font-family: 'ShareTech_400Regular', sans-serif;
   }
+
+  input::placeholder,
+  textarea::placeholder {
+    font-family: 'ShareTech_400Regular', sans-serif;
+  }
 }
 

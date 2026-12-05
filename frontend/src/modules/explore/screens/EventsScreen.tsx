@@ -80,7 +80,7 @@ export function EventsScreen({
 
   if (loading && !events.length) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Events & Festivals" onBack={onBack} />
         <ExploreScreenSkeleton />
       </View>
@@ -88,7 +88,7 @@ export function EventsScreen({
   }
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       <ScreenHeader
         title="Events & Festivals"
         subtitle={`${filteredEvents.length} ${filteredEvents.length === 1 ? 'event' : 'events'} in view`}

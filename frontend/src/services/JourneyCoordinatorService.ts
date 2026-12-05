@@ -15,7 +15,7 @@
  */
 
 import * as Location from 'expo-location';
-import { Alert } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
 import type { Destination } from '@/src/modules/explore/types';
 import {
   getCurrentPosition,
@@ -380,7 +380,7 @@ export class JourneyCoordinator {
       const { useAuthStore } = await import('@/src/store/useAuthStore');
       const uid = useAuthStore.getState().token;
       if (!uid) {
-        Alert.alert('Authentication Required', 'Please sign in to create a trip.');
+        showAppAlert('Authentication Required', 'Please sign in to create a trip.');
         return;
       }
 
@@ -417,11 +417,11 @@ export class JourneyCoordinator {
         trackAnalytics('tracking_started', { tripId: trip.id, journeyType: 'local' });
         navigateToMonitoring(trip.id);
       } else {
-        Alert.alert('Trip Creation Failed', 'Could not create your trip. Please try again.');
+        showAppAlert('Trip Creation Failed', 'Could not create your trip. Please try again.');
       }
     } catch (err) {
       console.error('[JourneyCoordinator] Local trip creation error:', err);
-      Alert.alert('Error', 'An error occurred while creating your journey.');
+      showAppAlert('Error', 'An error occurred while creating your journey.');
     }
   }
 
@@ -802,7 +802,7 @@ export async function coordinateJourney(
       await JourneyClassifier.classify(destination);
 
     if (!classification || classificationError) {
-      Alert.alert(
+      showAppAlert(
         'Unable to Start Journey',
         classificationError ||
           'Could not determine your trip type. Please ensure location services are enabled and try again.',
@@ -835,7 +835,7 @@ export async function coordinateJourney(
     await JourneyCoordinator.execute(decision, navigation);
   } catch (err) {
     console.error('[JourneyCoordinator] Fatal error:', err);
-    Alert.alert(
+    showAppAlert(
       'Unexpected Error',
       'An unexpected error occurred. Please try again later.',
     );

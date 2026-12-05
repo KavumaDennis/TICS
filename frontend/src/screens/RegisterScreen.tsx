@@ -6,88 +6,48 @@ import Fontisto from '@expo/vector-icons/Fontisto';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
 import { GoogleAuthProvider, OAuthProvider } from 'firebase/auth';
-import {
-  GoogleSignin,
-  statusCodes,
-} from '@react-native-google-signin/google-signin';
 
 import Card from '@/src/components/Card';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { base64Encode } from '@/src/utils/base64';
+import { ensureGoogleSignInConfigured, signInWithGoogleNative } from '@/src/utils/googleSignIn';
 import ImageSlider from './ImageSlider';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
 
 function isValidEmail(email: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 }
 
-function hasGoogleClientId(): boolean {
-  return Boolean(process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID);
-}
-
-/**
- * Configure GoogleSignin once at module load time.
- * Uses the Web Client ID – this is the correct ID for native Google Sign-In
- * with Firebase when using @react-native-google-signin/google-signin.
- */
-const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
-if (webClientId) {
-  GoogleSignin.configure({
-    webClientId,
-    offlineAccess: false,
-  });
-}
+// Configure GoogleSignin once at module load time (uses env -> app.config extra -> fallback).
+ensureGoogleSignInConfigured();
 
 function GoogleSignInButton({ onError, onSuccess }: { onError: (m: string) => void; onSuccess: () => void }) {
   const { loginWithFirebaseCredential, loading } = useAuthStore();
 
   async function handleGoogle() {
-    try {
-      // Check Google Play Services (Android)
-      try {
-        await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-      } catch {
-        return onError('Google Play Services is not available or needs to be updated.');
-      }
+    const result = await signInWithGoogleNative();
+    if (result.status === 'cancelled') return;
+    if (result.status === 'error') return onError(result.message);
 
-      // Open native account picker and get ID token
-      const userInfo = await GoogleSignin.signIn();
-      const idToken = userInfo.data?.idToken;
-
-      if (!idToken) {
-        return onError('Google sign-in did not return an ID token.');
-      }
-
-      // Create Firebase credential and authenticate
-      const credential = GoogleAuthProvider.credential(idToken);
-      const ok = await loginWithFirebaseCredential(credential, null, null);
-      if (ok) onSuccess();
-    } catch (e: any) {
-      if (e?.code === statusCodes.SIGN_IN_CANCELLED) {
-        // User cancelled – do nothing
-        return;
-      }
-      if (e?.code === statusCodes.IN_PROGRESS) {
-        return onError('Sign-in is already in progress.');
-      }
-      if (e?.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
-        return onError('Google Play Services is not available.');
-      }
-      onError(e?.message ?? 'Google sign-in failed.');
-    }
+    const credential = GoogleAuthProvider.credential(result.idToken);
+    const ok = await loginWithFirebaseCredential(credential, null, null);
+    if (ok) onSuccess();
   }
 
   return (
-    <Pressable
+    <InteractiveActionButton
+      label="Continue with Google"
+      confirmedLabel="Signed In"
+      loading={loading}
       disabled={loading}
       onPress={handleGoogle}
-      className={`flex-1 ${loading ? 'opacity-60' : ''}`}
-    >
-      <View className="flex-row items-center justify-center rounded-full border border-tics-amber/50 bg-white/[0.06] py-6 gap-2">
-        <Ionicons name="logo-google" size={18} color="#EF4444" />
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[13px] text-tics-text">Continue with Google</SafeText>
-      </View>
-    </Pressable>
+      effect="spark"
+      icon={<Ionicons name="logo-google" size={18} color="#EF4444" />}
+      containerClassName="flex-1"
+      className="rounded-full border border-tics-amber/50 bg-white/[0.06] py-6"
+      textClassName="text-[13px] text-tics-text"
+    />
   );
 }
 
@@ -195,7 +155,7 @@ export default function RegisterScreen() {
               autoCapitalize="words"
               placeholder="First Name"
               placeholderTextColor="rgba(248,250,252,0.32)"
-              className="px-4 py-5 flex-1 rounded-full border border-tics-amber/30 bg-white/[0.06] text-tics-text"
+              className="px-4 py-5 flex-1 rounded-full border border-tics-amber/45 bg-white/[0.06] text-tics-text"
             />
             <TextInput
               style={{ fontFamily: 'ShareTech_400Regular' }}
@@ -204,7 +164,7 @@ export default function RegisterScreen() {
               autoCapitalize="words"
               placeholder="Last Name"
               placeholderTextColor="rgba(248,250,252,0.32)"
-              className="px-4 py-5 flex-1 rounded-full border border-tics-amber/30 bg-white/[0.06] text-tics-text"
+              className="px-4 py-5 flex-1 rounded-full border border-tics-amber/45 bg-white/[0.06] text-tics-text"
             />
           </View>
 
@@ -217,14 +177,15 @@ export default function RegisterScreen() {
             keyboardType="email-address"
             placeholder="Email Address"
             placeholderTextColor="rgba(248,250,252,0.32)"
-            className="px-4 py-5 rounded-full border border-tics-amber/30 bg-white/[0.06] text-tics-text"
+            className="px-4 py-5 rounded-full border border-tics-amber/45 bg-white/[0.06] text-tics-text"
           />
 
           <View
-            className="p-2 rounded-full border border-tics-amber/30 bg-white/[0.06]"
+            className="p-2 rounded-full border border-tics-amber/45 bg-white/[0.06]"
           >
             <View className="flex-row items-center">
               <TextInput
+                style={{ fontFamily: 'ShareTech_400Regular' }}
                 value={password}
                 onChangeText={setPassword}
                 secureTextEntry={!showPassword}
@@ -251,15 +212,17 @@ export default function RegisterScreen() {
           </SafeText>
         ) : null}
 
-        <Pressable
+        <InteractiveActionButton
+          label="Create Account"
+          confirmedLabel="Account Created!"
+          loading={loading}
           disabled={loading}
           onPress={onSubmit}
-          className={`items-center justify-center py-6 bg-tics-amber/35 border border-tics-amber/20 rounded-full ${loading ? 'mt-5 opacity-60' : 'mt-5'}`}
-        >
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-tics-text">
-            {loading ? 'Creating…' : 'Create Account'}
-          </SafeText>
-        </Pressable>
+          effect="celebrate"
+          containerClassName="mt-5"
+          className="py-6 bg-tics-amber/35 border border-tics-amber/20 rounded-full"
+          textClassName="text-[14px] text-tics-text"
+        />
 
         {/* Divider */}
         <View className="mt-6 flex-row items-center gap-3">
@@ -270,19 +233,10 @@ export default function RegisterScreen() {
 
         {/* Social sign-in */}
         <View className="mt-4 flex-row gap-3">
-          {hasGoogleClientId() ? (
-            <GoogleSignInButton
-              onError={(m) => setLocalError(m)}
-              onSuccess={() => router.replace('/trip/add' as any)}
-            />
-          ) : (
-            <Pressable className="flex-1">
-              <View className="flex-row items-center justify-center rounded-full border border-tics-amber/30 bg-white/[0.06] p-6 gap-2">
-                <Ionicons name="logo-google" size={18} color="#EF4444" />
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[13px] text-tics-text">Continue with Google</SafeText>
-              </View>
-            </Pressable>
-          )}
+          <GoogleSignInButton
+            onError={(m) => setLocalError(m)}
+            onSuccess={() => router.replace('/trip/add' as any)}
+          />
 
           {Platform.OS === 'ios' ? (
             <View className="flex-1" style={{ opacity: loading ? 0.6 : 1 }}>

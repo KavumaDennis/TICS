@@ -29,85 +29,140 @@ import {
   type OperatorFilterCriteria,
 } from './OperatorMatchingService';
 
+/* ── Short-lived in-memory operator cache (avoids N+1 reads across flow steps) ── */
+
+const OPERATOR_CACHE_TTL_MS = 60_000;
+let cachedOperators: (OperatorDoc & { id: string })[] | null = null;
+let cachedOperatorsAt = 0;
+
+function mergeOperatorWithCatalog(
+  op: OperatorDoc & { id: string },
+  catalog: Record<string, any> | null,
+): OperatorDoc & { id: string } {
+  if (!catalog) return op;
+  return {
+    ...op,
+    lodgeName: op.lodgeName || catalog.lodgeName,
+    logoUrl: op.logoUrl || catalog.logoUrl,
+    description: op.description || catalog.description,
+    location: op.location || catalog.location,
+    phone: op.phone || catalog.phone || catalog.contactPhone,
+    contactPhone: op.contactPhone || catalog.contactPhone || op.phone,
+    contactEmail: op.contactEmail || catalog.contactEmail || op.email,
+    gallery:
+      op.gallery?.images?.length
+        ? op.gallery
+        : catalog.gallery?.images?.length
+          ? catalog.gallery
+          : op.gallery,
+    averageRating: catalog.averageRating ?? op.averageRating,
+    totalRatings: catalog.totalRatings ?? op.totalRatings,
+    services:
+      Array.isArray(op.services) && op.services.length > 0
+        ? op.services
+        : Array.isArray(catalog.services)
+          ? catalog.services
+          : op.services,
+    operatingCountries:
+      Array.isArray(op.operatingCountries) && op.operatingCountries.length > 0
+        ? op.operatingCountries
+        : Array.isArray(catalog.operatingCountries)
+          ? catalog.operatingCountries
+          : op.operatingCountries,
+    country: op.country || catalog.country,
+    priceFrom: catalog.priceFrom ?? op.priceFrom,
+    priceCurrency: catalog.priceCurrency || op.priceCurrency,
+    servicePricing: catalog.servicePricing ?? op.servicePricing,
+    fleetSize: catalog.fleetSize ?? op.fleetSize,
+    avgResponseMinutes: catalog.avgResponseMinutes ?? op.avgResponseMinutes ?? null,
+    acceptanceRate: catalog.acceptanceRate ?? op.acceptanceRate ?? null,
+    completedBookings: catalog.completedBookings ?? op.completedBookings,
+    completionRate: catalog.completionRate ?? op.completionRate ?? null,
+  };
+}
+
+/* ── Fetch a single operator with canonical users + operators catalog merge ── */
+
+export async function fetchOperatorById(
+  operatorId: string,
+): Promise<(OperatorDoc & { id: string }) | null> {
+  if (!operatorId) return null;
+
+  if (cachedOperators && Date.now() - cachedOperatorsAt < OPERATOR_CACHE_TTL_MS) {
+    const hit = cachedOperators.find((o) => o.id === operatorId);
+    if (hit) return hit;
+  }
+
+  const db = getFirebaseFirestore();
+  const [userSnap, catalogSnap] = await Promise.all([
+    getDoc(doc(db, 'users', operatorId)).catch(() => null),
+    getDoc(doc(db, 'operators', operatorId)).catch(() => null),
+  ]);
+
+  const userData = userSnap?.exists()
+    ? ({ id: userSnap.id, ...userSnap.data() } as OperatorDoc & { id: string })
+    : null;
+  const catalogData = catalogSnap?.exists()
+    ? (catalogSnap.data() as Record<string, any>)
+    : null;
+
+  if (userData) {
+    return mergeOperatorWithCatalog(userData, catalogData);
+  }
+  if (catalogData) {
+    return { id: operatorId, ...catalogData } as OperatorDoc & { id: string };
+  }
+  return null;
+}
+
 /* ── Fetch available operators (with optional country & service filtering) ── */
 
 export async function fetchOperators(
   criteria?: OperatorFilterCriteria,
+  options?: { forceRefresh?: boolean },
 ): Promise<(OperatorDoc & { id: string })[]> {
-  const db = getFirebaseFirestore();
-  // Operators are stored in the 'users' collection with role == 'operator'
-  const q = query(
-    collection(db, 'users'),
-    where('role', '==', 'operator'),
-    limit(50),
-  );
-  const snap = await getDocs(q);
-  const operators = snap.docs.map((d) => ({
-    id: d.id,
-    ...d.data(),
-  })) as (OperatorDoc & { id: string })[];
+  let merged: (OperatorDoc & { id: string })[];
 
-  // Filter to only active operators (or those without active field for backward compatibility)
-  const activeOperators = operators.filter((op) => op.active !== false);
+  if (
+    !options?.forceRefresh &&
+    cachedOperators &&
+    Date.now() - cachedOperatorsAt < OPERATOR_CACHE_TTL_MS
+  ) {
+    merged = cachedOperators;
+  } else {
+    const db = getFirebaseFirestore();
+    // Operators are stored in the 'users' collection with role == 'operator'
+    const q = query(
+      collection(db, 'users'),
+      where('role', '==', 'operator'),
+      limit(150),
+    );
+    const snap = await getDocs(q);
+    const operators = snap.docs.map((d) => ({
+      id: d.id,
+      ...d.data(),
+    })) as (OperatorDoc & { id: string })[];
 
-  // Merge catalog metadata & aggregated ratings from `operators/{uid}`
-  const catalogDocs = await Promise.all(
-    activeOperators.map(async (op) => {
-      try {
-        const opSnap = await getDoc(doc(db, 'operators', op.id));
-        if (!opSnap.exists()) return null;
-        const data = opSnap.data() as {
-          averageRating?: number;
-          totalRatings?: number;
-          services?: string[];
-          operatingCountries?: string[];
-          country?: string;
-          priceFrom?: number;
-          priceCurrency?: string;
-          servicePricing?: Record<string, number>;
-          fleetSize?: number;
-          avgResponseMinutes?: number | null;
-          acceptanceRate?: number | null;
-          completedBookings?: number;
-          completionRate?: number | null;
-        };
-        return data;
-      } catch {
-        return null;
-      }
-    }),
-  );
+    // Filter to only active operators (or those without active field for backward compatibility)
+    const activeOperators = operators.filter((op) => op.active !== false);
 
-  const merged = activeOperators.map((op, i) => {
-    const catalog = catalogDocs[i];
-    if (!catalog) return op;
-    return {
-      ...op,
-      averageRating: catalog.averageRating ?? op.averageRating,
-      totalRatings: catalog.totalRatings ?? op.totalRatings,
-      services:
-        Array.isArray(op.services) && op.services.length > 0
-          ? op.services
-          : Array.isArray(catalog.services)
-            ? catalog.services
-            : op.services,
-      operatingCountries:
-        Array.isArray(op.operatingCountries) && op.operatingCountries.length > 0
-          ? op.operatingCountries
-          : Array.isArray(catalog.operatingCountries)
-            ? catalog.operatingCountries
-            : op.operatingCountries,
-      country: op.country || catalog.country,
-      priceFrom: catalog.priceFrom ?? op.priceFrom,
-      priceCurrency: catalog.priceCurrency || op.priceCurrency,
-      servicePricing: catalog.servicePricing ?? op.servicePricing,
-      fleetSize: catalog.fleetSize ?? op.fleetSize,
-      avgResponseMinutes: catalog.avgResponseMinutes ?? op.avgResponseMinutes ?? null,
-      acceptanceRate: catalog.acceptanceRate ?? op.acceptanceRate ?? null,
-      completedBookings: catalog.completedBookings ?? op.completedBookings,
-      completionRate: catalog.completionRate ?? op.completionRate ?? null,
-    };
-  });
+    // Merge catalog metadata & aggregated ratings from `operators/{uid}`
+    const catalogDocs = await Promise.all(
+      activeOperators.map(async (op) => {
+        try {
+          const opSnap = await getDoc(doc(db, 'operators', op.id));
+          if (!opSnap.exists()) return null;
+          return opSnap.data() as Record<string, any>;
+        } catch {
+          return null;
+        }
+      }),
+    );
+
+    merged = activeOperators.map((op, i) => mergeOperatorWithCatalog(op, catalogDocs[i]));
+    cachedOperators = merged;
+    cachedOperatorsAt = Date.now();
+  }
 
   if (criteria && (criteria.country || criteria.countryCode || criteria.services?.length)) {
     return filterOperatorsByCriteria(merged, criteria);

@@ -86,20 +86,21 @@ export function SearchField({
     borderColor: interpolateColor(
       focusProgress.value,
       [0, 1],
-      ['rgba(59, 130, 246, 0.30)', 'rgba(96, 165, 250, 0.85)'],
+      ['rgba(59, 130, 246, 0.50)', 'rgba(96, 165, 250, 0.85)'],
     ),
   }));
 
   return (
     <Animated.View
       style={containerStyle}
-      className={`flex-row items-center gap-2.5 bg-[#121332] rounded-full px-1.5 py-1.5 border ${containerClassName}`}
+      className={`flex-row items-center gap-2.5 rounded-full px-1 py-1.5 border ${containerClassName}`}
     >
       <TextInput
         testID={testID}
-        className="flex-1 text-[#F8FAFC] text-[15px] placeholder:font-sharetech pl-2"
+        style={{ fontFamily: 'ShareTech_400Regular' }}
+        className="flex-1 text-[#F8FAFC] text-[15px] pl-2"
         placeholder={placeholder}
-        placeholderTextColor="#6B7280"
+        placeholderTextColor="rgba(226,232,240,0.5)"
         value={value}
         onChangeText={onChangeText}
         onFocus={() => {
@@ -143,8 +144,8 @@ export function SearchField({
         hitSlop={4}
         accessibilityRole="button"
         accessibilityLabel="Submit search"
-        style={{ width: 46, height: 46 }}
-        className={`flex items-center justify-center bg-tics-amber/25 rounded-full ${submitDisabled ? 'opacity-60' : 'active:opacity-80'}`}
+        style={{ width: 40, height: 40 }}
+        className={`flex items-center justify-center bg-tics-amber/35 border border-tics-amber/20 rounded-full ${submitDisabled ? 'opacity-60' : 'active:opacity-80'}`}
       >
         {loading ? (
           <ActivityIndicator size="small" color={submitIconColor} />

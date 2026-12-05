@@ -8,7 +8,8 @@ import { airlineName } from '@/src/utils/airlineDisplay';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useState, useEffect } from 'react';
-import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
@@ -147,14 +148,14 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
       );
       await notifyOperatorAccepted(uid, selectedOp.name, tripId);
       router.push(`/operator/describe-trip?tripId=${tripId}` as any);
-      Alert.alert(
+      showAppAlert(
         'Operator Selected',
         `${selectedOp.name} will now manage your rides during this trip.`,
         [{ text: 'OK' }],
       );
       setCurrentOperator(selectedOp.name);
     } catch (e: any) {
-      Alert.alert('Error', e?.message || 'Failed to select operator');
+      showAppAlert('Error', e?.message || 'Failed to select operator');
     } finally {
       setConfirming(false);
     }
@@ -183,14 +184,14 @@ function OperatorSelection({ tripId, trip }: { tripId?: string; trip: any }) {
           </SafeText>
         </View>
       ) : operators.length === 0 ? (
-        <View style={{ borderRadius: 18, borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)', backgroundColor: 'rgba(255,255,255,0.04)', padding: 24, alignItems: 'center', gap: 12 }}>
+        <View className='bg-tics-amber/25 border border-tics-amber/10 rounded-4xl' style={{ padding: 24, alignItems: 'center', gap: 12 }}>
           <Ionicons name="business-outline" size={40} color="rgba(248,250,252,0.15)" />
           <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 14 }}>
             No operators available
           </SafeText>
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 12, textAlign: 'center', lineHeight: 18 }}>
+          <Text style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 12, textAlign: 'center', lineHeight: 18 }}>
             Please check back later when tour operators register on the platform.
-          </SafeText>
+          </Text>
         </View>
       ) : (
         <>
@@ -422,9 +423,8 @@ function TransportTabContent({ trip, tripId }: { trip: any; tripId?: string }) {
     <View style={{ gap: 12 }}>
       {/* Header card */}
       <View className='rounded-4xl bg-tics-amber/25 border border-tics-amber/10' style={{ padding: 20 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-          
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', fontSize: 12, letterSpacing: 0.8 }}>
+        <View className='bg-tics-green/35 border border-tics-green/20 rounded-full self-start px-3 py-1' style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+          <SafeText className='text-[10px]' style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', letterSpacing: 0.8 }}>
             LAST-MILE TRANSPORT
           </SafeText>
         </View>
@@ -452,9 +452,9 @@ function TransportTabContent({ trip, tripId }: { trip: any; tripId?: string }) {
 
         {/* Weather context */}
         {weather && weather.tempC != null && (
-          <View 
-          className='bg-tics-amber/35 border border-tics-amber/20 rounded-full'
-          style={{ marginTop: 12, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View
+            className='bg-tics-amber/35 border border-tics-amber/20 rounded-full'
+            style={{ marginTop: 12, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Ionicons name="partly-sunny" size={16} color="#FBBF24" />
             <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 12, flex: 1 }}>
               {Math.round(weather.tempC)}°C {weather.description ? `· ${weather.description}` : ''}
@@ -474,8 +474,8 @@ function TransportTabContent({ trip, tripId }: { trip: any; tripId?: string }) {
         <>
           {/* Driver & destination details */}
           <View className='rounded-4xl' style={{ padding: 18, borderWidth: 1, borderColor: 'rgba(34,197,94,0.1)', backgroundColor: 'rgba(34,197,94,0.2)' }}>
-            <View className="flex-row items-center gap-2 mb-3">
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#4ADE80', fontSize: 12, letterSpacing: 0.8 }}>LAST MILE SET</SafeText>
+            <View className="flex-row items-center bg-tics-green/35 border border-tics-green/20 self-start rounded-full px-3 py-1 gap-2 mb-3">
+              <SafeText className='text-[10px]' style={{ fontFamily: 'ShareTech_400Regular', color: '#4ADE80', letterSpacing: 0.9 }}>LAST MILE SET</SafeText>
             </View>
 
             {rideStatusMeta && (
@@ -675,7 +675,7 @@ export default function BookingsDetailsScreen() {
           <View style={{ gap: 12 }}>
             <View className='rounded-4xl bg-tics-amber/25 border border-tics-amber/10' style={{ padding: 20 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#60A5FA', fontSize: 12, letterSpacing: 0.8 }}>FLIGHT BOOKING</SafeText>
+                <SafeText className='bg-tics-amber/35 border border-tics-amber/20 rounded-full self-start px-3 py-1 text-[10px]' style={{ fontFamily: 'ShareTech_400Regular', color: '#60A5FA', letterSpacing: 0.9 }}>FLIGHT BOOKING</SafeText>
                 <StatusPill label={statusLabel} ok={statusOk} />
               </View>
 

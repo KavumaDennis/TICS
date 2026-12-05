@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import {
+  AccessibilityInfo,
   Animated,
   Easing,
   type LayoutChangeEvent,
@@ -124,71 +125,46 @@ export default function AddYourTripScreen() {
   );
 }
 
-/* ── Seamless cinema travel carousel (pre-placed layers + native indicators) ── */
+/* ── Calm crossfade travel carousel (matching web portal AuthShell) ── */
 
-const SLIDE_DURATION = 5500;
-const TRANSITION_MS = 900;
-const INCOMING_OFFSET_PX = 22;
-const OUTGOING_OFFSET_PX = 34;
-const INCOMING_SCALE = 1.07;
-const REST_DRIFT_SCALE = 1.04;
+const SLIDE_DURATION = 7000;
+const TRANSITION_MS = 1000;
 const BAR_GAP = 5;
-
-interface TravelSlideMotion {
-  translateX: Animated.Value;
-  scale: Animated.Value;
-  opacity: Animated.Value;
-}
-
-function makeTravelMotions(count: number): TravelSlideMotion[] {
-  return Array.from({ length: count }, (_, i) => ({
-    translateX: new Animated.Value(i === 1 ? INCOMING_OFFSET_PX : 0),
-    scale: new Animated.Value(i === 1 ? INCOMING_SCALE : 1),
-    opacity: new Animated.Value(i === 0 || i === 1 ? 1 : 0),
-  }));
-}
 
 function AssetCarousel() {
   const [slides, setSlides] = useState<TravelImage[]>([]);
   const [loading, setLoading] = useState(true);
-  // `topIndex` = zIndex 2 (active when idle, outgoing during transition).
-  // `underIndex` = zIndex 1 (already placed underneath at solid opacity 1.0).
-  // `displayIndex` updates IMMEDIATELY at transition start so counter, label,
-  // and progress bar move in perfect lockstep with the incoming image.
-  const [topIndex, setTopIndex] = useState(0);
-  const [underIndex, setUnderIndex] = useState(1);
-  const [displayIndex, setDisplayIndex] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(0);
   const [barWidth, setBarWidth] = useState(300);
   const [isDragging, setIsDragging] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(false);
 
   const widthRef = useRef(360);
-  const topRef = useRef(0);
-  const underRef = useRef(1);
+  const activeRef = useRef(0);
   const slidesRef = useRef<TravelImage[]>([]);
-  const motionsRef = useRef<TravelSlideMotion[]>([]);
-  const isAnimatingRef = useRef(false);
+  const opacitiesRef = useRef<Animated.Value[]>([]);
   const isDraggingRef = useRef(false);
   const dragTargetRef = useRef<number | null>(null);
-  const dragDirRef = useRef<1 | -1>(1);
   const activeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
-  const driftAnimRef = useRef<Animated.CompositeAnimation | null>(null);
 
   const progress = useRef(new Animated.Value(0)).current;
   const captionAnim = useRef(new Animated.Value(1)).current;
 
-  /** Gentle continuous cinema drift while resting on a slide. */
-  const startDrift = useCallback((index: number) => {
-    driftAnimRef.current?.stop();
-    const m = motionsRef.current[index];
-    if (!m) return;
-    const anim = Animated.timing(m.scale, {
-      toValue: REST_DRIFT_SCALE,
-      duration: SLIDE_DURATION + 1000,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: true,
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(enabled);
+      })
+      .catch(() => undefined);
+
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
+      setReduceMotion(enabled);
     });
-    driftAnimRef.current = anim;
-    anim.start();
+    return () => {
+      mounted = false;
+      sub.remove();
+    };
   }, []);
 
   // Fetch the same Pexels travel images on mount and prefetch all of them
@@ -199,16 +175,11 @@ function AssetCarousel() {
         setLoading(true);
         const images = await fetchTravelCarouselImages();
         if (!cancelled && images.length > 0) {
-          motionsRef.current = makeTravelMotions(images.length);
+          opacitiesRef.current = images.map((_, i) => new Animated.Value(i === 0 ? 1 : 0));
           slidesRef.current = images;
-          topRef.current = 0;
-          const initialUnder = images.length > 1 ? 1 : 0;
-          underRef.current = initialUnder;
-          setTopIndex(0);
-          setUnderIndex(initialUnder);
-          setDisplayIndex(0);
+          activeRef.current = 0;
+          setActiveIndex(0);
           setSlides(images);
-          startDrift(0);
 
           images.forEach((img) => {
             if (img.url) {
@@ -225,7 +196,7 @@ function AssetCarousel() {
     return () => {
       cancelled = true;
     };
-  }, [startDrift]);
+  }, []);
 
   const handleLayout = useCallback((e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
@@ -244,146 +215,69 @@ function AssetCarousel() {
     [barWidth]
   );
 
-  /** Silently pre-place the next slide underneath opaque current slide at full opacity. */
-  const primeStandby = useCallback((current: number) => {
-    const total = slidesRef.current.length;
-    if (total < 2) return;
-    const standby = (current + 1) % total;
-    const motions = motionsRef.current;
-
-    for (let i = 0; i < total; i++) {
-      if (i === current) continue;
-      if (i === standby) {
-        motions[i].translateX.setValue(INCOMING_OFFSET_PX);
-        motions[i].scale.setValue(INCOMING_SCALE);
-        motions[i].opacity.setValue(1);
-      } else {
-        motions[i].opacity.setValue(0);
-        motions[i].translateX.setValue(0);
-        motions[i].scale.setValue(1);
-      }
-    }
-    underRef.current = standby;
-    setUnderIndex(standby);
-  }, []);
-
-  /**
-   * True video-style cross-dissolve + gentle glide:
-   *  - Incoming slide is ALREADY placed underneath at solid opacity 1.0.
-   *  - Outgoing slide glides gently out while dissolving (opacity 1 → 0).
-   *  - Composited opacity is 1.000 at every single frame: zero hard vertical
-   *    seam, zero dark dip, zero blank frame, and immediate caption/indicator sync.
-   */
   const goToSlide = useCallback(
-    (next: number, explicitDir?: 1 | -1, remainingDurationMs?: number) => {
+    (next: number, durationOverrideMs?: number) => {
       const total = slidesRef.current.length;
-      if (total < 2 || isAnimatingRef.current) return;
+      if (total < 2) return;
 
-      const current = topRef.current;
       const target = ((next % total) + total) % total;
-      if (target === current) return;
+      if (target === activeRef.current) return;
 
-      const dir: 1 | -1 = explicitDir ?? (next > current ? 1 : -1);
-      const motions = motionsRef.current;
-      const fromMotion = motions[current];
-      const toMotion = motions[target];
-      if (!fromMotion || !toMotion) return;
-
-      isAnimatingRef.current = true;
-      driftAnimRef.current?.stop();
-
-      // Sync caption, counter, and indicator bar IMMEDIATELY when the transition begins
-      setDisplayIndex(target);
-
-      const wasDraggingIntoTarget = dragTargetRef.current === target;
-      const needsLayerSwap = !wasDraggingIntoTarget && underRef.current !== target;
-
-      if (!wasDraggingIntoTarget) {
-        toMotion.translateX.setValue(dir * INCOMING_OFFSET_PX);
-        toMotion.scale.setValue(INCOMING_SCALE);
-        toMotion.opacity.setValue(1);
-        if (underRef.current !== target) {
-          underRef.current = target;
-          setUnderIndex(target);
-        }
-      }
+      activeRef.current = target;
       dragTargetRef.current = null;
+      setActiveIndex(target);
 
-      const startAnimation = () => {
-        captionAnim.stopAnimation();
-        captionAnim.setValue(0);
+      activeAnimRef.current?.stop();
 
-        const duration = remainingDurationMs ?? TRANSITION_MS;
-        const easing = remainingDurationMs
-          ? Easing.out(Easing.cubic)
-          : Easing.bezier(0.33, 0, 0.2, 1);
-
-        const anim = Animated.parallel([
-          // Outgoing glides gently & dissolves cleanly into the already-placed image underneath
-          Animated.timing(fromMotion.opacity, {
-            toValue: 0,
-            duration,
-            easing,
-            useNativeDriver: true,
-          }),
-          Animated.timing(fromMotion.translateX, {
-            toValue: -dir * OUTGOING_OFFSET_PX,
-            duration,
-            easing,
-            useNativeDriver: true,
-          }),
-          // Incoming (already at solid opacity 1.0 underneath) glides smoothly into rest
-          Animated.timing(toMotion.translateX, {
-            toValue: 0,
-            duration,
-            easing,
-            useNativeDriver: true,
-          }),
-          Animated.timing(toMotion.scale, {
-            toValue: 1,
-            duration,
-            easing,
-            useNativeDriver: true,
-          }),
-          Animated.timing(captionAnim, {
-            toValue: 1,
-            duration: Math.max(240, Math.round(duration * 0.55)),
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-          }),
-        ]);
-
-        activeAnimRef.current = anim;
-        anim.start(({ finished }) => {
-          isAnimatingRef.current = false;
-          activeAnimRef.current = null;
-          if (!finished) return;
-
-          // `target` is ALREADY resting at translateX=0, scale=1, opacity=1.
-          // Never touch `target` — only reset hidden `current` and prime the next standby.
-          fromMotion.translateX.setValue(0);
-          fromMotion.scale.setValue(1);
-
-          topRef.current = target;
-          setTopIndex(target);
-          primeStandby(target);
-          startDrift(target);
-        });
-      };
-
-      if (needsLayerSwap) {
-        requestAnimationFrame(startAnimation);
-      } else {
-        startAnimation();
+      const opacities = opacitiesRef.current;
+      if (reduceMotion) {
+        opacities.forEach((val, i) => val.setValue(i === target ? 1 : 0));
+        captionAnim.setValue(1);
+        return;
       }
+
+      captionAnim.stopAnimation();
+      captionAnim.setValue(0);
+
+      const duration = durationOverrideMs ?? TRANSITION_MS;
+      const easing = Easing.inOut(Easing.ease);
+
+      const anim = Animated.parallel([
+        ...opacities.map((val, i) =>
+          Animated.timing(val, {
+            toValue: i === target ? 1 : 0,
+            duration,
+            easing,
+            useNativeDriver: true,
+          })
+        ),
+        Animated.timing(captionAnim, {
+          toValue: 1,
+          duration: Math.max(240, Math.round(duration * 0.55)),
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]);
+
+      activeAnimRef.current = anim;
+      anim.start(() => {
+        if (activeAnimRef.current === anim) {
+          activeAnimRef.current = null;
+        }
+      });
     },
-    [captionAnim, primeStandby, startDrift]
+    [captionAnim, reduceMotion]
   );
 
-  // 100% native-driver story progress bar synced immediately to `displayIndex`
+  // 100% native-driver story progress bar synced immediately to `activeIndex`
   useEffect(() => {
     if (slides.length < 2 || isDragging) return;
     progress.stopAnimation();
+    if (reduceMotion) {
+      progress.setValue(1);
+      return;
+    }
+
     progress.setValue(0);
 
     const anim = Animated.timing(progress, {
@@ -395,63 +289,55 @@ function AssetCarousel() {
 
     anim.start(({ finished }) => {
       if (finished && !isDraggingRef.current) {
-        goToSlide(topRef.current + 1, 1);
+        goToSlide(activeRef.current + 1);
       }
     });
 
     return () => anim.stop();
-  }, [displayIndex, slides.length, isDragging, progress, goToSlide]);
+  }, [activeIndex, slides.length, isDragging, reduceMotion, progress, goToSlide]);
 
   useEffect(() => {
     return () => {
       activeAnimRef.current?.stop();
-      driftAnimRef.current?.stop();
     };
   }, []);
 
-  // Interactive horizontal swipe — dragging softly glides & dissolves the top
-  // slide to reveal the pre-placed next/previous image underneath with zero seam.
+  // Interactive horizontal swipe — dragging smoothly crossfades between current
+  // and adjacent slide without sliding/zooming the image.
   const panResponder = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_, g) =>
-        !isAnimatingRef.current &&
         slidesRef.current.length > 1 &&
         Math.abs(g.dx) > 8 &&
         Math.abs(g.dx) > Math.abs(g.dy) * 1.15,
       onPanResponderGrant: () => {
         isDraggingRef.current = true;
         setIsDragging(true);
-        driftAnimRef.current?.stop();
+        activeAnimRef.current?.stop();
         dragTargetRef.current = null;
       },
       onPanResponderMove: (_, g) => {
         const total = slidesRef.current.length;
         if (total < 2) return;
         const w = widthRef.current;
-        const current = topRef.current;
+        const current = activeRef.current;
         const dir: 1 | -1 = g.dx <= 0 ? 1 : -1;
         const target = ((current + dir) % total + total) % total;
-        const motions = motionsRef.current;
-        const fromMotion = motions[current];
-        const toMotion = motions[target];
-        if (!fromMotion || !toMotion) return;
+        const opacities = opacitiesRef.current;
+        const fromOpacity = opacities[current];
+        const toOpacity = opacities[target];
+        if (!fromOpacity || !toOpacity) return;
 
         if (dragTargetRef.current !== target) {
           if (dragTargetRef.current != null && dragTargetRef.current !== current) {
-            motions[dragTargetRef.current]?.opacity.setValue(0);
+            opacities[dragTargetRef.current]?.setValue(0);
           }
           dragTargetRef.current = target;
-          dragDirRef.current = dir;
-          toMotion.opacity.setValue(1);
-          underRef.current = target;
-          setUnderIndex(target);
         }
 
         const ratio = Math.min(1, Math.abs(g.dx) / (w * 0.65));
-        fromMotion.translateX.setValue(-dir * OUTGOING_OFFSET_PX * ratio);
-        fromMotion.opacity.setValue(Math.max(0.05, 1 - ratio));
-        toMotion.translateX.setValue(dir * INCOMING_OFFSET_PX * (1 - ratio));
-        toMotion.scale.setValue(1 + (INCOMING_SCALE - 1) * (1 - ratio));
+        fromOpacity.setValue(1 - ratio);
+        toOpacity.setValue(ratio);
       },
       onPanResponderRelease: (_, g) => {
         isDraggingRef.current = false;
@@ -459,10 +345,9 @@ function AssetCarousel() {
 
         const total = slidesRef.current.length;
         const w = widthRef.current;
-        const current = topRef.current;
+        const current = activeRef.current;
         const target = dragTargetRef.current;
-        const dir = dragDirRef.current;
-        const motions = motionsRef.current;
+        const opacities = opacitiesRef.current;
 
         if (total < 2 || target == null || target === current) {
           dragTargetRef.current = null;
@@ -474,68 +359,50 @@ function AssetCarousel() {
 
         if (swipedEnough) {
           const remainingRatio = Math.max(0.2, 1 - Math.abs(g.dx) / (w * 0.65));
-          const remainingMs = Math.round(Math.max(260, remainingRatio * 520));
-          goToSlide(target, dir, remainingMs);
+          const remainingMs = Math.round(Math.max(260, remainingRatio * TRANSITION_MS));
+          goToSlide(target, remainingMs);
         } else {
-          const fromMotion = motions[current];
-          const toMotion = motions[target];
           dragTargetRef.current = null;
-          if (!fromMotion || !toMotion) return;
-
-          Animated.parallel([
-            Animated.timing(fromMotion.translateX, {
-              toValue: 0,
-              duration: 260,
-              easing: Easing.out(Easing.cubic),
-              useNativeDriver: true,
-            }),
-            Animated.timing(fromMotion.opacity, {
-              toValue: 1,
-              duration: 260,
-              easing: Easing.out(Easing.cubic),
-              useNativeDriver: true,
-            }),
-            Animated.timing(toMotion.translateX, {
-              toValue: dir * INCOMING_OFFSET_PX,
-              duration: 260,
-              easing: Easing.out(Easing.cubic),
-              useNativeDriver: true,
-            }),
-            Animated.timing(toMotion.scale, {
-              toValue: INCOMING_SCALE,
-              duration: 260,
-              easing: Easing.out(Easing.cubic),
-              useNativeDriver: true,
-            }),
-          ]).start(() => {
-            primeStandby(current);
-            startDrift(current);
+          const anim = Animated.parallel(
+            opacities.map((val, i) =>
+              Animated.timing(val, {
+                toValue: i === current ? 1 : 0,
+                duration: 280,
+                easing: Easing.inOut(Easing.ease),
+                useNativeDriver: true,
+              })
+            )
+          );
+          activeAnimRef.current = anim;
+          anim.start(() => {
+            if (activeAnimRef.current === anim) {
+              activeAnimRef.current = null;
+            }
           });
         }
       },
       onPanResponderTerminate: () => {
         isDraggingRef.current = false;
         setIsDragging(false);
-        const current = topRef.current;
-        const fromMotion = motionsRef.current[current];
+        const current = activeRef.current;
+        const opacities = opacitiesRef.current;
         dragTargetRef.current = null;
-        if (fromMotion) {
-          Animated.parallel([
-            Animated.timing(fromMotion.translateX, {
-              toValue: 0,
+        const anim = Animated.parallel(
+          opacities.map((val, i) =>
+            Animated.timing(val, {
+              toValue: i === current ? 1 : 0,
               duration: 240,
+              easing: Easing.inOut(Easing.ease),
               useNativeDriver: true,
-            }),
-            Animated.timing(fromMotion.opacity, {
-              toValue: 1,
-              duration: 240,
-              useNativeDriver: true,
-            }),
-          ]).start(() => {
-            primeStandby(current);
-            startDrift(current);
-          });
-        }
+            })
+          )
+        );
+        activeAnimRef.current = anim;
+        anim.start(() => {
+          if (activeAnimRef.current === anim) {
+            activeAnimRef.current = null;
+          }
+        });
       },
     })
   ).current;
@@ -551,7 +418,7 @@ function AssetCarousel() {
     );
   }
 
-  const activeSlide = slides[displayIndex];
+  const activeSlide = slides[activeIndex];
   const segmentWidth = Math.max(
     10,
     (barWidth - BAR_GAP * (slides.length - 1)) / slides.length
@@ -570,11 +437,10 @@ function AssetCarousel() {
         }}
         className="rounded-4xl border border-white/10"
       >
-        {/* Permanently mounted travel images — zero blank flicker, zero vertical seam */}
+        {/* Permanently mounted travel images — smooth AuthShell-style opacity crossfade */}
         {slides.map((slide, i) => {
-          const motion = motionsRef.current[i];
-          if (!motion) return null;
-          const zIndex = i === topIndex ? 2 : i === underIndex ? 1 : 0;
+          const opacity = opacitiesRef.current[i];
+          if (!opacity) return null;
           return (
             <Animated.View
               key={`travel-slide-${i}-${slide.url}`}
@@ -582,12 +448,7 @@ function AssetCarousel() {
               style={[
                 StyleSheet.absoluteFill,
                 {
-                  zIndex,
-                  opacity: motion.opacity,
-                  transform: [
-                    { translateX: motion.translateX },
-                    { scale: motion.scale },
-                  ],
+                  opacity,
                 },
               ]}
             >
@@ -628,7 +489,7 @@ function AssetCarousel() {
               style={{ fontFamily: 'ShareTech_400Regular' }}
               className="text-white/90 text-[11px] tracking-wide"
             >
-              {displayIndex + 1} / {slides.length}
+              {activeIndex + 1} / {slides.length}
             </SafeText>
           </View>
 
@@ -637,7 +498,7 @@ function AssetCarousel() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Previous travel destination"
-                onPress={() => goToSlide(topRef.current - 1, -1)}
+                onPress={() => goToSlide(activeRef.current - 1)}
                 className="w-8 h-8 rounded-full bg-black/45 border border-white/15 items-center justify-center active:opacity-75"
               >
                 <Ionicons name="chevron-back" size={16} color="#F8FAFC" />
@@ -645,7 +506,7 @@ function AssetCarousel() {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Next travel destination"
-                onPress={() => goToSlide(topRef.current + 1, 1)}
+                onPress={() => goToSlide(activeRef.current + 1)}
                 className="w-8 h-8 rounded-full bg-black/45 border border-white/15 items-center justify-center active:opacity-75"
               >
                 <Ionicons name="chevron-forward" size={16} color="#F8FAFC" />
@@ -699,12 +560,12 @@ function AssetCarousel() {
             style={{ flexDirection: 'row', gap: BAR_GAP, alignItems: 'center' }}
           >
             {slides.map((slide, i) => {
-              const isActive = i === displayIndex;
-              const isPast = i < displayIndex;
+              const isActive = i === activeIndex;
+              const isPast = i < activeIndex;
               return (
                 <Pressable
                   key={`seg-${i}-${slide.url}`}
-                  onPress={() => goToSlide(i, i > displayIndex ? 1 : -1)}
+                  onPress={() => goToSlide(i)}
                   hitSlop={{ top: 10, bottom: 10, left: 2, right: 2 }}
                   style={{
                     flex: 1,

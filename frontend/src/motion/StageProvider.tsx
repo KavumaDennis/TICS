@@ -101,6 +101,6 @@ const styles = StyleSheet.create({
   stage: {
     flex: 1,
     overflow: 'hidden',
-    backgroundColor: '#0a0b1e',
+    backgroundColor: 'transparent',
   },
 });

@@ -10,16 +10,16 @@ interface SectionHeaderProps {
 
 export function SectionHeader({ title, subtitle, onViewAll }: SectionHeaderProps) {
   return (
-    <View className="flex-row items-center justify-between px-2 py-2">
+    <View className="flex-row items-center justify-between pl-2 py-2">
       <View className="flex-1">
-        <SafeText className="text-tics-text text-lg font-sharetech">{title}</SafeText>
+        <SafeText className="text-tics-amber text-xl font-sharetech">{title}</SafeText>
         {subtitle && (
           <SafeText className="text-tics-muted text-sm font-sharetech mt-0.5">{subtitle}</SafeText>
         )}
       </View>
       {onViewAll && (
-        <TouchableOpacity onPress={onViewAll} className="py-1 px-2">
-          <SafeText className="text-[#3B82F6] text-sm font-sharetech">View All</SafeText>
+        <TouchableOpacity onPress={onViewAll} className="py-1 px-4 bg-tics-amber/35 border border-tics-amber/20 rounded-full">
+          <SafeText className="text-tics-muted text-sm font-sharetech">View All</SafeText>
         </TouchableOpacity>
       )}
     </View>

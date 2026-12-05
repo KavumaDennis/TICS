@@ -27,7 +27,7 @@ function RecCard({ rec, saved, onPress, onSave, onDismiss }: {
   onPress: () => void; onSave: () => void; onDismiss: () => void;
 }) {
   return (
-    <Pressable onPress={onPress} className="rounded-3xl border border-white/[0.08] bg-white/[0.04] overflow-hidden active:opacity-80 mb-3">
+    <Pressable onPress={onPress} className="rounded-3xl bg-tics-amber/35 border border-tics-amber/20 overflow-hidden active:opacity-80 mb-3">
       <View className="flex-row">
         <FallbackImage
           uri={rec.imageUrl}
@@ -150,7 +150,7 @@ export function AIDiscoveryFeedScreen({ userLocation }: Props) {
 
   if (loading && !feed) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="AI Discovery" subtitle="Personalized feed" onBack={() => router.back()} />
         <View className="flex-1 items-center justify-center">
           <ActivityIndicator size="large" color="#3B82F6" />
@@ -162,7 +162,7 @@ export function AIDiscoveryFeedScreen({ userLocation }: Props) {
 
   if (!feed || visibleSections.length === 0) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader
           title="AI Discovery"
           subtitle="Personalized feed"
@@ -182,7 +182,7 @@ export function AIDiscoveryFeedScreen({ userLocation }: Props) {
   }
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       <ScreenHeader
         title="AI Discovery"
         subtitle="Personalized travel experiences"

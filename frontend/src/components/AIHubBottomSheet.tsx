@@ -52,7 +52,7 @@ function ActionCard({
     >
       <View className="flex-row items-center gap-3 mb-2.5">
         <View
-          className="w-11 h-11 rounded-2xl items-center justify-center"
+          className="w-11 h-11 rounded-full items-center justify-center"
           style={{ backgroundColor: `${accentColor}30` }}
         >
           <Ionicons name={icon} size={22} color={accentColor} />
@@ -70,11 +70,11 @@ function ActionCard({
       <View
         style={{
           minHeight: 44,
-          backgroundColor: `${accentColor}40`,
+          backgroundColor: `${accentColor}80`,
           borderWidth: 1,
-          borderColor: `${accentColor}80`,
+          borderColor: `${accentColor}40`,
         }}
-        className="rounded-full py-2.5 items-center justify-center"
+        className="rounded-full py-2.5 items-center justify-center mt-auto"
       >
         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 12 }}>
           {buttonText}
@@ -167,9 +167,15 @@ function ActivityChip({ label, time }: { label: string; time: string }) {
 
 /* ── Main Sheet Component ──────────────────────────────────────────────────── */
 
-export default function AIHubBottomSheet() {
-  const open = useAIHubStore((s) => s.open);
-  const setOpen = useAIHubStore((s) => s.setOpen);
+function AIHubBottomSheetContent({
+  open,
+  onClose,
+  onClosed,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onClosed: () => void;
+}) {
   const { data, actions, loading, refresh } = useAIHub();
   const [showMore, setShowMore] = useState(false);
 
@@ -179,10 +185,6 @@ export default function AIHubBottomSheet() {
       refresh();
     }
   }, [open, refresh]);
-
-  const handleClose = useCallback(() => {
-    setOpen(false);
-  }, [setOpen]);
 
   const hasSecondaryContent =
     data.insights.length > 0 ||
@@ -197,7 +199,8 @@ export default function AIHubBottomSheet() {
   return (
     <BottomSheet
       visible={open}
-      onClose={handleClose}
+      onClose={onClose}
+      onClosed={onClosed}
       title="TICS AI"
       description="Choose how you'd like AI to help"
       maxHeightRatio={0.78}
@@ -207,7 +210,7 @@ export default function AIHubBottomSheet() {
       {/* Primary Action Cards (2 focused choices) */}
       <View className="flex-row gap-3">
         <ActionCard
-          icon="sparkles-outline"
+          icon="chatbubble-ellipses-outline"
           title="AI Assistant"
           description="Plan trips, modify itineraries, packing lists, and live travel help."
           buttonText="Open Assistant"
@@ -227,7 +230,7 @@ export default function AIHubBottomSheet() {
       {/* Top 3 Suggested Quick Actions */}
       {visibleSuggestions.length > 0 && (
         <View>
-          <SafeText className="text-tics-amber" style={{ fontFamily: 'ShareTech_400Regular', fontSize: 13, marginBottom: 10 }}>
+          <SafeText className="text-tics-text" style={{ fontFamily: 'ShareTech_400Regular', fontSize: 13, marginBottom: 10 }}>
             Quick Prompts
           </SafeText>
           <View className="flex-row flex-wrap gap-2">
@@ -251,7 +254,7 @@ export default function AIHubBottomSheet() {
               setShowMore((v) => !v);
             }}
             style={{ minHeight: 44 }}
-            className="flex-row items-center justify-between px-3 rounded-2xl bg-white/[0.04]"
+            className="flex-row items-center justify-between px-3 rounded-full bg-tics-amber/25 border border-tics-amber/15"
           >
             <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#CBD5E1', fontSize: 13 }}>
               {showMore ? 'Hide insights & recent activity' : 'More insights & recent activity'}
@@ -271,7 +274,7 @@ export default function AIHubBottomSheet() {
             <View className="mt-4 gap-4">
               {data.insights.length > 0 && (
                 <View>
-                  <SafeText className="text-tics-amber" style={{ fontFamily: 'ShareTech_400Regular', fontSize: 12, marginBottom: 8 }}>
+                  <SafeText className="text-tics-text" style={{ fontFamily: 'ShareTech_400Regular', fontSize: 12, marginBottom: 8 }}>
                     {"Today's Insights"}
                   </SafeText>
                   <View className="gap-2">
@@ -313,5 +316,37 @@ export default function AIHubBottomSheet() {
         </View>
       )}
     </BottomSheet>
+  );
+}
+
+/**
+ * Lightweight shell — avoids subscribing to 5+ Zustand stores via `useAIHub()`
+ * when the AI Hub sheet is closed, eliminating background re-renders app-wide.
+ */
+export default function AIHubBottomSheet() {
+  const open = useAIHubStore((s) => s.open);
+  const setOpen = useAIHubStore((s) => s.setOpen);
+  const [mounted, setMounted] = useState(open);
+
+  useEffect(() => {
+    if (open) setMounted(true);
+  }, [open]);
+
+  const handleClose = useCallback(() => {
+    setOpen(false);
+  }, [setOpen]);
+
+  const handleClosed = useCallback(() => {
+    setMounted(false);
+  }, []);
+
+  if (!mounted) return null;
+
+  return (
+    <AIHubBottomSheetContent
+      open={open}
+      onClose={handleClose}
+      onClosed={handleClosed}
+    />
   );
 }

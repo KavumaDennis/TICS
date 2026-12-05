@@ -34,7 +34,7 @@ export default function Index() {
     );
   }
 
-  if (!onboardingCompleted) return <Redirect href={'/onboarding/splash' as any} />;
+  if (!onboardingCompleted) return <Redirect href={'/onboarding/intro' as any} />;
   if (!token) return <Redirect href="/auth/login" />;
   return <Redirect href="/home" />;
 }

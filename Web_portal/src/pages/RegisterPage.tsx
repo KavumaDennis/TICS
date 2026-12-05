@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Eye,
@@ -37,6 +37,10 @@ export default function RegisterPage() {
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const { register, error, clearError } = useAuthStore();
+
+  useEffect(() => {
+    clearError();
+  }, [clearError]);
 
   const toggleService = (key: string) => {
     setFormError(null);
@@ -116,66 +120,67 @@ export default function RegisterPage() {
     <AuthShell
       title="Create your account"
       subtitle="Register your lodge or organisation to coordinate travelers with TICS."
+      maxWidth="lg"
     >
       {(formError || error) && (
-        <div className="mb-5 flex items-start gap-3 rounded-2xl border border-danger-500/25 bg-danger-500/10 p-3" role="alert">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger-400" />
-          <p className="text-sm text-danger-400">{formError || error}</p>
+        <div className="mb-3 flex items-start gap-2.5 rounded-xl border border-danger-500/25 bg-danger-500/10 p-2.5" role="alert">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger-400" />
+          <p className="text-xs text-danger-400">{formError || error}</p>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="sm:col-span-2">
+      <form onSubmit={handleSubmit} className="space-y-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
             <label htmlFor="register-name" className="field-label">
               Full name
             </label>
             <div className="relative">
-              <User className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
               <input
                 id="register-name"
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="John Doe"
-                className="input-field pl-11"
+                className="input-field min-h-[38px] py-2 pl-10"
                 required
               />
             </div>
           </div>
 
-          <div className="sm:col-span-2">
+          <div>
             <label htmlFor="register-email" className="field-label">
               Email address
             </label>
             <div className="relative">
-              <Mail className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
               <input
                 id="register-email"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="ops@example.com"
-                className="input-field pl-11"
+                className="input-field min-h-[38px] py-2 pl-10"
                 required
                 autoComplete="email"
               />
             </div>
           </div>
 
-          <div className="sm:col-span-2">
+          <div>
             <label htmlFor="register-password" className="field-label">
               Password
             </label>
             <div className="relative">
-              <Lock className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
               <input
                 id="register-password"
                 type={showPassword ? 'text' : 'password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Minimum 6 characters"
-                className="input-field pl-11 pr-11"
+                className="input-field min-h-[38px] py-2 pl-10 pr-10"
                 required
                 minLength={6}
                 autoComplete="new-password"
@@ -184,7 +189,7 @@ export default function RegisterPage() {
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
-                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-1 text-ink-subtle transition-colors hover:text-ink"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-ink-subtle transition-colors hover:text-ink"
               >
                 {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
               </button>
@@ -196,14 +201,14 @@ export default function RegisterPage() {
               Primary country
             </label>
             <div className="relative">
-              <Globe className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              <Globe className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
               <input
                 id="register-country"
                 type="text"
                 value={country}
                 onChange={(e) => setCountry(e.target.value)}
                 placeholder="Uganda"
-                className="input-field pl-11"
+                className="input-field min-h-[38px] py-2 pl-10"
                 required
               />
             </div>
@@ -214,66 +219,24 @@ export default function RegisterPage() {
               Lodge / organisation <span className="text-ink-subtle">(optional)</span>
             </label>
             <div className="relative">
-              <Building2 className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+              <Building2 className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
               <input
                 id="register-lodge"
                 type="text"
                 value={lodgeName}
                 onChange={(e) => setLodgeName(e.target.value)}
                 placeholder="Gorilla Forest Lodge"
-                className="input-field pl-11"
+                className="input-field min-h-[38px] py-2 pl-10"
               />
             </div>
           </div>
 
-          {/* Services offered (required for strict traveler matching) */}
-          <div className="sm:col-span-2">
-            <label className="field-label">
-              Services you offer <span className="text-danger-400">*</span>
-            </label>
-            <p className="mb-2 text-2xs text-ink-subtle">
-              Travelers only see operators whose listed services match what they request.
-            </p>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {OPERATOR_SERVICES.map((svc) => {
-                const selected = services.includes(svc.key);
-                return (
-                  <button
-                    key={svc.key}
-                    type="button"
-                    onClick={() => toggleService(svc.key)}
-                    aria-pressed={selected}
-                    className={`flex items-start gap-2.5 rounded-xl border p-2.5 text-left transition-colors ${
-                      selected
-                        ? 'border-brand-500/60 bg-brand-500/15 text-ink'
-                        : 'border-white/10 bg-navy-800/70 text-ink-muted hover:border-white/20'
-                    }`}
-                  >
-                    <span
-                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
-                        selected
-                          ? 'border-brand-400 bg-brand-500 text-white'
-                          : 'border-white/20 bg-navy-900'
-                      }`}
-                    >
-                      {selected && <Check className="h-3 w-3" strokeWidth={2.8} />}
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-xs font-medium text-ink">{svc.label}</span>
-                      <span className="block text-[10px] text-ink-subtle">{svc.hint}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           {/* Additional countries of operation */}
-          <div className="sm:col-span-2">
+          <div>
             <label htmlFor="register-extra-country" className="field-label">
-              Additional countries you operate in <span className="text-ink-subtle">(optional)</span>
+              Other countries <span className="text-ink-subtle">(optional)</span>
             </label>
-            <div className="flex gap-2">
+            <div className="flex gap-1.5">
               <input
                 id="register-extra-country"
                 type="text"
@@ -286,77 +249,118 @@ export default function RegisterPage() {
                   }
                 }}
                 placeholder="e.g. Kenya, Rwanda"
-                className="input-field flex-1"
+                className="input-field min-h-[38px] flex-1 py-2"
               />
               <button
                 type="button"
                 onClick={addExtraCountry}
-                className="btn-secondary shrink-0 px-3.5"
+                className="btn-secondary min-h-[38px] shrink-0 px-3"
+                aria-label="Add country"
               >
                 <Plus className="h-4 w-4" />
                 Add
               </button>
             </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {COMMON_OPERATING_COUNTRIES.slice(0, 6).map((c) => {
-                const active =
-                  country.trim().toLowerCase() === c.toLowerCase() ||
-                  operatingCountries.some((item) => item.toLowerCase() === c.toLowerCase());
+          </div>
+
+          <div className="-mt-1 flex flex-wrap gap-1.5 sm:col-span-2">
+            {COMMON_OPERATING_COUNTRIES.slice(0, 6).map((c) => {
+              const active =
+                country.trim().toLowerCase() === c.toLowerCase() ||
+                operatingCountries.some((item) => item.toLowerCase() === c.toLowerCase());
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => toggleCountry(c)}
+                  className={`rounded-full border px-2.5 py-0.5 text-2xs transition-colors ${
+                    active
+                      ? 'border-brand-500/50 bg-brand-500/15 text-brand-200'
+                      : 'border-white/10 bg-white/[0.03] text-ink-subtle hover:text-ink'
+                  }`}
+                >
+                  {c}
+                </button>
+              );
+            })}
+            {operatingCountries
+              .filter(
+                (c) =>
+                  !COMMON_OPERATING_COUNTRIES.slice(0, 6).some(
+                    (known) => known.toLowerCase() === c.toLowerCase(),
+                  ),
+              )
+              .map((c) => (
+                <span
+                  key={c}
+                  className="inline-flex items-center gap-1 rounded-full border border-brand-500/40 bg-brand-500/15 px-2.5 py-0.5 text-2xs text-brand-200"
+                >
+                  {c}
+                  <button type="button" onClick={() => toggleCountry(c)} aria-label={`Remove ${c}`}>
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+          </div>
+
+          {/* Services offered (required for strict traveler matching) */}
+          <div className="sm:col-span-2">
+            <label className="field-label">
+              Services you offer <span className="text-danger-400">*</span>
+            </label>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {OPERATOR_SERVICES.map((svc) => {
+                const selected = services.includes(svc.key);
                 return (
                   <button
-                    key={c}
+                    key={svc.key}
                     type="button"
-                    onClick={() => toggleCountry(c)}
-                    className={`rounded-full border px-2.5 py-1 text-2xs transition-colors ${
-                      active
-                        ? 'border-brand-500/50 bg-brand-500/15 text-brand-200'
-                        : 'border-white/10 bg-white/[0.03] text-ink-subtle hover:text-ink'
+                    onClick={() => toggleService(svc.key)}
+                    aria-pressed={selected}
+                    title={svc.hint}
+                    className={`flex items-start gap-2 rounded-xl border p-2 text-left transition-colors ${
+                      selected
+                        ? 'border-brand-500/60 bg-brand-500/15 text-ink'
+                        : 'border-white/10 bg-navy-800/70 text-ink-muted hover:border-white/20'
                     }`}
                   >
-                    {c}
+                    <span
+                      className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                        selected
+                          ? 'border-brand-400 bg-brand-500 text-white'
+                          : 'border-white/20 bg-navy-900'
+                      }`}
+                    >
+                      {selected && <Check className="h-2.5 w-2.5" strokeWidth={2.8} />}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-xs font-medium text-ink">{svc.label}</span>
+                      <span className="block truncate text-[10px] text-ink-subtle">{svc.hint}</span>
+                    </span>
                   </button>
                 );
               })}
-              {operatingCountries
-                .filter(
-                  (c) =>
-                    !COMMON_OPERATING_COUNTRIES.slice(0, 6).some(
-                      (known) => known.toLowerCase() === c.toLowerCase(),
-                    ),
-                )
-                .map((c) => (
-                  <span
-                    key={c}
-                    className="inline-flex items-center gap-1 rounded-full border border-brand-500/40 bg-brand-500/15 px-2.5 py-1 text-2xs text-brand-200"
-                  >
-                    {c}
-                    <button type="button" onClick={() => toggleCountry(c)} aria-label={`Remove ${c}`}>
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                ))}
             </div>
           </div>
         </div>
 
-        <button type="submit" disabled={submitting} className="btn-primary mt-2 w-full">
-          {submitting ? (
-            <>
-              <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-              Creating account…
-            </>
-          ) : (
-            'Create account'
-          )}
-        </button>
+        <div className="grid grid-cols-1 gap-2.5 pt-1 sm:grid-cols-[auto_1fr]">
+          <Link to="/login" className="btn-secondary">
+            <LogIn className="h-4 w-4" />
+            Back to sign in
+          </Link>
+          <button type="submit" disabled={submitting} className="btn-primary w-full">
+            {submitting ? (
+              <>
+                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                Creating account…
+              </>
+            ) : (
+              'Create account'
+            )}
+          </button>
+        </div>
       </form>
-
-      <div className="mt-6">
-        <Link to="/login" className="btn-secondary w-full">
-          <LogIn className="h-4 w-4" />
-          Back to sign in
-        </Link>
-      </div>
     </AuthShell>
   );
 }

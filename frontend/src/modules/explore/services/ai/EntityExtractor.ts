@@ -188,9 +188,12 @@ export const EntityExtractor = {
       'jul', 'aug', 'sep', 'oct', 'nov', 'dec',
     ];
 
-    // Check for month names
+    // Check for month names using word boundaries to avoid false positives
+    // (e.g., "mar" in "market", "may" in "maybe", "dec" in "decided", "jun" in "jungle")
     for (let i = 0; i < monthNames.length; i++) {
-      if (prompt.includes(monthNames[i]) || prompt.includes(shortMonths[i])) {
+      const fullRegex = new RegExp(`\\b${monthNames[i]}\\b`, 'i');
+      const shortRegex = new RegExp(`\\b${shortMonths[i]}\\b`, 'i');
+      if (fullRegex.test(prompt) || shortRegex.test(prompt)) {
         const month = monthNames[i];
         // Determine season
         let season: string;
@@ -203,16 +206,16 @@ export const EntityExtractor = {
       }
     }
 
-    // Check for season names
+    // Check for season names with word boundaries
     const seasonPatterns: Record<string, string[]> = {
-      'winter': ['winter', 'december', 'january', 'february'],
-      'spring': ['spring', 'march', 'april', 'may'],
-      'summer': ['summer', 'june', 'july', 'august'],
-      'fall': ['fall', 'autumn', 'september', 'october', 'november'],
+      'winter': ['winter'],
+      'spring': ['spring'],
+      'summer': ['summer'],
+      'fall': ['fall', 'autumn'],
     };
 
     for (const [season, keywords] of Object.entries(seasonPatterns)) {
-      if (keywords.some((k) => prompt.includes(k))) {
+      if (keywords.some((k) => new RegExp(`\\b${k}\\b`, 'i').test(prompt))) {
         return { season };
       }
     }

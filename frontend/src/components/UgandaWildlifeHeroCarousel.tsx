@@ -1,25 +1,21 @@
 /**
  * UgandaWildlifeHeroCarousel.tsx
  * ─────────────────────────────────────────────────────────────────────────────
- * Seamless 5-slide Uganda wildlife background carousel for the Home Screen
- * greeting hero card.
+ * Calm 5-slide Uganda wildlife background carousel for the Home Screen
+ * greeting hero card, using the same pure opacity crossfade as the web portal's
+ * AuthShell (7s interval, 1s ease-in-out fade, reduced-motion aware).
  *
- * True cinema video-transition architecture (100% native UI thread):
- *  - All 5 bundled images stay permanently mounted in GPU memory (never
- *    unmounted/remounted, eliminating decode flashes).
- *  - The incoming slide is ALREADY placed underneath at solid opacity 1.0
- *    before the transition begins.
- *  - As the outgoing slide glides softly out while dissolving (opacity 1 → 0),
- *    total composited opacity remains 1.000 at every frame — ZERO dark dip,
- *    ZERO harsh vertical seam, and ZERO snap-back on finish.
+ *  - All 5 bundled images stay permanently mounted in GPU memory (`cachePolicy="memory"`).
+ *  - Pure native-driver opacity crossfade (`useNativeDriver: true`) — no slide
+ *    offset or zoom distortion, and instant interruptible transitions on tap.
  *  - Fixed-width story progress pills animate with `translateX` on the native
- *    driver (`useNativeDriver: true`) and sync immediately when a slide starts
- *    transitioning — locked 60/120fps with zero width-snapping jitter.
+ *    driver and sync immediately when the active slide changes.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
 import React, { type PropsWithChildren, useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   Animated,
   Easing,
   type LayoutChangeEvent,
@@ -73,45 +69,39 @@ const UGANDA_WILDLIFE_SLIDES: WildlifeSlide[] = [
 ];
 
 const SLIDE_COUNT = UGANDA_WILDLIFE_SLIDES.length;
-const SLIDE_DURATION_MS = 6200;
-const TRANSITION_MS = 950;
-const INCOMING_OFFSET_PX = 20;
-const OUTGOING_OFFSET_PX = 28;
-const INCOMING_SCALE = 1.07;
-const REST_DRIFT_SCALE = 1.035;
+const SLIDE_DURATION_MS = 7000;
+const TRANSITION_MS = 1000;
 const BAR_GAP = 6;
 
-interface SlideMotion {
-  translateX: Animated.Value;
-  scale: Animated.Value;
-  opacity: Animated.Value;
-}
-
-function createSlideMotions(count: number): SlideMotion[] {
-  return Array.from({ length: count }, (_, i) => ({
-    translateX: new Animated.Value(i === 1 ? INCOMING_OFFSET_PX : 0),
-    scale: new Animated.Value(i === 1 ? INCOMING_SCALE : 1),
-    opacity: new Animated.Value(i === 0 || i === 1 ? 1 : 0),
-  }));
-}
-
 export default function UgandaWildlifeHeroCarousel({ children }: PropsWithChildren) {
-  // `topIndex` is the slide on zIndex 2 (the active slide when idle, or the outgoing slide mid-transition).
-  // `underIndex` is the pre-placed slide on zIndex 1 (already at opacity 1 underneath).
-  // `displayIndex` updates IMMEDIATELY when a transition starts so caption & indicators never lag.
-  const [topIndex, setTopIndex] = useState(0);
-  const [underIndex, setUnderIndex] = useState(1);
-  const [displayIndex, setDisplayIndex] = useState(0);
+  const [activeIndex, setActiveIndex] = useState(0);
   const [barWidth, setBarWidth] = useState(300);
+  const [reduceMotion, setReduceMotion] = useState(false);
 
-  const topRef = useRef(0);
-  const underRef = useRef(1);
-  const isAnimatingRef = useRef(false);
-  const motionsRef = useRef<SlideMotion[]>(createSlideMotions(SLIDE_COUNT));
+  const activeRef = useRef(0);
+  const opacitiesRef = useRef<Animated.Value[]>(
+    UGANDA_WILDLIFE_SLIDES.map((_, i) => new Animated.Value(i === 0 ? 1 : 0))
+  );
   const progress = useRef(new Animated.Value(0)).current;
   const labelAnim = useRef(new Animated.Value(1)).current;
   const transitionAnimRef = useRef<Animated.CompositeAnimation | null>(null);
-  const driftAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReduceMotion(enabled);
+      })
+      .catch(() => undefined);
+
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', (enabled) => {
+      setReduceMotion(enabled);
+    });
+    return () => {
+      mounted = false;
+      sub.remove();
+    };
+  }, []);
 
   const handleBarLayout = useCallback((e: LayoutChangeEvent) => {
     const w = e.nativeEvent.layout.width;
@@ -120,151 +110,68 @@ export default function UgandaWildlifeHeroCarousel({ children }: PropsWithChildr
     }
   }, [barWidth]);
 
-  /** Start gentle living Ken Burns drift on the currently settled slide. */
-  const startDrift = useCallback((index: number) => {
-    driftAnimRef.current?.stop();
-    const m = motionsRef.current[index];
-    if (!m) return;
-    const anim = Animated.timing(m.scale, {
-      toValue: REST_DRIFT_SCALE,
-      duration: SLIDE_DURATION_MS + 1000,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: true,
-    });
-    driftAnimRef.current = anim;
-    anim.start();
-  }, []);
-
-  /** Quietly place the next standby slide underneath the opaque top slide. */
-  const primeStandby = useCallback((current: number) => {
-    const standby = (current + 1) % SLIDE_COUNT;
-    const motions = motionsRef.current;
-
-    for (let i = 0; i < SLIDE_COUNT; i++) {
-      if (i === current) continue;
-      if (i === standby) {
-        motions[i].translateX.setValue(INCOMING_OFFSET_PX);
-        motions[i].scale.setValue(INCOMING_SCALE);
-        motions[i].opacity.setValue(1);
-      } else {
-        motions[i].opacity.setValue(0);
-        motions[i].translateX.setValue(0);
-        motions[i].scale.setValue(1);
-      }
-    }
-    underRef.current = standby;
-    setUnderIndex(standby);
-  }, []);
-
-  // Start subtle drift on initial mount
   useEffect(() => {
-    startDrift(0);
     return () => {
-      driftAnimRef.current?.stop();
       transitionAnimRef.current?.stop();
     };
-  }, [startDrift]);
+  }, []);
 
   const goToSlide = useCallback(
-    (next: number, explicitDir?: 1 | -1) => {
-      if (isAnimatingRef.current) return;
-      const current = topRef.current;
+    (next: number) => {
       const target = ((next % SLIDE_COUNT) + SLIDE_COUNT) % SLIDE_COUNT;
-      if (target === current) return;
+      if (target === activeRef.current) return;
 
-      const dir: 1 | -1 = explicitDir ?? (next > current ? 1 : -1);
-      const motions = motionsRef.current;
-      const fromMotion = motions[current];
-      const toMotion = motions[target];
-      const needsLayerSwap = underRef.current !== target;
+      activeRef.current = target;
+      setActiveIndex(target);
 
-      isAnimatingRef.current = true;
-      driftAnimRef.current?.stop();
+      transitionAnimRef.current?.stop();
 
-      // Update caption, counter & indicator IMMEDIATELY so they glide in sync with the video cut
-      setDisplayIndex(target);
-
-      // Ensure incoming slide is ALREADY placed underneath at solid opacity 1.0
-      toMotion.translateX.setValue(dir * INCOMING_OFFSET_PX);
-      toMotion.scale.setValue(INCOMING_SCALE);
-      toMotion.opacity.setValue(1);
-
-      if (needsLayerSwap) {
-        underRef.current = target;
-        setUnderIndex(target);
+      const opacities = opacitiesRef.current;
+      if (reduceMotion) {
+        opacities.forEach((val, i) => val.setValue(i === target ? 1 : 0));
+        labelAnim.setValue(1);
+        return;
       }
 
-      const startAnimation = () => {
-        labelAnim.stopAnimation();
-        labelAnim.setValue(0);
+      labelAnim.stopAnimation();
+      labelAnim.setValue(0);
 
-        const easing = Easing.bezier(0.33, 0, 0.2, 1);
+      const easing = Easing.inOut(Easing.ease);
+      const anim = Animated.parallel([
+        ...opacities.map((val, i) =>
+          Animated.timing(val, {
+            toValue: i === target ? 1 : 0,
+            duration: TRANSITION_MS,
+            easing,
+            useNativeDriver: true,
+          })
+        ),
+        Animated.timing(labelAnim, {
+          toValue: 1,
+          duration: 420,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]);
 
-        const anim = Animated.parallel([
-          // Outgoing slide glides softly out while dissolving smoothly (zero hard seam!)
-          Animated.timing(fromMotion.opacity, {
-            toValue: 0,
-            duration: TRANSITION_MS,
-            easing,
-            useNativeDriver: true,
-          }),
-          Animated.timing(fromMotion.translateX, {
-            toValue: -dir * OUTGOING_OFFSET_PX,
-            duration: TRANSITION_MS,
-            easing,
-            useNativeDriver: true,
-          }),
-          // Incoming slide (already solid opacity 1 underneath) settles smoothly into place
-          Animated.timing(toMotion.translateX, {
-            toValue: 0,
-            duration: TRANSITION_MS,
-            easing,
-            useNativeDriver: true,
-          }),
-          Animated.timing(toMotion.scale, {
-            toValue: 1,
-            duration: TRANSITION_MS,
-            easing,
-            useNativeDriver: true,
-          }),
-          Animated.timing(labelAnim, {
-            toValue: 1,
-            duration: 420,
-            easing: Easing.out(Easing.cubic),
-            useNativeDriver: true,
-          }),
-        ]);
-
-        transitionAnimRef.current = anim;
-        anim.start(({ finished }) => {
-          isAnimatingRef.current = false;
+      transitionAnimRef.current = anim;
+      anim.start(() => {
+        if (transitionAnimRef.current === anim) {
           transitionAnimRef.current = null;
-          if (!finished) return;
-
-          // `target` is ALREADY settled at translateX=0, scale=1, opacity=1.
-          // Never reset `target` — only clean up hidden `current` and prime the next standby.
-          fromMotion.translateX.setValue(0);
-          fromMotion.scale.setValue(1);
-
-          topRef.current = target;
-          setTopIndex(target);
-          primeStandby(target);
-          startDrift(target);
-        });
-      };
-
-      if (needsLayerSwap) {
-        requestAnimationFrame(startAnimation);
-      } else {
-        startAnimation();
-      }
+        }
+      });
     },
-    [labelAnim, primeStandby, startDrift]
+    [labelAnim, reduceMotion]
   );
 
-  // 100% Native-driver progress bar synced immediately to `displayIndex`
+  // 100% Native-driver progress bar synced immediately to `activeIndex`
   useEffect(() => {
     progress.stopAnimation();
+    if (reduceMotion) {
+      progress.setValue(1);
+      return;
+    }
+
     progress.setValue(0);
 
     const anim = Animated.timing(progress, {
@@ -276,14 +183,14 @@ export default function UgandaWildlifeHeroCarousel({ children }: PropsWithChildr
 
     anim.start(({ finished }) => {
       if (finished) {
-        goToSlide(topRef.current + 1, 1);
+        goToSlide(activeRef.current + 1);
       }
     });
 
     return () => anim.stop();
-  }, [displayIndex, progress, goToSlide]);
+  }, [activeIndex, reduceMotion, progress, goToSlide]);
 
-  const activeSlide = UGANDA_WILDLIFE_SLIDES[displayIndex];
+  const activeSlide = UGANDA_WILDLIFE_SLIDES[activeIndex];
   const segmentWidth = Math.max(
     12,
     (barWidth - BAR_GAP * (SLIDE_COUNT - 1)) / SLIDE_COUNT
@@ -294,37 +201,28 @@ export default function UgandaWildlifeHeroCarousel({ children }: PropsWithChildr
       className="rounded-4xl border border-tics-amber/10 overflow-hidden relative"
       style={{ backgroundColor: '#0d1028' }}
     >
-      {/* Permanently mounted wildlife layers — zero remount flicker, zero alpha dip */}
+      {/* Permanently mounted wildlife layers — smooth AuthShell-style opacity crossfade */}
       <View style={StyleSheet.absoluteFill} pointerEvents="none">
-        {UGANDA_WILDLIFE_SLIDES.map((slide, i) => {
-          const motion = motionsRef.current[i];
-          const zIndex = i === topIndex ? 2 : i === underIndex ? 1 : 0;
-          return (
-            <Animated.View
-              key={slide.id}
-              renderToHardwareTextureAndroid
-              style={[
-                StyleSheet.absoluteFill,
-                {
-                  zIndex,
-                  opacity: motion.opacity,
-                  transform: [
-                    { translateX: motion.translateX },
-                    { scale: motion.scale },
-                  ],
-                },
-              ]}
-            >
-              <Image
-                source={slide.source}
-                contentFit="cover"
-                contentPosition="center"
-                cachePolicy="memory"
-                style={{ width: '100%', height: '100%' }}
-              />
-            </Animated.View>
-          );
-        })}
+        {UGANDA_WILDLIFE_SLIDES.map((slide, i) => (
+          <Animated.View
+            key={slide.id}
+            renderToHardwareTextureAndroid
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                opacity: opacitiesRef.current[i],
+              },
+            ]}
+          >
+            <Image
+              source={slide.source}
+              contentFit="cover"
+              contentPosition="center"
+              cachePolicy="memory"
+              style={{ width: '100%', height: '100%' }}
+            />
+          </Animated.View>
+        ))}
 
         {/* Editorial dark gradient scrim for crisp foreground legibility */}
         <LinearGradient
@@ -350,7 +248,7 @@ export default function UgandaWildlifeHeroCarousel({ children }: PropsWithChildr
         {children}
 
         {/* Uganda wildlife caption + 100% native-driver smooth progress pills */}
-        <View className="mt-4 p-3 rounded-2xl bg-tics-amber/25 border border-tics-amber/15">
+        <View className="mt-4 p-3 rounded-3xl bg-tics-amber/25 border border-tics-amber/15">
           <View className="flex-row items-center justify-between mb-2.5">
             <Animated.View
               style={{
@@ -382,7 +280,7 @@ export default function UgandaWildlifeHeroCarousel({ children }: PropsWithChildr
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Next Uganda wildlife photo"
-              onPress={() => goToSlide(topRef.current + 1, 1)}
+              onPress={() => goToSlide(activeRef.current + 1)}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               className="flex-row items-center gap-1 rounded-full bg-tics-amber/40 border border-tics-amber/30 px-2.5 py-1 active:opacity-75"
             >
@@ -390,7 +288,7 @@ export default function UgandaWildlifeHeroCarousel({ children }: PropsWithChildr
                 style={{ fontFamily: 'ShareTech_400Regular' }}
                 className="text-white/80 text-[10px]"
               >
-                {displayIndex + 1}/{SLIDE_COUNT}
+                {activeIndex + 1}/{SLIDE_COUNT}
               </SafeText>
               <Ionicons name="chevron-forward" size={11} color="#E2E8F0" />
             </Pressable>
@@ -402,12 +300,12 @@ export default function UgandaWildlifeHeroCarousel({ children }: PropsWithChildr
             style={{ flexDirection: 'row', gap: BAR_GAP, alignItems: 'center' }}
           >
             {UGANDA_WILDLIFE_SLIDES.map((slide, i) => {
-              const isActive = i === displayIndex;
-              const isPast = i < displayIndex;
+              const isActive = i === activeIndex;
+              const isPast = i < activeIndex;
               return (
                 <Pressable
                   key={slide.id}
-                  onPress={() => goToSlide(i, i > displayIndex ? 1 : -1)}
+                  onPress={() => goToSlide(i)}
                   hitSlop={{ top: 8, bottom: 8, left: 2, right: 2 }}
                   style={{
                     flex: 1,

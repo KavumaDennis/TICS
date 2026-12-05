@@ -6,10 +6,10 @@ import {
     Pressable,
     ScrollView,
     ActivityIndicator,
-    Alert,
-    KeyboardAvoidingView,
     Platform,
 } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
+import { KeyboardSafeView } from '@/src/components/ui/KeyboardSafeView';
 import { Ionicons, Entypo } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -19,6 +19,7 @@ import Card from '@/src/components/Card';
 import { importFromBooking } from '@/src/firebase/callables';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
 
 export default function BookingImportScreen() {
     const router = useRouter();
@@ -43,17 +44,17 @@ export default function BookingImportScreen() {
 
     const handleImport = async () => {
         if (!user) {
-            Alert.alert('Sign in required', 'Please sign in to import bookings.');
+            showAppAlert('Sign in required', 'Please sign in to import bookings.');
             return;
         }
 
         if (!subject.trim()) {
-            Alert.alert('Missing field', 'Please enter the booking email subject.');
+            showAppAlert('Missing field', 'Please enter the booking email subject.');
             return;
         }
 
         if (!body.trim()) {
-            Alert.alert('Missing field', 'Please paste the booking email content.');
+            showAppAlert('Missing field', 'Please paste the booking email content.');
             return;
         }
 
@@ -80,12 +81,12 @@ export default function BookingImportScreen() {
                     hotelName: result.trip.hotelName ? String(result.trip.hotelName) : undefined,
                     totalPrice: result.trip.totalPrice ? String(result.trip.totalPrice) : undefined,
                 });
-                Alert.alert('Booking imported!', `Successfully created "${result.trip.title}"`);
+                showAppAlert('Booking imported!', `Successfully created "${result.trip.title}"`);
             } else {
-                Alert.alert('Could not parse', result.reason ?? 'No booking data found. Try a different confirmation email or use manual entry.');
+                showAppAlert('Could not parse', result.reason ?? 'No booking data found. Try a different confirmation email or use manual entry.');
             }
         } catch (err: any) {
-            Alert.alert('Error', err?.message ?? 'Failed to import booking. Please try again.');
+            showAppAlert('Error', err?.message ?? 'Failed to import booking. Please try again.');
         } finally {
             setLoading(false);
         }
@@ -97,8 +98,7 @@ export default function BookingImportScreen() {
 
     return (
 
-        <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        <KeyboardSafeView
             className="flex-1"
         >
             <ScrollView className="flex-1 p-1 pb-10">
@@ -184,19 +184,19 @@ export default function BookingImportScreen() {
                 </View>
 
                 {/* Import button */}
-                <Pressable
-                    onPress={handleImport}
+                <InteractiveActionButton
+                    label="Parse & Import Trip"
+                    confirmedLabel="Booking Imported!"
+                    loading={loading}
+                    confirmed={!!parsedResult}
                     disabled={loading}
-                    className="mt-6 bg-tics-amber/35 border border-tics-amber/20 rounded-full py-6 items-center"
-                >
-                    {loading ? (
-                        <ActivityIndicator color="#f59e0b" />
-                    ) : (
-                        <View className="flex-row items-center">
-                            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="ml-2 text-tics-text text-[15px]">Parse & Import Trip</SafeText>
-                        </View>
-                    )}
-                </Pressable>
+                    onPress={handleImport}
+                    effect="celebrate"
+                    dotColor="#f59e0b"
+                    containerClassName="mt-6"
+                    className="bg-tics-amber/35 border border-tics-amber/20 rounded-full py-6"
+                    textClassName="text-tics-text text-[15px]"
+                />
 
                 {/* Parsed result */}
                 {parsedResult && (
@@ -247,16 +247,18 @@ export default function BookingImportScreen() {
                             </View>
                         </View>
 
-                        <Pressable
+                        <InteractiveActionButton
+                            label="Done — Back to trips"
                             onPress={handleDone}
-                            className="mt-4 bg-tics-amber rounded-xl py-3 items-center"
-                        >
-                            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-bg text-[14px]">Done — Back to trips</SafeText>
-                        </Pressable>
+                            effect="pulse"
+                            containerClassName="mt-4"
+                            className="bg-tics-amber rounded-xl py-3"
+                            textClassName="text-tics-bg text-[14px]"
+                        />
                     </Card>
                 )}
             </ScrollView>
-        </KeyboardAvoidingView>
+        </KeyboardSafeView>
 
     );
 }

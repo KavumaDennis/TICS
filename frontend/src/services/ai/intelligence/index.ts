@@ -65,3 +65,13 @@ export type { AIRecommendation } from './AIRecommendationEngine';
 // Alert Engine (AI-First)
 export { AIAlertEngine, aiAlertEngine } from './AIAlertEngine';
 export type { AIAlert } from './AIAlertEngine';
+
+// Timeline Orchestrator (AI-First with static fallback)
+export { AITimelineOrchestrator, aiTimelineOrchestrator, buildStaticTimeline, STEP_STYLE } from './AITimelineOrchestrator';
+export type {
+  TimelineStep,
+  TimelineStepKind,
+  TimelineSource,
+  OrchestratedTimelineResult,
+  TimelineOrchestrationInput,
+} from './AITimelineOrchestrator';

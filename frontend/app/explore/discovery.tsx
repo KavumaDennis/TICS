@@ -19,7 +19,7 @@ export default function ExploreDiscoveryRoute() {
 
   return (
     <ThemeProvider value={darkNavTheme}>
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <View style={{ flex: 1, backgroundColor: 'transparent' }}>
         <AIDiscoveryScreen userLocation={userLocation} />
       </View>
     </ThemeProvider>

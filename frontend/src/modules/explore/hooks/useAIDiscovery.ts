@@ -9,6 +9,9 @@
 
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { useAuthStore } from '@/src/store/useAuthStore';
+import { useUserDocStore } from '@/src/store/userDocStore';
+import { useTripStore } from '@/src/store/tripStore';
+import { useSaveStore } from '@/src/store/saveStore';
 import { AIDiscoveryService } from '@/src/modules/explore/services/ai';
 import type { AIDiscoveryResponse, AIUserContext, AIDiscoveryError } from '@/src/modules/explore/services/ai';
 
@@ -45,35 +48,69 @@ const DEBOUNCE_MS = 500;
 
 /* ── Hook ────────────────────────────────────────────────────────────────────── */
 
-export function useAIDiscovery(): UseAIDiscoveryReturn {
+export function useAIDiscovery(userLocation?: { lat: number; lng: number }): UseAIDiscoveryReturn {
   const [state, setState] = useState<AIDiscoveryState>(INITIAL_STATE);
   const lastPromptRef = useRef<string>('');
   const debounceTimerRef = useRef<any>(null);
   const user = useAuthStore((s: any) => s.user);
 
   /**
-   * Build user context from auth store for personalization.
+   * Build rich user context from Zustand stores (auth, user profile, trips, saved items)
+   * so interactive AI Discovery is genuinely personalized.
    */
   const buildUserContext = useCallback((): AIUserContext | undefined => {
     if (!user) return undefined;
 
+    const userDoc: any = useUserDocStore.getState().doc;
+    const trips = useTripStore.getState().trips;
+    const savedItems = useSaveStore.getState().items;
+
+    const previousTrips = trips
+      .filter((t) => t.status === 'completed' && t.to)
+      .map((t) => String(t.to))
+      .slice(0, 10);
+
+    const savedDestinations = savedItems
+      .map((s) => String((s.data as any)?.title ?? (s.data as any)?.name ?? ''))
+      .filter(Boolean)
+      .slice(0, 10);
+
     return {
       uid: user.uid,
-      name: user.name || undefined,
-      // Additional context can be loaded from Firestore user profile
+      name: userDoc?.name || user.name || undefined,
+      country: userDoc?.country || undefined,
+      preferredTravelStyles: Array.isArray(userDoc?.preferredTravelStyles)
+        ? userDoc.preferredTravelStyles
+        : Array.isArray(userDoc?.travelPreferences)
+          ? userDoc.travelPreferences
+          : undefined,
+      favoriteCategories: Array.isArray(userDoc?.interests) ? userDoc.interests : undefined,
+      budgetPreferences: userDoc?.budget
+        ? {
+            min: typeof userDoc.budget.min === 'number' ? userDoc.budget.min : undefined,
+            max: typeof userDoc.budget.max === 'number' ? userDoc.budget.max : undefined,
+            currency: userDoc.budget.currency || 'USD',
+          }
+        : undefined,
+      previousTrips: previousTrips.length > 0 ? previousTrips : undefined,
+      savedDestinations: savedDestinations.length > 0 ? savedDestinations : undefined,
+      currentLocation: userLocation,
     };
-  }, [user]);
+  }, [user, userLocation]);
 
   /**
    * Execute the actual discovery request.
    */
-  const executeDiscovery = useCallback(async (prompt: string, isFollowUp: boolean) => {
+  const executeDiscovery = useCallback(async (prompt: string, isFollowUp: boolean, currentConversationId?: string | null) => {
     setState((prev) => ({ ...prev, loading: true, error: null, isFollowUp }));
 
     try {
       const userContext = buildUserContext();
       const response = await AIDiscoveryService.discover(prompt, userContext, {
         userId: user?.uid,
+        location: userLocation,
+        conversationId: isFollowUp ? (currentConversationId ?? undefined) : undefined,
+        isFollowUp,
       });
 
       setState({
@@ -108,7 +145,8 @@ export function useAIDiscovery(): UseAIDiscoveryReturn {
     }
 
     // Check if this is a follow-up (conversation exists)
-    const isFollowUp = state.conversationId !== null;
+    const activeConvId = state.conversationId;
+    const isFollowUp = activeConvId !== null;
 
     // Debounce rapid submissions
     if (trimmed === lastPromptRef.current && !isFollowUp) {
@@ -121,13 +159,13 @@ export function useAIDiscovery(): UseAIDiscoveryReturn {
     if (!isFollowUp) {
       return new Promise<void>((resolve) => {
         debounceTimerRef.current = setTimeout(async () => {
-          await executeDiscovery(trimmed, isFollowUp);
+          await executeDiscovery(trimmed, false, null);
           resolve();
         }, DEBOUNCE_MS);
       });
     }
 
-    await executeDiscovery(trimmed, isFollowUp);
+    await executeDiscovery(trimmed, true, activeConvId);
   }, [state.conversationId, executeDiscovery]);
 
   /**
@@ -135,7 +173,7 @@ export function useAIDiscovery(): UseAIDiscoveryReturn {
    */
   const retry = useCallback(async () => {
     if (!lastPromptRef.current) return;
-    await executeDiscovery(lastPromptRef.current, false);
+    await executeDiscovery(lastPromptRef.current, false, null);
   }, [executeDiscovery]);
 
   /**

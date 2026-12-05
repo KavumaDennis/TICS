@@ -7,7 +7,8 @@
  */
 
 import * as Location from 'expo-location';
-import { Alert, Linking } from 'react-native';
+import { Linking } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
 
 export interface TravelerLocation {
   latitude: number;
@@ -31,7 +32,7 @@ let _watchId: number | null = null; // fallback for web
 export async function requestLocationPermission(): Promise<boolean> {
   const { status } = await Location.requestForegroundPermissionsAsync();
   if (status !== 'granted') {
-    Alert.alert(
+    showAppAlert(
       'Location Permission Needed',
       'TICS uses your location to show your live position to your operator while the app is open. Please enable it in Settings.',
       [

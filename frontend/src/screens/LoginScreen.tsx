@@ -6,89 +6,47 @@ import Fontisto from '@expo/vector-icons/Fontisto';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
 import { GoogleAuthProvider, OAuthProvider } from 'firebase/auth';
-import {
-  GoogleSignin,
-  statusCodes,
-} from '@react-native-google-signin/google-signin';
 
 import Card from '@/src/components/Card';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { base64Encode } from '@/src/utils/base64';
+import { ensureGoogleSignInConfigured, signInWithGoogleNative } from '@/src/utils/googleSignIn';
 import ImageSlider from './ImageSlider';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
 
 function isValidEmail(email: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 }
 
-function hasGoogleClientId(): boolean {
-  // For native builds, we only need the Web Client ID for @react-native-google-signin
-  return Boolean(process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID);
-}
-
-/**
- * Configure GoogleSignin once at module load time.
- * Uses the Web Client ID – this is the correct ID for native Google Sign-In
- * with Firebase when using @react-native-google-signin/google-signin.
- */
-const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
-if (webClientId) {
-  GoogleSignin.configure({
-    webClientId,
-    offlineAccess: false,
-  });
-}
+// Configure GoogleSignin once at module load time (uses env -> app.config extra -> fallback).
+ensureGoogleSignInConfigured();
 
 function GoogleButton({ onError, onSuccess }: { onError: (msg: string) => void; onSuccess: () => void }) {
   const { loginWithFirebaseCredential, loading } = useAuthStore();
 
   async function onGoogle() {
-    try {
-      // Check Google Play Services (Android)
-      try {
-        await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
-      } catch {
-        return onError('Google Play Services is not available or needs to be updated.');
-      }
+    const result = await signInWithGoogleNative();
+    if (result.status === 'cancelled') return;
+    if (result.status === 'error') return onError(result.message);
 
-      // Open native account picker and get ID token
-      const userInfo = await GoogleSignin.signIn();
-      const idToken = userInfo.data?.idToken;
-
-      if (!idToken) {
-        return onError('Google sign-in did not return an ID token.');
-      }
-
-      // Create Firebase credential and authenticate
-      const credential = GoogleAuthProvider.credential(idToken);
-      const ok = await loginWithFirebaseCredential(credential, null, null);
-      if (ok) onSuccess();
-    } catch (e: any) {
-      if (e?.code === statusCodes.SIGN_IN_CANCELLED) {
-        // User cancelled – do nothing
-        return;
-      }
-      if (e?.code === statusCodes.IN_PROGRESS) {
-        return onError('Sign-in is already in progress.');
-      }
-      if (e?.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
-        return onError('Google Play Services is not available.');
-      }
-      onError(e?.message ?? 'Google sign-in failed.');
-    }
+    const credential = GoogleAuthProvider.credential(result.idToken);
+    const ok = await loginWithFirebaseCredential(credential, null, null);
+    if (ok) onSuccess();
   }
 
   return (
-    <Pressable
+    <InteractiveActionButton
+      label="Continue with Google"
+      confirmedLabel="Signed In"
+      loading={loading}
       disabled={loading}
       onPress={onGoogle}
-      className={loading ? 'opacity-60' : undefined}
-    >
-      <View className="flex-row items-center justify-center rounded-full border border-tics-amber/50 bg-white/[0.06] p-6">
-        <Ionicons name="logo-google" size={18} color="#EF4444" />
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="ml-2 text-[13px] text-tics-text">Continue with Google</SafeText>
-      </View>
-    </Pressable>
+      effect="spark"
+      icon={<Ionicons name="logo-google" size={18} color="#EF4444" />}
+      className="rounded-full border border-tics-amber/50 bg-white/[0.06] p-6"
+      textClassName="text-[13px] text-tics-text"
+    />
   );
 }
 
@@ -189,7 +147,7 @@ export default function LoginScreen() {
         <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber ml-2 text-[24px]">Login</SafeText>
         <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-1 ml-2 text-tics-muted text-[12px]">Use your email and password to continue.</SafeText>
 
-        <View className="mt-5 gap-3">
+        <View className="mt-5 gap-3 ">
           <View className="">
 
             <TextInput
@@ -203,14 +161,14 @@ export default function LoginScreen() {
               keyboardType="email-address"
               placeholder="you@example.com"
               placeholderTextColor="rgba(248,250,252,0.32)"
-              className="mt-1 rounded-full border border-tics-amber/30 bg-white/[0.06] px-4 py-5 text-tics-text"
+              className="mt-1 rounded-full border border-tics-amber/45 bg-white/[0.06] px-4 py-5 text-tics-text"
             />
           </View>
 
 
           <View
 
-            className="mt-1 rounded-full border border-tics-amber/30 bg-white/[0.06] p-2 flex-row items-center">
+            className="mt-1 rounded-full border border-tics-amber/45 bg-white/[0.06] p-2 flex-row items-center">
             <TextInput
               style={{
                 fontFamily: 'ShareTech_400Regular',
@@ -244,24 +202,21 @@ export default function LoginScreen() {
 
 
 
-        <Pressable disabled={loading} onPress={onSubmit} className={`items-center justify-center py-6 bg-tics-amber/35 border border-tics-amber/20 rounded-full ${loading ? 'mt-5 opacity-60' : 'mt-5 '}`}>
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-tics-text">{loading ? 'Signing in…' : 'Login'}</SafeText>
-        </Pressable>
+        <InteractiveActionButton
+          label="Login"
+          confirmedLabel="Welcome Back!"
+          loading={loading}
+          disabled={loading}
+          onPress={onSubmit}
+          effect="spark"
+          containerClassName="mt-5"
+          className="py-6 bg-tics-amber/35 border border-tics-amber/20 rounded-full"
+          textClassName="text-[14px] text-tics-text"
+        />
 
         <View className="mt-5 gap-3">
-          {/* Google Sign-In — always visible for native builds */}
-          {hasGoogleClientId() ? (
-            <GoogleButton onError={(m) => setLocalError(m)} onSuccess={() => router.replace('/home')} />
-          ) : (
-            <View>
-              <View className="flex-row items-center justify-center rounded-full border border-tics-amber/50 bg-white/[0.06] px-5 py-4">
-                <Ionicons name="logo-google" size={18} color="rgba(234,67,53,0.7)" />
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="ml-2 text-[13px] text-tics-muted">
-                  Google sign-in
-                </SafeText>
-              </View>
-            </View>
-          )}
+          {/* Google Sign-In — always interactive for native builds */}
+          <GoogleButton onError={(m) => setLocalError(m)} onSuccess={() => router.replace('/home')} />
 
           {Platform.OS === 'ios' ? (
             <View style={{ opacity: loading ? 0.6 : 1 }}>

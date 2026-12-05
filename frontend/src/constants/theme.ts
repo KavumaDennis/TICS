@@ -17,7 +17,7 @@ export const darkNavTheme: Theme = {
   ...DarkTheme,
   colors: {
     ...DarkTheme.colors,
-    background: colors.bg,
+    background: 'transparent',
     card: '#121332',
     border: colors.border,
     text: colors.text,

@@ -31,7 +31,7 @@ export default function ExploreDestinationDetailRoute() {
 
   return (
     <ThemeProvider value={darkNavTheme}>
-      <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <View style={{ flex: 1, backgroundColor: 'transparent' }}>
         <DestinationDetailScreen
           destinationId={id}
           onCoordinateJourney={coordinateJourney}

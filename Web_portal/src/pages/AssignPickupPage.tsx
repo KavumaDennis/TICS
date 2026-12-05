@@ -72,24 +72,36 @@ export default function AssignPickupPage() {
 
     // Load trip
     const tripRef = doc(db, 'trips', tripId);
-    getDoc(tripRef).then((snap) => {
-      if (snap.exists()) {
-        const data = snap.data() as TripDoc;
-        setTrip(data);
-      }
-      setLoading(false);
-    });
+    getDoc(tripRef)
+      .then((snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as TripDoc;
+          setTrip(data);
+        }
+        setLoading(false);
+      })
+      .catch((err) => {
+        console.error('Failed to load trip:', err);
+        setError('Could not load trip details. Check permissions and try again.');
+        setLoading(false);
+      });
 
     // Load drivers - only this operator's drivers
     if (operator?.uid) {
       const q = query(collection(db, 'drivers'), where('operatorId', '==', operator.uid));
-      const unsub = onSnapshot(q, (snap) => {
-        setDrivers(
-          snap.docs
-            .map((d) => ({ ...(d.data() as DriverDoc), id: d.id }))
-            .filter((d) => d.active)
-        );
-      });
+      const unsub = onSnapshot(
+        q,
+        (snap) => {
+          setDrivers(
+            snap.docs
+              .map((d) => ({ ...(d.data() as DriverDoc), id: d.id }))
+              .filter((d) => d.active)
+          );
+        },
+        (err) => {
+          console.error('Failed to load drivers:', err);
+        }
+      );
       return () => unsub();
     } else {
       setLoading(false);
@@ -115,6 +127,7 @@ export default function AssignPickupPage() {
           operatorId: operator.uid,
           operatorName: operator.lodgeName || operator.name || '',
           driverId: selectedDriver.id,
+          driverUid: selectedDriver.driverUid || null,
           driverName: selectedDriver.name,
           driverPhone: selectedDriver.phone,
           vehicle: selectedDriver.vehicle,
@@ -382,7 +395,11 @@ export default function AssignPickupPage() {
                   type="datetime-local"
                   className="input-field"
                   {...register('eta')}
-                  min={new Date().toISOString().slice(0, 16)}
+                  min={(() => {
+                    const now = new Date();
+                    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+                    return local.toISOString().slice(0, 16);
+                  })()}
                 />
                 {errors.eta && (
                   <p className="mt-1 text-xs text-danger-400" role="alert">

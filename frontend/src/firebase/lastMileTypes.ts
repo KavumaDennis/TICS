@@ -83,6 +83,7 @@ export interface TravelerOperatorDoc {
 export type RecoveryDisruptionType =
   | 'flight_delayed'
   | 'flight_cancelled'
+  | 'flight_diverted'
   | 'weather_severe'
   | 'late_arrival'
   | 'missed_pickup'

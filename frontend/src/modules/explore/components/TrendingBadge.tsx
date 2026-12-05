@@ -22,7 +22,7 @@ const BADGE_CONFIG: Record<string, { bgColor: string; icon: IoniconName; label: 
   trending: { bgColor: 'bg-orange-500/90', icon: 'flame-outline', label: 'Trending' },
   event: { bgColor: 'bg-[#3B82F6]/90', icon: 'calendar-outline', label: 'Event' },
   popular: { bgColor: 'bg-emerald-600/90', icon: 'star-outline', label: 'Popular' },
-  featured: { bgColor: 'bg-purple-600/90', icon: 'sparkles-outline', label: 'Featured' },
+  featured: { bgColor: 'bg-purple-600/90', icon: 'ribbon-outline', label: 'Featured' },
 };
 
 export function TrendingBadge({ type = 'trending', size = 'small' }: TrendingBadgeProps) {

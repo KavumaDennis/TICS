@@ -51,7 +51,16 @@ export default function ExploreScreen() {
       router.push('/explore/discovery');
     }
   };
-  const navigateToWeekendEscapes = () => router.push('/explore/weekend-escapes');
+  const navigateToWeekendEscapes = () => {
+    if (userLocation) {
+      router.push({
+        pathname: '/explore/weekend-escapes',
+        params: { lat: String(userLocation.lat), lng: String(userLocation.lng) },
+      });
+    } else {
+      router.push('/explore/weekend-escapes');
+    }
+  };
   const navigateToEvents = () => router.push('/explore/events');
   const coordinateJourney = async (item: any) => {
     if (!item?.id) return;
@@ -192,7 +201,7 @@ export default function ExploreScreen() {
   }, []);
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+    <View style={{ flex: 1, backgroundColor: 'transparent' }}>
       <ExploreHomeScreen
         onNavigateToSearch={navigateToSearch}
         onNavigateToCategory={navigateToCategory}

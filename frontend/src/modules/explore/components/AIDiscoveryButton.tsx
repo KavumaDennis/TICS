@@ -46,7 +46,7 @@ export function AIDiscoveryButton({ onPress, size = 'medium' }: AIDiscoveryButto
       onPress={onPress}
       activeOpacity={0.8}
     >
-      <Ionicons name="sparkles" size={getIconSize()} color="#fff" />
+      <Ionicons name="compass" size={getIconSize()} color="#fff" />
     </TouchableOpacity>
   );
 }

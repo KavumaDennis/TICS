@@ -1,9 +1,10 @@
 /**
  * ticsMapStyle.ts
  * ─────────────────────────────────────────────────────────────────────────────
- * Custom Google Maps API style JSON matching the TICS mobile & web dark-navy
- * design system (#05070f, #070a14, #0b0f1f, #111728, #24355e, #93c5fd).
- * Shared across Last-Mile maps and Ride Tracking maps.
+ * Custom Google Maps API style JSON inspired by luminous midnight-navy urban
+ * cartography: deep oceanic navy land/water, glowing cyan-blue street grids,
+ * warm coral-amber major highway arteries, and crisp ice-blue district labels.
+ * Shared across MapScreen, Last-Mile maps, and Ride Tracking maps.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -13,49 +14,76 @@ export interface TicsMapStyleRule {
   stylers: Array<Record<string, string | number>>;
 }
 
+export const TICS_MAP_PALETTE = {
+  bgDeep: '#030A18',
+  water: '#020814',
+  land: '#051126',
+  landElevated: '#071731',
+  roadLocal: '#123663',
+  roadLocalStroke: '#071933',
+  roadArterial: '#1F5FA8',
+  roadArterialStroke: '#0A254D',
+  roadHighway: '#3584E4',
+  roadHighwayWarm: '#C97B63',
+  routePrimaryCore: '#38BDF8',
+  routePrimaryMid: '#2563EB',
+  routePrimaryGlow: 'rgba(37, 99, 235, 0.34)',
+  routeAltCore: '#F97316',
+  routeAltTail: '#EA580C',
+  routeAltGlow: 'rgba(249, 115, 22, 0.28)',
+  labelLight: '#E0F2FE',
+  labelMuted: '#7FA8D6',
+} as const;
+
 export const TICS_GOOGLE_MAP_STYLES: TicsMapStyleRule[] = [
-  { elementType: 'geometry', stylers: [{ color: '#0b0f1f' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#070a14' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#8b96ae' }] },
+  { elementType: 'geometry', stylers: [{ color: '#051126' }] },
+  { elementType: 'labels.icon', stylers: [{ visibility: 'off' }] },
+  { elementType: 'labels.text.stroke', stylers: [{ color: '#030A18' }, { weight: 3 }] },
+  { elementType: 'labels.text.fill', stylers: [{ color: '#7FA8D6' }] },
   {
     featureType: 'administrative',
     elementType: 'geometry.stroke',
-    stylers: [{ color: '#232d47' }],
+    stylers: [{ color: '#14335E' }],
   },
   {
     featureType: 'administrative.country',
     elementType: 'geometry.stroke',
-    stylers: [{ color: '#2e3a5c' }],
+    stylers: [{ color: '#1E4A84' }],
   },
   {
     featureType: 'administrative.locality',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#d8e1f0' }],
+    stylers: [{ color: '#E0F2FE' }],
   },
   {
     featureType: 'administrative.neighborhood',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#94a3b8' }],
+    stylers: [{ color: '#93C5FD' }],
   },
   {
     featureType: 'landscape.natural',
     elementType: 'geometry',
-    stylers: [{ color: '#090d1b' }],
+    stylers: [{ color: '#040F22' }],
   },
   {
     featureType: 'landscape.man_made',
     elementType: 'geometry',
-    stylers: [{ color: '#0e1428' }],
+    stylers: [{ color: '#071731' }],
+  },
+  {
+    featureType: 'landscape.man_made',
+    elementType: 'geometry.stroke',
+    stylers: [{ color: '#0E2B54' }],
   },
   {
     featureType: 'poi',
     elementType: 'geometry',
-    stylers: [{ color: '#10172b' }],
+    stylers: [{ color: '#081C3A' }],
   },
   {
     featureType: 'poi',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#7c8ba6' }],
+    stylers: [{ color: '#6FA1D8' }],
   },
   {
     featureType: 'poi.business',
@@ -64,76 +92,96 @@ export const TICS_GOOGLE_MAP_STYLES: TicsMapStyleRule[] = [
   {
     featureType: 'poi.park',
     elementType: 'geometry',
-    stylers: [{ color: '#0c1b22' }],
+    stylers: [{ color: '#051A2B' }],
   },
   {
     featureType: 'poi.park',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#5c8a8a' }],
+    stylers: [{ color: '#38BDF8' }],
   },
   {
     featureType: 'road',
     elementType: 'geometry',
-    stylers: [{ color: '#162038' }],
+    stylers: [{ color: '#143B6E' }],
   },
   {
     featureType: 'road',
     elementType: 'geometry.stroke',
-    stylers: [{ color: '#0b1020' }],
+    stylers: [{ color: '#071A38' }],
   },
   {
     featureType: 'road',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#8b96ae' }],
+    stylers: [{ color: '#93C5FD' }],
+  },
+  {
+    featureType: 'road.local',
+    elementType: 'geometry',
+    stylers: [{ color: '#123868' }],
   },
   {
     featureType: 'road.arterial',
     elementType: 'geometry',
-    stylers: [{ color: '#1c2846' }],
+    stylers: [{ color: '#2468B8' }],
+  },
+  {
+    featureType: 'road.arterial',
+    elementType: 'geometry.stroke',
+    stylers: [{ color: '#0D2F5E' }],
   },
   {
     featureType: 'road.highway',
     elementType: 'geometry',
-    stylers: [{ color: '#24355e' }],
+    stylers: [{ color: '#3B8CE8' }],
   },
   {
     featureType: 'road.highway',
     elementType: 'geometry.stroke',
-    stylers: [{ color: '#141e38' }],
+    stylers: [{ color: '#A85F4B' }],
+  },
+  {
+    featureType: 'road.highway.controlled_access',
+    elementType: 'geometry',
+    stylers: [{ color: '#C97B63' }],
+  },
+  {
+    featureType: 'road.highway.controlled_access',
+    elementType: 'geometry.stroke',
+    stylers: [{ color: '#2563EB' }],
   },
   {
     featureType: 'road.highway',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#bfdbfe' }],
+    stylers: [{ color: '#E0F2FE' }],
   },
   {
     featureType: 'transit',
     elementType: 'geometry',
-    stylers: [{ color: '#141d35' }],
+    stylers: [{ color: '#0F2E5A' }],
   },
   {
     featureType: 'transit.station.airport',
     elementType: 'geometry',
-    stylers: [{ color: '#182442' }],
+    stylers: [{ color: '#133A70' }],
   },
   {
     featureType: 'transit.station.airport',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#93c5fd' }],
+    stylers: [{ color: '#7DD3FC' }],
   },
   {
     featureType: 'water',
     elementType: 'geometry',
-    stylers: [{ color: '#05070f' }],
+    stylers: [{ color: '#020814' }],
   },
   {
     featureType: 'water',
     elementType: 'labels.text.fill',
-    stylers: [{ color: '#46618e' }],
+    stylers: [{ color: '#2D598E' }],
   },
   {
     featureType: 'water',
     elementType: 'labels.text.stroke',
-    stylers: [{ color: '#05070f' }],
+    stylers: [{ color: '#020814' }],
   },
 ];

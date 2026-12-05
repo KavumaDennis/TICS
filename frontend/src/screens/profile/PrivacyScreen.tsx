@@ -1,10 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Pressable, ScrollView, Switch, View } from 'react-native';
+import { Pressable, ScrollView, Switch, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 
 import Card from '@/src/components/Card';
-import { SafeText } from '@/src/components/responsive/SafeText';
+// import { Text } from '@/src/components/responsive/Text';
 import { toast } from '@/src/components/ui/ToastProvider';
 import { haptics } from '@/src/motion/haptics';
 import { useAuthStore } from '@/src/store/useAuthStore';
@@ -68,7 +68,7 @@ export default function PrivacyScreen() {
           className="items-center justify-center rounded-full bg-tics-amber/35 border border-tics-amber/25 active:opacity-80">
           <Ionicons name="chevron-back" size={22} color="#f8fafc" />
         </Pressable>
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[17px] text-white">Privacy & data</SafeText>
+        <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[17px] text-white">Privacy & data</Text>
         <View className="w-10" />
       </View>
 
@@ -78,14 +78,14 @@ export default function PrivacyScreen() {
             <View className="flex-1 pr-3">
               <View className="flex-row items-center gap-2">
                 <Ionicons name="location" size={16} color="#3B82F6" />
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-white">Share live location</SafeText>
+                <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-white">Share live location</Text>
               </View>
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-2 text-[12px] leading-5 text-slate-400">
+              <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-2 text-[12px] leading-5 text-slate-400">
                 Shares your position with your operator only while TICS is open in the foreground. Tracking stops when you leave the app or turn this off. Turning this off also stops any ride you authorized to share and deletes the stored coordinates.
-              </SafeText>
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className={`mt-2 text-[11px] ${sharingEnabled ? 'text-[#22C55E]' : 'text-slate-500'}`}>
+              </Text>
+              <Text style={{ fontFamily: 'ShareTech_400Regular' }} className={`mt-2 text-[11px] ${sharingEnabled ? 'text-[#22C55E]' : 'text-slate-500'}`}>
                 {sharingEnabled ? '● Sharing while the app is open' : '○ Location sharing is off'}
-              </SafeText>
+              </Text>
             </View>
             <Switch
               value={sharingEnabled}
@@ -99,24 +99,24 @@ export default function PrivacyScreen() {
         </Card>
 
         <Card className="px-2 py-3">
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-white">What TICS stores</SafeText>
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-3 text-[13px] leading-5 text-slate-400">
+          <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-white">What TICS stores</Text>
+          <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-3 text-[13px] leading-5 text-slate-400">
             • Account email and optional display name{'\n'}• Trip itineraries you create{'\n'}• Alerts & recommendations tied to those trips{'\n'}• Device push tokens when you enable notifications{'\n'}• Live position and last-seen time when location sharing is on
-          </SafeText>
+          </Text>
         </Card>
 
         <Card className="px-2 py-3">
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-white">Who can see your location</SafeText>
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-3 text-[13px] leading-5 text-slate-400">
+          <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-white">Who can see your location</Text>
+          <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-3 text-[13px] leading-5 text-slate-400">
             Only the operator you have selected can read your live position. It is never public, and it is not shared with other travellers. Turning sharing off deletes the stored coordinates.
-          </SafeText>
+          </Text>
         </Card>
 
         <Card className="px-2 py-3">
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-white">Your controls</SafeText>
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-3 text-[13px] leading-5 text-slate-400">
+          <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-white">Your controls</Text>
+          <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-3 text-[13px] leading-5 text-slate-400">
             Edit your profile anytime under Personal information. You can revoke sessions by signing out on this device. Signing out also clears your live presence and shared position.
-          </SafeText>
+          </Text>
         </Card>
       </ScrollView>
     </View>

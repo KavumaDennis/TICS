@@ -102,12 +102,29 @@ const destImageCache = new Map<string, string | null>();
  * Used as an image fallback AFTER Wikimedia and BEFORE Google Places.
  */
 export async function fetchDestinationImage(name: string): Promise<string | null> {
-  const key = getApiKey();
   const query = (name || '').trim();
-  if (!key || query.length < 3) return null;
+  if (query.length < 3) return null;
 
   if (destImageCache.has(query.toLowerCase())) {
     return destImageCache.get(query.toLowerCase()) || null;
+  }
+
+  // 1. Prefer cached backend Pexels proxy (uses Secret Manager PEXELS_API_KEY)
+  try {
+    const { searchPexelsImages } = await import('@/src/firebase/callables');
+    const urls = await searchPexelsImages({ query, perPage: 1, orientation: 'landscape' });
+    if (urls.length > 0) {
+      destImageCache.set(query.toLowerCase(), urls[0]);
+      return urls[0];
+    }
+  } catch {
+    // Fall through to optional client key if configured
+  }
+
+  const key = getApiKey();
+  if (!key) {
+    destImageCache.set(query.toLowerCase(), null);
+    return null;
   }
 
   try {

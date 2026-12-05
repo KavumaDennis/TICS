@@ -28,7 +28,7 @@ const CATEGORY_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
   history: 'time-outline',
   art: 'color-palette-outline',
   music: 'musical-notes-outline',
-  festival: 'sparkles-outline',
+  festival: 'bonfire-outline',
   romance: 'heart-outline',
   family: 'people-outline',
   luxury: 'diamond-outline',

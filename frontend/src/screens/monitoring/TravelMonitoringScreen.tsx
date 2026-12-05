@@ -57,7 +57,7 @@ function formatMins(mins: number): string {
 
 function InfoRow({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) {
   return (
-    <View className="flex-row items-center justify-between rounded-full border border-tics-amber/50 bg-white/[0.06] p-5">
+    <View className="flex-row items-center justify-between rounded-full bg-tics-amber/25 border border-tics-amber/10 p-5">
       <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[12px]">
         {label}
       </SafeText>
@@ -121,7 +121,7 @@ export default function TravelMonitoringScreen() {
   );
 
   // Trip status awareness - use centralized status
-  const { isCompleted, isCancelled, canMonitor, showLiveTracking, statusInfo } = useTripStatus(trip);
+  const { isCompleted, isCancelled, isDelayed, canMonitor, showLiveTracking, statusInfo } = useTripStatus(trip);
   const isCompletedOrCancelled = isCompleted || isCancelled;
 
   const flight = useFlightMonitoringStore((s) => trip ? s.byTripId[trip.id] ?? null : null);
@@ -149,7 +149,53 @@ export default function TravelMonitoringScreen() {
     : null;
 
   // Use centralized statusInfo for consistent status across all screens
-  const onTime = !isCompletedOrCancelled && statusInfo.status !== 'delayed';
+  const onTime = !isCancelled && !isDelayed && statusInfo.status !== 'delayed';
+
+  // Connection & leg analysis — distinguish true layovers/connections from general timeline milestones
+  const connectionAnalysis = useMemo(() => {
+    const timelineSteps = Array.isArray(trip?.timeline) ? trip.timeline : [];
+    const connectionSteps = timelineSteps.filter((step) =>
+      /layover|connect|transfer|stopover|transit|leg/i.test(`${step?.kind ?? ''} ${step?.label ?? ''}`),
+    );
+    const hasMultipleDestinations =
+      Array.isArray(trip?.destinations) && trip.destinations.length > 1;
+    const isMultiLeg = connectionSteps.length > 0 || hasMultipleDestinations;
+
+    const delayMins = flight?.delayMinutes ?? 0;
+    const isFlightCanceled = isCancelled || flight?.status === 'canceled';
+
+    let flightRiskLabel: string;
+    let flightRiskColor: string;
+    if (isFlightCanceled) {
+      flightRiskLabel = 'Canceled';
+      flightRiskColor = '#EF4444';
+    } else if (isCompleted) {
+      flightRiskLabel = 'None (Completed)';
+      flightRiskColor = '#14B8A6';
+    } else if (delayMins >= 120) {
+      flightRiskLabel = 'High';
+      flightRiskColor = '#EF4444';
+    } else if (isDelayed || delayMins >= 30 || statusInfo.status === 'delayed') {
+      flightRiskLabel = 'Elevated';
+      flightRiskColor = '#F59E0B';
+    } else {
+      flightRiskLabel = 'Low';
+      flightRiskColor = '#22C55E';
+    }
+
+    const showDelayWarning = !isCompletedOrCancelled && !isFlightCanceled && delayMins >= 30;
+
+    return {
+      timelineSteps,
+      connectionSteps,
+      isMultiLeg,
+      delayMins,
+      isFlightCanceled,
+      flightRiskLabel,
+      flightRiskColor,
+      showDelayWarning,
+    };
+  }, [trip, flight, isCompleted, isCancelled, isCompletedOrCancelled, isDelayed, statusInfo.status]);
 
   const flightStatusColor: Record<string, string> = {
     scheduled: '#3B82F6', active: '#22C55E', landed: '#14B8A6',
@@ -200,7 +246,7 @@ export default function TravelMonitoringScreen() {
 
   return (
     <>
-      <View className="flex-1 p-1">
+      <View className="flex-1 p-1 pb-3">
 
         {alertModal}
 
@@ -363,7 +409,7 @@ export default function TravelMonitoringScreen() {
               {/* Timeline summary */}
               <Card accent="green" className="py-5">
                 <View className="flex-row items-center justify-between mb-4">
-                  <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase text-sm ml-2 text-[14px]">Timeline</Text>
+                  <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text uppercase text-sm ml-2 text-[14px]">Timeline</Text>
                   {trip && (
                     <Pressable
                       onPress={() => router.push(({ pathname: `/timeline/${trip.id}` } as any))}
@@ -392,7 +438,7 @@ export default function TravelMonitoringScreen() {
                       color: '#22C55E',
                     },
                   ].map((row) => (
-                    <View key={row.label} className="flex-row items-center justify-between rounded-full border border-tics-amber/40 bg-white/[0.06] p-5">
+                    <View key={row.label} className="flex-row items-center justify-between rounded-full bg-tics-amber/25 border border-tics-amber/10 p-5">
                       <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[12px]">{row.label}</SafeText>
                       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: row.color }} className="text-[12px]">{row.value}</SafeText>
                     </View>
@@ -404,12 +450,12 @@ export default function TravelMonitoringScreen() {
               <Card accent="blue" className="">
                 <View className="flex-row items-center justify-between mb-1">
                   <View className="flex-row items-center gap-2 ml-2">
-                    <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase text-sm text-[14px]">
+                    <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text uppercase text-sm text-[14px]">
                       Weather at Destination
                     </Text>
                   </View>
                   {weather?.tempC != null && (
-                    <View className="rounded-full border border-tics-amber/20 bg-tics-amber/35 px-3 py-2">
+                    <View className="rounded-full border border-tics-amber/20 bg-tics-amber/35 px-4 py-2">
                       <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[14px]">
                         {Math.round(weather.tempC)}°C
                       </SafeText>
@@ -439,7 +485,7 @@ export default function TravelMonitoringScreen() {
                     <WeatherRiskBar score={weather.riskScore} />
                     {/* AI summary */}
                     {weather.riskSummary && (
-                      <View className="mt-2 rounded-full border border-tics-amber/40 bg-white/[0.06] px-4 py-3">
+                      <View className="mt-2 rounded-full bg-tics-amber/25 border border-tics-amber/10 px-4 py-3">
                         <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[12px] leading-5">
                           {weather.riskSummary}
                         </Text>
@@ -471,7 +517,7 @@ export default function TravelMonitoringScreen() {
           {tab === 'flight' && (
             <Card accent="blue" className="py-3">
               <View className="flex-row items-center gap-2 mb-4 px-1">
-                <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase text-[12px]">Flight Monitoring</Text>
+                <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text uppercase text-[12px]">Flight Monitoring</Text>
               </View>
 
               {flight ? (
@@ -530,7 +576,7 @@ export default function TravelMonitoringScreen() {
                     }}
                     className="mt-2 flex-row items-center justify-center gap-2 rounded-full bg-tics-amber/35 border border-tics-amber/20 p-6"
                   >
-                    <Ionicons name="sparkles-outline" size={22} color="#fff" />
+                    <Ionicons name="airplane-outline" size={22} color="#fff" />
                     <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[13px]">
                       Ask AI about this flight
                     </SafeText>
@@ -565,7 +611,7 @@ export default function TravelMonitoringScreen() {
             <View className="gap-4">
               <Card accent="purple" className="py-3">
                 <View className="flex-row items-center gap-2 mb-4">
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase mx-1 text-[12px]">Route & Connections</SafeText>
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text uppercase mx-1 text-[12px]">Route & Connections</SafeText>
                 </View>
 
                 {/* Main leg */}
@@ -608,11 +654,30 @@ export default function TravelMonitoringScreen() {
                   )}
                 </View>
 
-                {/* Timeline steps */}
-                {Array.isArray(trip?.timeline) && trip!.timeline.length > 0 ? (
+                {/* Connection / itinerary steps */}
+                {connectionAnalysis.connectionSteps.length > 0 ? (
                   <View className="gap-2">
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[11px] mb-1">Saved itinerary steps</SafeText>
-                    {trip!.timeline.map((t: any, i: number) => (
+                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[11px] mb-1">
+                      Connections &amp; layovers
+                    </SafeText>
+                    {connectionAnalysis.connectionSteps.map((t: any, i: number) => (
+                      <View key={i} className="flex-row items-center gap-3 rounded-xl border border-[#96C7B3]/50 bg-white/[0.06] px-4 py-3">
+                        <Ionicons name="ellipse" size={8} color="#8B5CF6" />
+                        <View className="flex-1">
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px]">{t.label}</SafeText>
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[11px]">
+                            {new Date(t.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                          </SafeText>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                ) : connectionAnalysis.timelineSteps.length > 0 ? (
+                  <View className="gap-2">
+                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[11px] mb-1">
+                      Saved itinerary steps (no layovers detected)
+                    </SafeText>
+                    {connectionAnalysis.timelineSteps.map((t: any, i: number) => (
                       <View key={i} className="flex-row items-center gap-3 rounded-xl border border-[#96C7B3]/50 bg-white/[0.06] px-4 py-3">
                         <Ionicons name="ellipse" size={8} color="#8B5CF6" />
                         <View className="flex-1">
@@ -636,19 +701,18 @@ export default function TravelMonitoringScreen() {
               {/* Connection risk */}
               <Card accent="none" className="">
                 <View className="flex-row items-center gap-2 mb-3">
-
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber uppercase mx-1 text-[12px]">Connection Risk</SafeText>
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text uppercase mx-1 text-[12px]">Connection Risk</SafeText>
                 </View>
                 <View className="gap-2">
                   <InfoRow
                     label="Route type"
-                    value={Array.isArray(trip?.timeline) && trip!.timeline.length > 1 ? 'Multi-leg' : 'Direct'}
-                    valueColor="#22C55E"
+                    value={connectionAnalysis.isMultiLeg ? 'Multi-leg' : 'Direct'}
+                    valueColor={connectionAnalysis.isMultiLeg ? '#A78BFA' : '#22C55E'}
                   />
                   <InfoRow
                     label="Flight risk"
-                    value={onTime ? 'Low' : 'Elevated'}
-                    valueColor={onTime ? '#22C55E' : '#F59E0B'}
+                    value={connectionAnalysis.flightRiskLabel}
+                    valueColor={connectionAnalysis.flightRiskColor}
                   />
                   {weather && (
                     <InfoRow
@@ -658,10 +722,21 @@ export default function TravelMonitoringScreen() {
                     />
                   )}
                 </View>
-                {flight?.delayMinutes != null && flight.delayMinutes >= 30 && (
+                {connectionAnalysis.isFlightCanceled && (
+                  <View className="mt-3 mb-2 rounded-xl border border-tics-red/30 bg-tics-red/10 px-4 py-3">
+                    <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-red text-[12px] leading-5">
+                      {connectionAnalysis.isMultiLeg
+                        ? 'Flight canceled. Contact your airline to rebook your full multi-leg itinerary.'
+                        : 'Flight canceled. Contact your airline for rebooking or refund options.'}
+                    </Text>
+                  </View>
+                )}
+                {connectionAnalysis.showDelayWarning && (
                   <View className="mt-3 mb-2 rounded-xl border border-tics-amber/30 bg-tics-amber/10 px-4 py-3">
                     <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[12px] leading-5">
-                      ⚠ Current delay of {flight.delayMinutes} min may impact onward connections. Contact your airline.
+                      {connectionAnalysis.isMultiLeg
+                        ? `⚠ Current delay of ${connectionAnalysis.delayMins} min may impact onward connections. Check transfer timing or contact your airline.`
+                        : `⚠ Current delay of ${connectionAnalysis.delayMins} min on this direct flight. Arrival plans or ground transfers may be affected.`}
                     </Text>
                   </View>
                 )}

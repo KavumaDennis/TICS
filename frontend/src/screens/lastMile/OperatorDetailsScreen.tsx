@@ -9,7 +9,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, Text, View } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
@@ -22,6 +23,7 @@ import type { OperatorDoc } from '@/src/firebase/lastMileTypes';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import OperatorGallerySection from '@/src/components/operator/OperatorGallerySection';
 import { getOperatorGalleryImages } from '@/src/utils/operatorGallery';
+import { openSafeExternalUrl } from '@/src/utils/safeUrl';
 
 const STAR_COLORS = ['#EF4444', '#F97316', '#F59E0B', '#22C55E', '#22C55E'];
 
@@ -165,7 +167,7 @@ export default function OperatorDetailsScreen() {
       const existing = await getDoc(ratingRef);
       if (existing.exists()) {
         setRatingSubmitted(true);
-        Alert.alert('Already rated', 'You have already rated this operator.');
+        showAppAlert('Already rated', 'You have already rated this operator.');
         return;
       }
 
@@ -191,10 +193,10 @@ export default function OperatorDetailsScreen() {
         ? { ...prev, averageRating: newAvg, totalRatings: newTotal }
         : prev);
       setRatingSubmitted(true);
-      Alert.alert('Thank You!', 'Your rating has been submitted.');
+      showAppAlert('Thank You!', 'Your rating has been submitted.');
     } catch (e: any) {
       setUserRating(0);
-      Alert.alert('Rating not saved', e?.message || 'Failed to submit rating. Please try again.');
+      showAppAlert('Rating not saved', e?.message || 'Failed to submit rating. Please try again.');
     } finally {
       setSubmittingRating(false);
     }
@@ -207,7 +209,7 @@ export default function OperatorDetailsScreen() {
     if (supported) {
       await Linking.openURL(url);
     } else {
-      Alert.alert('Error', 'Unable to open phone dialer');
+      showAppAlert('Error', 'Unable to open phone dialer');
     }
   };
 
@@ -219,13 +221,13 @@ export default function OperatorDetailsScreen() {
     if (supported) {
       await Linking.openURL(whatsappUrl);
     } else {
-      Alert.alert('WhatsApp Not Installed', 'Please install WhatsApp to contact the operator.');
+      showAppAlert('WhatsApp Not Installed', 'Please install WhatsApp to contact the operator.');
     }
   };
 
   const handleEmail = (email: string) => {
     Linking.openURL(`mailto:${email}`).catch(() => {
-      Alert.alert('Error', 'Unable to open email client');
+      showAppAlert('Error', 'Unable to open email client');
     });
   };
 
@@ -452,7 +454,7 @@ export default function OperatorDetailsScreen() {
               )}
 
               {operator.website ? (
-                <Pressable onPress={() => Linking.openURL(operator.website!).catch(() => { })} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Pressable onPress={() => void openSafeExternalUrl(operator.website)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                   <Ionicons name="globe" size={16} color="#60A5FA" />
                   <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#60A5FA', fontSize: 12 }}>{operator.website}</SafeText>
                 </Pressable>

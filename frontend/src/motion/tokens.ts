@@ -13,30 +13,30 @@ import { Easing, type WithSpringConfig, type WithTimingConfig } from 'react-nati
 
 /** Crisp, zero-slop spring for buttons, morphs, and spatial card expansions. */
 export const SPRING_SNAPPY: WithSpringConfig = {
-  damping: 24,
-  stiffness: 340,
-  mass: 0.75,
+  damping: 28,
+  stiffness: 480,
+  mass: 0.6,
 };
 
 /** Tactile confirmation spring with subtle bounce (1.0 -> 1.08 -> 1.0). */
 export const SPRING_PULSE: WithSpringConfig = {
-  damping: 12,
-  stiffness: 320,
-  mass: 0.6,
+  damping: 14,
+  stiffness: 380,
+  mass: 0.55,
 };
 
 /** Sheet & modal spring — decisive entrance with zero sluggish tail. */
 export const SPRING_SHEET: WithSpringConfig = {
-  damping: 26,
-  stiffness: 290,
-  mass: 0.72,
+  damping: 32,
+  stiffness: 440,
+  mass: 0.6,
 };
 
 /** Natural boundary snap-back after overscroll / rubber-band pull. */
 export const SPRING_RUBBER: WithSpringConfig = {
-  damping: 20,
-  stiffness: 260,
-  mass: 0.75,
+  damping: 24,
+  stiffness: 340,
+  mass: 0.65,
 };
 
 /* ── Tight Durations (ms) ──────────────────────────────────────────────────── */
@@ -44,13 +44,13 @@ export const SPRING_RUBBER: WithSpringConfig = {
 export const DURATION = {
   /** Repeat/high-frequency actions (tabs, focus rings, filter chips). */
   INSTANT: 0,
-  FAST: 65,
+  FAST: 45,
   /** Icon morphs, backdrop fades, state switches. */
-  MICRO: 160,
+  MICRO: 90,
   /** Sheet dismissal, compact transitions. */
-  STANDARD: 210,
+  STANDARD: 130,
   /** Clipped mask entrances for hero cards, banners, toasts. */
-  REVEAL: 260,
+  REVEAL: 140,
 } as const;
 
 export const EASE_OUT_CUBIC = Easing.out(Easing.cubic);

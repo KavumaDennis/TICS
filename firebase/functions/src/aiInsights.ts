@@ -355,7 +355,8 @@ export async function writeAIAlerts(
   for (let i = 0; i < alerts.length; i++) {
     const a = alerts[i]!;
     // Deterministic stable ID per trip+category+slot prevents 15-minute FCM push spam
-    const alertId = `${tripId}_ai_${a.category}_${i}`;
+    const safeCategory = String(a.category || 'general').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 32);
+    const alertId = `${tripId}_ai_${safeCategory}_${i}`;
     keepIds.add(alertId);
 
     const existingDoc = oldAiAlerts.docs.find((d) => d.id === alertId)?.data();

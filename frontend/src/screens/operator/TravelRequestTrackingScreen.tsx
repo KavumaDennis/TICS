@@ -15,12 +15,12 @@ import { useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Pressable,
   ScrollView,
   View,
 } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import BottomSheet from '@/src/components/ui/BottomSheet';
@@ -40,6 +40,9 @@ import {
 import { notifyOperatorBookingConfirmed } from '@/src/services/NotificationService';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useTripStore } from '@/src/store/tripStore';
+import EcosystemChatModal from '@/src/components/EcosystemChatModal';
+import VerifiedReviewModal from '@/src/components/VerifiedReviewModal';
+import { createEscrowPayment } from '@/src/services/EcosystemService';
 import { formatDateOnly } from '@/src/utils/tripDescriptionValidation';
 
 type RequestItem = TravelRequestDoc & { id: string };
@@ -93,6 +96,31 @@ export default function TravelRequestTrackingScreen() {
   const [busyAction, setBusyAction] = useState<Record<string, BusyAction>>({});
   const [actionError, setActionError] = useState<string | null>(null);
   const [manageTarget, setManageTarget] = useState<RequestItem | null>(null);
+  const [chatTarget, setChatTarget] = useState<RequestItem | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<RequestItem | null>(null);
+  const [payingId, setPayingId] = useState<string | null>(null);
+
+  const handleEscrowPay = async (item: RequestItem) => {
+    const amount = Number(item.operatorResponse?.proposedPrice || (item as any).budget || 50);
+    const currency = item.operatorResponse?.currency || item.currency || 'USD';
+    setPayingId(item.id);
+    try {
+      const res = await createEscrowPayment({
+        travelRequestId: item.id,
+        amount,
+        currency,
+        method: 'stripe_card',
+      });
+      showAppAlert(
+        'Escrow Protected',
+        `Receipt ${res.receiptNumber}\nTotal: ${currency} ${res.totalCharged.toFixed(2)}${res.feeWaived ? ' (0% Service Fee Waived!)' : ''}`,
+      );
+    } catch (e: any) {
+      showAppAlert('Escrow Payment', e?.message || 'Could not process escrow payment.');
+    } finally {
+      setPayingId(null);
+    }
+  };
 
   useEffect(() => {
     if (!uid) {
@@ -184,7 +212,7 @@ export default function TravelRequestTrackingScreen() {
 
   const confirmBooking = useCallback(
     (item: RequestItem) => {
-      Alert.alert(
+      showAppAlert(
         'Confirm this booking?',
         `You are accepting the proposal from ${item.operatorName || 'the operator'} for ${item.destination}. A confirmed booking is created — you can keep it standalone or link it to a trip afterwards.`,
         [
@@ -198,7 +226,7 @@ export default function TravelRequestTrackingScreen() {
 
   const cancelRequest = useCallback(
     (item: RequestItem) => {
-      Alert.alert(
+      showAppAlert(
         item.status === 'confirmed' ? 'Cancel this booking?' : 'Cancel this request?',
         item.status === 'confirmed'
           ? 'The operator will be notified that the booking is cancelled.'
@@ -238,7 +266,7 @@ export default function TravelRequestTrackingScreen() {
 
     return (
       <View
-        className='bg-tics-amber/20 border border-tics-amber/30 mt-3'
+        className='bg-tics-amber/25 border border-tics-amber/10 mt-3'
         style={{ borderRadius: 18, padding: 16 }}
       >
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
@@ -312,16 +340,42 @@ export default function TravelRequestTrackingScreen() {
         )}
 
         {item.status === 'completed' && (
-          <View style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Ionicons name="checkmark-circle" size={18} color="#8B5CF6" />
-            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 12 }}>
-              Service completed — thanks for travelling with TICS.
-            </SafeText>
+          <View style={{ marginTop: 12, gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons name="checkmark-circle" size={18} color="#8B5CF6" />
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 12 }}>
+                Service completed — thanks for travelling with TICS.
+              </SafeText>
+            </View>
+            <ActionButton
+              label="Rate Operator (+50 XP)"
+              icon="star-outline"
+              tone="primary"
+              onPress={() => setReviewTarget(item)}
+            />
           </View>
         )}
 
         {(isOpen || item.status === 'confirmed' || item.status === 'declined' || item.status === 'cancelled') && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
+            {(item.status === 'pending' || item.status === 'accepted' || item.status === 'confirmed') && (
+              <ActionButton
+                label="Chat"
+                icon="chatbubble-ellipses-outline"
+                tone="primary"
+                onPress={() => setChatTarget(item)}
+              />
+            )}
+            {item.status === 'confirmed' && !(item as any).paymentStatus && (
+              <ActionButton
+                label={payingId === item.id ? 'Processing…' : 'Pay in Escrow'}
+                icon="shield-checkmark-outline"
+                tone="success"
+                loading={payingId === item.id}
+                disabled={payingId === item.id}
+                onPress={() => handleEscrowPay(item)}
+              />
+            )}
             {item.status === 'accepted' && (
               <ActionButton
                 label="Confirm booking"
@@ -380,7 +434,7 @@ export default function TravelRequestTrackingScreen() {
   return (
     <View 
     className='p-1'
-    style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+    style={{ flex: 1, backgroundColor: 'transparent' }}>
       <View className='p-2 mb-3 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full'>
         <Pressable
           onPress={() => router.back()}
@@ -526,15 +580,14 @@ export default function TravelRequestTrackingScreen() {
                       key={trip.id}
                       onPress={() => runAction(manageTarget, 'attach', { tripId: trip.id })}
                       disabled={manageBusy === 'attach'}
-                      className="rounded-2xl px-3 py-3 flex-row items-center gap-2"
-                      style={{ backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)' }}
+                      className="rounded-full bg-tics-amber/25 border border-tics-amber/15 px-3 py-3 flex-row items-center gap-2"
                     >
                       <Ionicons name="briefcase-outline" size={15} color="#60A5FA" />
                       <View style={{ flex: 1 }}>
                         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F8FAFC', fontSize: 12 }}>
                           {trip.title || `${trip.from} → ${trip.to}`}
                         </SafeText>
-                        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 10 }}>
+                        <SafeText className='mt-1' style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 10 }}>
                           {trip.from} → {trip.to}
                         </SafeText>
                       </View>
@@ -565,7 +618,7 @@ export default function TravelRequestTrackingScreen() {
                 onPress={() => runAction(manageTarget, 'complete')}
                 disabled={manageBusy === 'complete'}
                 className="rounded-full py-5 flex-row items-center justify-center gap-2"
-                style={{ backgroundColor: 'rgba(139,92,246,0.18)', borderWidth: 1, borderColor: 'rgba(139,92,246,0.35)' }}
+                style={{ backgroundColor: 'rgba(139,92,246,0.35)', borderWidth: 1, borderColor: 'rgba(139,92,246,0.15)' }}
               >
                 {manageBusy === 'complete' ? (
                   <ActivityIndicator size="small" color="#A78BFA" />
@@ -581,7 +634,7 @@ export default function TravelRequestTrackingScreen() {
             <Pressable
               onPress={() => setManageTarget(null)}
               className="rounded-full py-5 items-center"
-              style={{ backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' }}
+              style={{ backgroundColor: 'rgba(255,255,255,0.04)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.30)' }}
             >
               <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 12 }}>
                 Keep booking as it is
@@ -590,6 +643,32 @@ export default function TravelRequestTrackingScreen() {
           </View>
         )}
       </BottomSheet>
+
+      {chatTarget && uid && (
+        <EcosystemChatModal
+          visible
+          onClose={() => setChatTarget(null)}
+          title={chatTarget.operatorName || 'Operator Chat'}
+          subtitle={`Booking #${chatTarget.id.slice(0, 8)}`}
+          entityType="travelRequest"
+          entityId={chatTarget.id}
+          tripId={chatTarget.tripId || null}
+          travelerId={uid}
+          operatorId={chatTarget.operatorId || null}
+          currentUserId={uid}
+        />
+      )}
+
+      {reviewTarget && (
+        <VerifiedReviewModal
+          visible
+          onClose={() => setReviewTarget(null)}
+          entityType="travelRequest"
+          entityId={reviewTarget.id}
+          operatorId={reviewTarget.operatorId}
+          operatorName={reviewTarget.operatorName}
+        />
+      )}
 
       <PersistentTabBar />
     </View>
@@ -645,7 +724,7 @@ function ActionButton({
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      className="rounded-full p-1.5 pr-3 flex-row items-center justify-center gap-1.5"
+      className="rounded-full p-1.5 pr-3 flex-row items-center justify-center self-start gap-1.5"
       style={{
         backgroundColor: palette.bg,
         borderWidth: 1,

@@ -10,8 +10,15 @@ import {
   ArrowRight,
   Car,
 } from 'lucide-react';
-import { collection, query, where, onSnapshot, orderBy, doc, updateDoc, addDoc, serverTimestamp } from 'firebase/firestore';
-import { getFirebaseFirestore } from '../lib/firebase';
+import { collection, query, where, onSnapshot, orderBy, doc, updateDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+import { getFirebaseFirestore, getFirebaseFunctions } from '../lib/firebase';
+import {
+  ACTIVE_ASSIGNMENT_STATUSES,
+  formatAssignmentDestination,
+  normalizeAssignmentStatus,
+  type CanonicalAssignmentStatus,
+} from '../lib/assignmentUtils';
 import { useAuthStore } from '../store/authStore';
 import type { AssignmentDoc } from '../types';
 import PageHeader from '../components/ui/PageHeader';
@@ -35,21 +42,19 @@ function formatETA(iso: string): string {
 }
 
 function getStatusBadge(status: string): string {
-  switch (status) {
+  switch (normalizeAssignmentStatus(status)) {
     case 'assigned': return 'badge-blue';
-    case 'ride_started':
+    case 'driver_en_route':
     case 'in_progress':
-    case 'en_route': return 'badge-yellow';
-    case 'driver_arrived':
-    case 'arrived': return 'badge-green';
     case 'near_destination': return 'badge-yellow';
+    case 'driver_arrived': return 'badge-green';
     case 'completed': return 'badge-gray';
     case 'cancelled': return 'badge-red';
     default: return 'badge-gray';
   }
 }
 
-const ACTIVE_STATUSES = ['assigned', 'en_route', 'arrived', 'ride_started', 'driver_arrived', 'near_destination', 'in_progress'];
+const ACTIVE_STATUSES = ACTIVE_ASSIGNMENT_STATUSES;
 
 const FILTERS = [
   { value: 'active', label: 'Active' },
@@ -60,12 +65,10 @@ const FILTERS = [
 ];
 
 function stepIndex(status: string): number {
-  switch (status) {
+  switch (normalizeAssignmentStatus(status)) {
     case 'assigned': return 1;
-    case 'en_route':
-    case 'ride_started':
+    case 'driver_en_route':
     case 'in_progress': return 2;
-    case 'arrived':
     case 'driver_arrived':
     case 'near_destination': return 3;
     case 'completed': return 4;
@@ -114,43 +117,59 @@ export default function LiveOperationsPage() {
     return () => unsub();
   }, [filter, operator?.uid]);
 
-  const updateStatus = async (assignment: AssignmentDoc & { id: string }, status: AssignmentDoc['status']) => {
+  const updateStatus = async (assignment: AssignmentDoc & { id: string }, status: CanonicalAssignmentStatus) => {
     try {
-      const db = getFirebaseFirestore();
-      const patch: Record<string, any> = {
-        status,
-        updatedAt: serverTimestamp(),
-      };
-      if (status === 'completed') {
-        patch.completedAt = serverTimestamp();
-      }
-      await updateDoc(doc(db, 'assignments', assignment.id), patch);
+      try {
+        const fn = httpsCallable(getFirebaseFunctions(), 'driverUpdateAssignment');
+        await fn({ assignmentId: assignment.id, status });
+      } catch {
+        const db = getFirebaseFirestore();
+        const patch: Record<string, any> = {
+          status,
+          updatedAt: serverTimestamp(),
+        };
+        if (status === 'driver_arrived') {
+          patch.driverArrivedAt = serverTimestamp();
+        } else if (status === 'in_progress') {
+          patch.rideStartedAt = serverTimestamp();
+        } else if (status === 'completed') {
+          patch.completedAt = serverTimestamp();
+        }
+        await updateDoc(doc(db, 'assignments', assignment.id), patch);
 
-      // Keep rides history and trip.lastMileStatus synchronized on completion
-      if (status === 'completed') {
-        await addDoc(collection(db, 'rides'), {
-          travelerId: assignment.travelerId || '',
-          operatorId: operator?.uid || assignment.operatorId || '',
-          operatorName: operator?.lodgeName || operator?.name || '',
-          tripId: assignment.tripId || '',
-          assignmentId: assignment.id,
-          driverId: (assignment as any).driverId || '',
-          driverName: assignment.driverName || '',
-          driverPhone: assignment.driverPhone || '',
-          vehicle: assignment.vehicle || '',
-          plateNumber: assignment.plateNumber || '',
-          pickupLocation: assignment.pickupLocation || '',
-          destination: assignment.destination || '',
-          status: 'completed',
-          completedAt: serverTimestamp(),
-          createdAt: serverTimestamp(),
-        }).catch(() => {});
+        // Keep rides history and trip.lastMileStatus synchronized on completion
+        if (status === 'completed') {
+          await setDoc(
+            doc(db, 'rides', assignment.id),
+            {
+              travelerId: assignment.travelerId || '',
+              travelerName: assignment.travelerName || 'Traveler',
+              operatorId: operator?.uid || assignment.operatorId || '',
+              operatorName: operator?.lodgeName || operator?.name || '',
+              tripId: assignment.tripId || '',
+              assignmentId: assignment.id,
+              driverId: assignment.driverId || '',
+              driverName: assignment.driverName || '',
+              driverPhone: assignment.driverPhone || '',
+              vehicle: assignment.vehicle || '',
+              plateNumber: assignment.plateNumber || '',
+              pickupLocation: assignment.pickupLocation || '',
+              destination: formatAssignmentDestination(assignment.destination, ''),
+              distanceMeters: assignment.finalDistanceMeters ?? null,
+              durationSeconds: assignment.rideDurationSeconds ?? null,
+              status: 'completed',
+              completedAt: serverTimestamp(),
+              createdAt: serverTimestamp(),
+            },
+            { merge: true },
+          ).catch(() => {});
 
-        if (assignment.tripId) {
-          await updateDoc(doc(db, 'trips', assignment.tripId), {
-            lastMileStatus: 'completed',
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
+          if (assignment.tripId) {
+            await updateDoc(doc(db, 'trips', assignment.tripId), {
+              lastMileStatus: 'completed',
+              updatedAt: serverTimestamp(),
+            }).catch(() => {});
+          }
         }
       }
 
@@ -216,8 +235,9 @@ export default function LiveOperationsPage() {
       ) : (
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
           {assignments.map((assignment) => {
-            const arrived = assignment.status === 'arrived' || assignment.status === 'driver_arrived';
-            const enRoute = ['en_route', 'ride_started', 'near_destination', 'in_progress'].includes(assignment.status);
+            const normStatus = normalizeAssignmentStatus(assignment.status);
+            const arrived = normStatus === 'driver_arrived';
+            const enRoute = ['driver_en_route', 'near_destination', 'in_progress'].includes(normStatus);
             const currentStep = stepIndex(assignment.status);
 
             return (
@@ -270,7 +290,7 @@ export default function LiveOperationsPage() {
                       <div>
                         <dt className="micro-label mb-0.5">Destination</dt>
                         <dd className="truncate text-[13px] text-ink">
-                          {assignment.destination || 'Not recorded'}
+                          {formatAssignmentDestination(assignment.destination, 'Not recorded')}
                         </dd>
                       </div>
                     </dl>
@@ -310,23 +330,23 @@ export default function LiveOperationsPage() {
                 </div>
 
                 <div className="mt-auto flex flex-wrap items-center justify-end gap-2 border-t border-white/[0.06] pt-3.5">
-                  {assignment.status === 'assigned' && (
+                  {normStatus === 'assigned' && (
                     <button
-                      onClick={() => updateStatus(assignment, 'en_route')}
+                      onClick={() => updateStatus(assignment, 'driver_en_route')}
                       className="btn-secondary"
                     >
                       Mark en route
                     </button>
                   )}
-                  {(assignment.status === 'en_route' || assignment.status === 'ride_started' || (assignment.status as string) === 'in_progress' || (assignment.status as string) === 'driver_en_route') && (
+                  {(normStatus === 'driver_en_route' || normStatus === 'in_progress') && (
                     <button
-                      onClick={() => updateStatus(assignment, 'arrived')}
+                      onClick={() => updateStatus(assignment, 'driver_arrived')}
                       className="btn-secondary"
                     >
                       Mark arrived
                     </button>
                   )}
-                  {(assignment.status === 'arrived' || assignment.status === 'driver_arrived' || assignment.status === 'near_destination' || assignment.status === 'ride_started' || (assignment.status as string) === 'in_progress') && (
+                  {(normStatus === 'driver_arrived' || normStatus === 'near_destination' || normStatus === 'in_progress') && (
                     <button
                       onClick={() => updateStatus(assignment, 'completed')}
                       className="btn-primary"
@@ -337,7 +357,7 @@ export default function LiveOperationsPage() {
                   )}
                   {assignment.tripId && (
                     <Link
-                      to={`/travelers/${assignment.tripId || assignment.travelerId}`}
+                      to={`/travelers/${assignment.tripId}`}
                       className="btn-ghost"
                     >
                       Open trip

@@ -9,6 +9,7 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import { memo } from 'react';
 import { Fontisto, Feather } from '@expo/vector-icons';
 import { usePathname, useRouter } from 'expo-router';
 import { Pressable, View } from 'react-native';
@@ -35,7 +36,7 @@ const TABS: Tab[] = [
   { key: 'profile', label: 'Profile', href: '/profile' },
 ];
 
-function TabButton({
+const TabButton = memo(function TabButton({
   tab,
   focused,
   unreadAlerts,
@@ -93,8 +94,8 @@ function TabButton({
     <Animated.View style={animStyle}>
       <Pressable
         onPress={() => {
-          if (!focused) haptics.selection();
           onPress();
+          if (!focused) haptics.selection();
         }}
         onPressIn={() => {
           if (!reducedMotion) {
@@ -121,9 +122,9 @@ function TabButton({
       </Pressable>
     </Animated.View>
   );
-}
+});
 
-export default function PersistentTabBar() {
+const PersistentTabBar = memo(function PersistentTabBar() {
   const router = useRouter();
   const pathname = usePathname();
   const unreadAlerts = useAlertStore((s) => s.userAlerts.filter((a) => a.active && !a.read).length);
@@ -149,4 +150,6 @@ export default function PersistentTabBar() {
       ))}
     </View>
   );
-}
+});
+
+export default PersistentTabBar;

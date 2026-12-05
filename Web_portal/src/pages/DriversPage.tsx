@@ -37,6 +37,7 @@ export default function DriversPage() {
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [vehicle, setVehicle] = useState('');
   const [plateNumber, setPlateNumber] = useState('');
@@ -52,10 +53,17 @@ export default function DriversPage() {
     if (!operator?.uid) return;
     const db = getFirebaseFirestore();
     const q = query(collection(db, 'drivers'), where('operatorId', '==', operator.uid));
-    const unsub = onSnapshot(q, (snap) => {
-      setDrivers(snap.docs.map(d => ({ ...d.data() as DriverDoc, id: d.id })));
-      setLoading(false);
-    });
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setDrivers(snap.docs.map(d => ({ ...d.data() as DriverDoc, id: d.id })));
+        setLoading(false);
+      },
+      (err) => {
+        console.error('Failed to load drivers:', err);
+        setLoading(false);
+      },
+    );
     return () => unsub();
   }, [operator?.uid]);
 
@@ -67,6 +75,7 @@ export default function DriversPage() {
       const db = getFirebaseFirestore();
       await addDoc(collection(db, 'drivers'), {
         name,
+        email: email.trim().toLowerCase() || null,
         phone,
         vehicle,
         plateNumber,
@@ -76,6 +85,7 @@ export default function DriversPage() {
       });
       toast({ title: 'Driver added', description: `${name} is now available for assignment.`, tone: 'success' });
       setName('');
+      setEmail('');
       setPhone('');
       setVehicle('');
       setPlateNumber('');
@@ -218,9 +228,16 @@ export default function DriversPage() {
                   </span>
                   <div className="min-w-0">
                     <h2 className="truncate text-[13px] font-semibold text-ink">{driver.name}</h2>
-                    <span className={`${driver.active ? 'badge-green' : 'badge-gray'} mt-1`}>
-                      {driver.active ? 'Active' : 'Inactive'}
-                    </span>
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                      <span className={driver.active ? 'badge-green' : 'badge-gray'}>
+                        {driver.active ? 'Active' : 'Inactive'}
+                      </span>
+                      {driver.driverUid ? (
+                        <span className="badge-blue">
+                          {driver.online ? 'App Online' : 'App Linked'}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
                 <button
@@ -310,6 +327,19 @@ export default function DriversPage() {
                 placeholder="+256 7xx xxx xxx"
                 className="input-field"
                 required
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="driver-email" className="field-label">
+                TICS Mobile App Email (optional — auto-links driver app)
+              </label>
+              <input
+                id="driver-email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="driver@example.com"
+                className="input-field"
               />
             </div>
             <div>

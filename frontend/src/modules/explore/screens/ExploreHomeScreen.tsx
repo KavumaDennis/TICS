@@ -250,7 +250,7 @@ export function ExploreHomeScreen({
   // Only show full-screen skeleton when there is genuinely no usable data
   if (loading && !categories.length && !trending.length && !nearby.length && !popular.length) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ExploreScreenSkeleton />
       </View>
     );
@@ -260,7 +260,7 @@ export function ExploreHomeScreen({
 
   if (error && !categories.length) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Explore Destinations" onBack={() => router.back()} />
         <StateView
           variant="error"
@@ -277,7 +277,7 @@ export function ExploreHomeScreen({
   /* ── Main Content ─────────────────────────────────────────────────────────── */
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       <ScreenHeader
         title="Explore Destinations"
         onBack={() => router.back()}
@@ -299,7 +299,7 @@ export function ExploreHomeScreen({
         }
       >
         {/* 1. Smart Search (Hero Section — Principle 5: Masked reveal) */}
-        <View className="bg-[#0a0b1e] pb-3 px-1">
+        <View className="pb-3 px-1">
           <MaskReveal direction="up" distance={20}>
             <SafeText className="text-tics-text text-3xl px-1 font-sharetech">Discover Your</SafeText>
           </MaskReveal>
@@ -328,7 +328,7 @@ export function ExploreHomeScreen({
               className="flex-row items-center bg-[#3B82F6]/20 rounded-full px-3.5 py-3 gap-1.5"
               onPress={onNavigateToAIDiscovery}
             >
-              <Ionicons name="sparkles-outline" size={18} color="#FFF" />
+              <Ionicons name="compass-outline" size={18} color="#FFF" />
               <SafeText className="text-white text-[13px] font-semibold font-sharetech">AI Discovery</SafeText>
             </TouchableOpacity>
           </View>

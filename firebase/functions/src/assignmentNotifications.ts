@@ -24,7 +24,10 @@ const db = admin.firestore();
 interface AssignmentData {
   tripId?: string;
   travelerId?: string;
+  travelerName?: string;
   operatorId?: string;
+  driverId?: string;
+  driverUid?: string;
   driverName?: string;
   vehicle?: string;
   plateNumber?: string;
@@ -80,6 +83,31 @@ export const notifyAssignmentCreated = onDocumentCreated(
       },
       expiresInHours: 48,
     });
+
+    // Also notify the assigned mobile driver (if linked to a Firebase Auth UID)
+    if (assignment.driverUid && assignment.driverUid !== assignment.travelerId) {
+      await dispatchNotification(db, {
+        dedupId: `assignment_${assignmentId}_driver_assigned`,
+        userId: assignment.driverUid,
+        userType: 'driver',
+        type: 'driver_new_assignment',
+        title: 'New Pickup Assigned',
+        message: `Pickup for ${assignment.travelerName || 'Traveler'} at ${assignment.pickupLocation || 'Airport Arrival'}. ETA: ${eta}.`,
+        priority: 'high',
+        preferenceCategory: 'tripUpdates',
+        deepLink: `/driver/assignment/${assignmentId}`,
+        data: {
+          type: 'driver_new_assignment',
+          assignmentId,
+          tripId: assignment.tripId || '',
+          travelerId: assignment.travelerId,
+          status: assignment.status || 'assigned',
+          pickupLocation: assignment.pickupLocation || '',
+          eta: assignment.eta || '',
+        },
+        expiresInHours: 48,
+      });
+    }
   },
 );
 
@@ -268,5 +296,94 @@ export const bridgeConfirmedTravelRequest = onDocumentUpdated(
         });
       }
     }
+  },
+);
+
+/**
+ * Send push + in-app notifications when a new contextual chat message is posted
+ * in `conversations/{convId}/messages/{msgId}` (Traveler <-> Driver/Operator).
+ */
+export const notifyConversationMessage = onDocumentCreated(
+  'conversations/{convId}/messages/{msgId}',
+  async (event) => {
+    const msg = event.data?.data() as
+      | { senderId?: string; senderRole?: string; type?: string; text?: string }
+      | undefined;
+    const { convId, msgId } = event.params;
+
+    if (!msg?.text || !msg.senderId || msg.senderRole === 'system' || msg.type === 'system_event') {
+      return;
+    }
+
+    const convSnap = await db.collection('conversations').doc(convId).get();
+    if (!convSnap.exists) return;
+    const conv = convSnap.data() as {
+      entityType?: string;
+      entityId?: string;
+      tripId?: string | null;
+      travelerId?: string;
+      operatorId?: string;
+      driverUid?: string;
+      participantIds?: string[];
+    };
+
+    const recipients = new Set<string>();
+    if (Array.isArray(conv.participantIds)) {
+      for (const uid of conv.participantIds) {
+        if (uid && uid !== msg.senderId && uid !== 'system') recipients.add(uid);
+      }
+    }
+    if (conv.travelerId && conv.travelerId !== msg.senderId) recipients.add(conv.travelerId);
+    if (conv.driverUid && conv.driverUid !== msg.senderId) recipients.add(conv.driverUid);
+    if (conv.operatorId && conv.operatorId !== msg.senderId) recipients.add(conv.operatorId);
+
+    if (recipients.size === 0) return;
+
+    const senderLabel =
+      msg.senderRole === 'driver'
+        ? 'Your Driver'
+        : msg.senderRole === 'operator'
+          ? 'Your Operator'
+          : 'Traveler';
+    const preview = msg.text.trim().slice(0, 140);
+
+    await Promise.all(
+      Array.from(recipients).map((recipientId) => {
+        const isDriverRecipient = Boolean(conv.driverUid && recipientId === conv.driverUid);
+        const isTravelerRecipient = Boolean(conv.travelerId && recipientId === conv.travelerId);
+        const userType: 'traveler' | 'operator' | 'driver' = isDriverRecipient
+          ? 'driver'
+          : isTravelerRecipient
+            ? 'traveler'
+            : 'operator';
+
+        const deepLink =
+          conv.entityType === 'assignment' && conv.entityId
+            ? isDriverRecipient
+              ? `/driver/assignment/${conv.entityId}`
+              : `/last-mile/tracking?assignmentId=${conv.entityId}${conv.tripId ? `&tripId=${conv.tripId}` : ''}`
+            : '/alerts-center';
+
+        return dispatchNotification(db, {
+          dedupId: `conv_${convId}_msg_${msgId}_to_${recipientId}`,
+          userId: recipientId,
+          userType,
+          type: 'chat_message',
+          title: `Message from ${senderLabel}`,
+          message: preview,
+          priority: 'high',
+          preferenceCategory: 'tripUpdates',
+          deepLink,
+          data: {
+            type: 'chat_message',
+            conversationId: convId,
+            entityType: conv.entityType || '',
+            entityId: conv.entityId || '',
+            senderRole: msg.senderRole || '',
+          },
+          expiresInHours: 48,
+        });
+      }),
+    );
   },
 );

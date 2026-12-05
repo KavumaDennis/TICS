@@ -224,7 +224,7 @@ export function CategoryScreen({
 
   if (loading && !destinations.length) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title={category.name} onBack={onBack} />
         <ExploreScreenSkeleton />
       </View>
@@ -232,7 +232,7 @@ export function CategoryScreen({
   }
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       <ScreenHeader
         title={category.name}
         subtitle={`${sortedDestinations.length} destination${sortedDestinations.length !== 1 ? 's' : ''}`}

@@ -4,7 +4,9 @@
  * Email is managed by auth provider; shown read-only.
  */
 import { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, TextInput, View, ActivityIndicator, Platform, KeyboardAvoidingView, Keyboard } from 'react-native';
+import { Pressable, ScrollView, Text, TextInput, View, ActivityIndicator, Platform, Keyboard } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
+import { KeyboardSafeView } from '@/src/components/ui/KeyboardSafeView';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { doc, updateDoc, serverTimestamp } from 'firebase/firestore';
@@ -100,7 +102,7 @@ export default function EditProfileScreen() {
     if (Platform.OS !== 'web') {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('Permission needed', 'We need camera roll permissions to set a profile picture.');
+        showAppAlert('Permission needed', 'We need camera roll permissions to set a profile picture.');
         return;
       }
     }
@@ -116,7 +118,7 @@ export default function EditProfileScreen() {
 
     const uri = result.assets[0].uri;
     if (!uri) {
-      Alert.alert('Error', 'Could not read image data.');
+      showAppAlert('Error', 'Could not read image data.');
       return;
     }
 
@@ -147,7 +149,7 @@ export default function EditProfileScreen() {
     const trimmedPhone = phone.trim();
     const phoneDigits = trimmedPhone.replace(/[^\d]/g, '');
     if (trimmedPhone && (phoneDigits.length < 7 || phoneDigits.length > 15)) {
-      Alert.alert('Check phone number', 'Enter a valid phone number (7–15 digits), or leave the field blank.');
+      showAppAlert('Check phone number', 'Enter a valid phone number (7–15 digits), or leave the field blank.');
       return;
     }
 
@@ -159,7 +161,7 @@ export default function EditProfileScreen() {
           nextPhotoURL = await uploadPickedPhoto();
         } catch (uploadError: any) {
           console.error('[EditProfile] Upload error:', uploadError);
-          Alert.alert(
+          showAppAlert(
             'Photo upload failed',
             `${uploadError?.message ?? 'Could not upload your photo.'} Your other profile changes were not saved either — please try again.`,
           );
@@ -205,10 +207,8 @@ export default function EditProfileScreen() {
   const suggested = emailLocalPart(user?.email);
 
   return (
-    <KeyboardAvoidingView 
-      className="flex-1 p-1" 
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
+    <KeyboardSafeView
+      className="flex-1 p-1"
     >
       {/* Header */}
       <View
@@ -313,6 +313,6 @@ export default function EditProfileScreen() {
         </SafeText>
 
       </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardSafeView>
   );
 }

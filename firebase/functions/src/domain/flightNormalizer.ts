@@ -20,6 +20,7 @@ export type NormalizedFlightStatus =
 export type LegacyFlightStatus = 'scheduled' | 'active' | 'landed' | 'canceled' | 'unknown';
 
 export interface ProviderFlightPayload {
+  flight_date?: string | null;
   flight_status?: string | null;
   airline?: { name?: string | null; iata?: string | null } | null;
   departure?: {
@@ -300,7 +301,27 @@ export function buildNormalizedFlightRecord(
 
   const depDelay = typeof payload?.departure?.delay === 'number' ? payload.departure.delay : null;
   const arrDelay = typeof payload?.arrival?.delay === 'number' ? payload.arrival.delay : null;
-  const delayMinutes = depDelay !== null ? depDelay : arrDelay;
+  let delayMinutes: number | null =
+    depDelay !== null && arrDelay !== null
+      ? Math.max(depDelay, arrDelay)
+      : depDelay !== null
+        ? depDelay
+        : arrDelay;
+
+  // Fallback: when AviationStack leaves delay=null but provides estimated vs scheduled times,
+  // compute real delay in minutes rather than reporting null/0.
+  if (delayMinutes === null) {
+    const schedArrMs = parseIsoMs(payload?.arrival?.scheduled);
+    const estArrMs = parseIsoMs(payload?.arrival?.estimated ?? payload?.arrival?.actual);
+    const schedDepMs = parseIsoMs(payload?.departure?.scheduled);
+    const estDepMs = parseIsoMs(payload?.departure?.estimated ?? payload?.departure?.actual);
+    const computedArr = schedArrMs !== null && estArrMs !== null ? Math.round((estArrMs - schedArrMs) / 60_000) : null;
+    const computedDep = schedDepMs !== null && estDepMs !== null ? Math.round((estDepMs - schedDepMs) / 60_000) : null;
+    const bestComputed = Math.max(computedArr ?? 0, computedDep ?? 0);
+    if (bestComputed >= 5) {
+      delayMinutes = bestComputed;
+    }
+  }
 
   return {
     flightNumber,
@@ -371,6 +392,60 @@ export function detectMaterialFlightChange(
     delayIncreased,
     etaShifted,
   };
+}
+
+/**
+ * Select the exact flight leg matching the traveler's scheduled departure date
+ * and route from an AviationStack multi-result response (`limit=10`).
+ * Prevents daily recurring flight numbers from matching yesterday's landed leg
+ * or a different segment.
+ */
+export function selectBestFlightForTrip(
+  candidates: ProviderFlightPayload[],
+  tripDepartureIso?: string | null,
+  expectedDepIata?: string | null,
+  expectedArrIata?: string | null,
+): ProviderFlightPayload | null {
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+
+  const targetDepMs = parseIsoMs(tripDepartureIso);
+  const depIata = expectedDepIata?.trim().toUpperCase() || null;
+  const arrIata = expectedArrIata?.trim().toUpperCase() || null;
+
+  let best: ProviderFlightPayload | null = null;
+  let bestScore = -Infinity;
+
+  for (const c of candidates) {
+    let score = 0;
+
+    // Route match bonus / mismatch penalty
+    const cDep = c?.departure?.iata?.trim().toUpperCase() || null;
+    const cArr = c?.arrival?.iata?.trim().toUpperCase() || null;
+    if (depIata && cDep) score += cDep === depIata ? 40 : -30;
+    if (arrIata && cArr) score += cArr === arrIata ? 40 : -30;
+
+    // Date proximity scoring (critical for daily flights)
+    const candDepMs = parseIsoMs(c?.departure?.scheduled) ?? (c?.flight_date ? parseIsoMs(`${c.flight_date}T12:00:00Z`) : null);
+    if (targetDepMs !== null && candDepMs !== null) {
+      const diffHours = Math.abs(candDepMs - targetDepMs) / 3_600_000;
+      if (diffHours > 36) {
+        // Wrong day's flight — skip so we never mark tomorrow's flight as "landed"
+        continue;
+      }
+      score += Math.max(0, 100 - diffHours * 3);
+    }
+
+    // Prefer records with live telemetry or gate/terminal info when tied
+    if (c?.departure?.gate || c?.departure?.terminal) score += 5;
+    if (c?.live?.updated) score += 5;
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = c;
+    }
+  }
+
+  return best;
 }
 
 /**

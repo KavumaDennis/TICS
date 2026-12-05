@@ -208,11 +208,7 @@ export const DiscoveryRankingService = {
       // Diversity score (calculated later in ranking)
       const diversityScore = 0.5;
 
-      // Normalize weights to sum to 1
-      const totalWeight = WEIGHTS.PERSONAL_MATCH + WEIGHTS.DISTANCE + WEIGHTS.RATING +
-        WEIGHTS.POPULARITY + WEIGHTS.SEASON + WEIGHTS.WEATHER +
-        WEIGHTS.TRIP_COMPATIBILITY + WEIGHTS.NOVELTY + WEIGHTS.TOTAL;
-
+      // Weighted composite score (weights sum to 1.0)
       const finalScore = Math.round((
         personalMatch * WEIGHTS.PERSONAL_MATCH +
         distanceScore * WEIGHTS.DISTANCE +
@@ -258,6 +254,7 @@ export const DiscoveryRankingService = {
         tripTypeSuitability: this.determineTripTypeSuitability(candidate),
         noveltyScore: Math.round(noveltyScore * 100),
         diversityScore: Math.round(diversityScore * 100),
+        verifiedOperatorCount: candidate.verifiedOperatorCount,
       };
     });
 

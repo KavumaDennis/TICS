@@ -20,7 +20,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -33,6 +32,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import PersistentTabBar from '@/src/components/PersistentTabBar';
 import ProgressTracker from '@/src/components/ProgressTracker';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { KeyboardSafeView } from '@/src/components/ui/KeyboardSafeView';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
 import { SearchService } from '@/src/modules/explore/services/SearchService';
 import type { SearchResult } from '@/src/modules/explore/types';
 import { getDestinationByName } from '@/src/services/DestinationsService';
@@ -210,9 +211,10 @@ export default function TripDescriptionScreen() {
     setStoreTripId(tripIdParam ?? null);
   }, [tripIdParam, setStoreTripId]);
 
-  /* Marketplace entry: an operator chosen from the directory skips matching. */
+  /* Marketplace entry: an operator chosen from the directory skips matching;
+   * a fresh entry without operatorIdParam clears any stale previous selection. */
   useEffect(() => {
-    if (operatorIdParam) setSelectedOperator(operatorIdParam);
+    setSelectedOperator(operatorIdParam ?? null);
   }, [operatorIdParam, setSelectedOperator]);
 
   /* Entry from "Last Mile" or a service category preselects that service. */
@@ -337,10 +339,11 @@ export default function TripDescriptionScreen() {
   const pickDestination = async (result: SearchResult) => {
     const base = {
       name: result.name,
-      country: result.country || undefined,
+      country: result.country || countryInput.trim() || undefined,
       destinationId: result.destinationId || undefined,
     };
     setDestination(base);
+    if (base.country) setCountryInput(base.country);
     setSearchText('');
     setSearchResults([]);
     // Enrich with countryCode + suggested currency (best effort, Firestore only).
@@ -435,7 +438,14 @@ export default function TripDescriptionScreen() {
   /* Submit → confirm (directory entry) or operator matching */
   const handleSubmit = () => {
     setSubmitted(true);
-    const found = validateTripDescription(draft);
+    let effectiveDraft = draft;
+    const trimmedCountry = countryInput.trim();
+    if (trimmedCountry && !draft.destination.country) {
+      const nextDestination = { ...draft.destination, country: trimmedCountry };
+      setDestination(nextDestination);
+      effectiveDraft = { ...draft, destination: nextDestination };
+    }
+    const found = validateTripDescription(effectiveDraft);
     setErrors(found);
     if (Object.keys(found).length) return;
     if (operatorIdParam) {
@@ -448,12 +458,11 @@ export default function TripDescriptionScreen() {
   const travelerCountLabel = draft.travelers === 1 ? '1 traveler' : draft.travelers + ' travelers';
 
   return (
-    <View className="flex-1 p-1" style={{ backgroundColor: '#0a0b1e' }}>
+    <View className="flex-1 p-1" style={{ backgroundColor: 'transparent' }}>
       <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.describe)} />
-      <KeyboardAvoidingView
+      <KeyboardSafeView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={insets.bottom}
+        iosVerticalOffset={insets.bottom}
       >
         <ScrollView
           style={{ flex: 1 }}
@@ -495,7 +504,7 @@ export default function TripDescriptionScreen() {
             {searching && <ActivityIndicator size={20} color="#3B82F6" style={{ marginTop: 8 }} />}
             {searchResults.length > 0 && (
               <View style={{ marginTop: 8 }}>
-                <SafeText style={{ color: 'rgba(226,232,240,0.6)', fontSize: 11, marginBottom: 6 }}>Select a destination:</SafeText>
+                <SafeText className='font-sharetech' style={{ color: 'rgba(226,232,240,0.6)', fontSize: 11, marginBottom: 6 }}>Select a destination:</SafeText>
                 {searchResults.map((r) => (
                   <Pressable
                     key={r.name}
@@ -503,7 +512,7 @@ export default function TripDescriptionScreen() {
                     style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.06)' }}
                   >
                     <Ionicons name="location" size={16} color="#64748b" />
-                    <SafeText style={{ color: '#F8FAFC', fontSize: 13 }}>{r.name}{r.country ? ', ' + r.country : ''}</SafeText>
+                    <SafeText className='font-sharetech' style={{ color: '#F8FAFC', fontSize: 13 }}>{r.name}{r.country ? ', ' + r.country : ''}</SafeText>
                   </Pressable>
                 ))}
               </View>
@@ -743,20 +752,17 @@ export default function TripDescriptionScreen() {
           </Card>
 
           {/* Submit */}
-          <Pressable
+          <InteractiveActionButton
+            label="Find Matching Operators"
             onPress={handleSubmit}
-            style={{
-              alignItems: 'center',
-              marginTop: 20,
-            }}
-            className='bg-tics-amber/30 border border-tics-amber/30 mb- rounded-full p-6'
-          >
-            <SafeText className='font-sharetech' style={{ color: '#FFF', fontSize: 16 }}>
-              Find Matching Operators
-            </SafeText>
-          </Pressable>
+            effect="pulse"
+            containerStyle={{ marginTop: 20 }}
+            className="bg-tics-amber/30 border border-tics-amber/30 rounded-full p-6"
+            textClassName="font-sharetech"
+            textStyle={{ color: '#FFF', fontSize: 16 }}
+          />
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardSafeView>
       <PersistentTabBar />
     </View>
   );

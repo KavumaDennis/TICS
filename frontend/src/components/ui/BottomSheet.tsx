@@ -15,7 +15,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -26,6 +25,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import { KeyboardSafeView } from '@/src/components/ui/KeyboardSafeView';
 import { Ionicons } from '@expo/vector-icons';
 import { BlurView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -42,7 +42,11 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { SafeText } from '@/src/components/responsive/SafeText';
-import { AnimatedCheckmark } from '@/src/components/ui/ConfirmButton';
+import AppBackgroundLayer from '@/src/components/AppBackgroundLayer';
+import {
+  InteractiveActionButton,
+  type ButtonEffect,
+} from '@/src/components/ui/InteractiveActionButton';
 import { haptics } from '@/src/motion/haptics';
 import { useStageFocus } from '@/src/motion/StageProvider';
 import {
@@ -66,9 +70,11 @@ export interface BottomSheetAction {
   loading?: boolean;
   disabled?: boolean;
   icon?: React.ReactNode;
-  /** Shows animated checkmark draw-in + spring pulse when true. */
+  /** Shows animated checkmark draw-in + spring pulse + burst when true. */
   confirmed?: boolean;
   confirmedLabel?: string;
+  /** Choreographed button effect ('celebrate' | 'spark' | 'pulse'). */
+  effect?: ButtonEffect;
 }
 
 export interface BottomSheetProps {
@@ -116,101 +122,50 @@ function ActionButton({ action }: { action: BottomSheetAction }) {
     disabled,
     confirmed = false,
     confirmedLabel = 'Done',
+    effect,
   } = action;
-  const reducedMotion = useReducedMotion();
-  const scale = useSharedValue(1);
-  const busy = !!loading;
-  const isDisabled = !!disabled || busy;
-
-  useEffect(() => {
-    if (!confirmed) return;
-    haptics.success();
-    if (reducedMotion) return;
-    scale.value = withSequence(
-      withSpring(1.06, SPRING_PULSE),
-      withSpring(1, SPRING_SNAPPY),
-    );
-  }, [confirmed, reducedMotion, scale]);
-
-  const animStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-  }));
 
   const base =
     'w-full flex-row items-center justify-center gap-2 rounded-full border px-5 py-4';
   const variants: Record<BottomSheetActionVariant, string> = {
-    primary: 'border-tics-amber/20 bg-tics-amber',
-    secondary: 'border-tics-amber/30 bg-white/[0.05]',
-    destructive: 'border-tics-red/20 bg-tics-red',
-    ghost: 'border-white/15 bg-transparent',
+    primary: 'border-tics-blue/60 bg-tics-amber/75',
+    secondary: 'border-tics-amber/35 bg-tics-amber/22',
+    destructive: 'border-tics-red/50 bg-tics-red/85',
+    ghost: 'border-white/15 bg-white/[0.04]',
   };
   const labels: Record<BottomSheetActionVariant, string> = {
-    primary: 'text-[#05210f]',
+    primary: 'text-white',
     secondary: 'text-tics-text',
-    destructive: 'text-black',
+    destructive: 'text-white',
     ghost: 'text-tics-muted',
   };
-  const spinner: Record<BottomSheetActionVariant, string> = {
-    primary: '#05210f',
-    secondary: '#F8FAFC',
-    destructive: '#000000',
-    ghost: '#94a3b8',
+  const dotColors: Record<BottomSheetActionVariant, string> = {
+    primary: '#FFFFFF',
+    secondary: '#93C5FD',
+    destructive: '#FFFFFF',
+    ghost: '#94A3B8',
   };
 
+  const resolvedEffect: ButtonEffect =
+    effect ?? (variant === 'primary' ? 'celebrate' : variant === 'secondary' ? 'spark' : 'pulse');
+
   return (
-    <Animated.View style={animStyle}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ disabled: isDisabled, busy }}
-        disabled={isDisabled}
-        onPress={() => {
-          if (variant === 'destructive') haptics.warning();
-          else haptics.light();
-          onPress();
-        }}
-        onPressIn={() => {
-          if (!reducedMotion && !isDisabled) {
-            scale.value = withTiming(0.97, { duration: DURATION.FAST });
-          }
-        }}
-        onPressOut={() => {
-          if (!reducedMotion && !isDisabled && !confirmed) {
-            scale.value = withSpring(1, SPRING_SNAPPY);
-          }
-        }}
-        style={[
-          { minHeight: 50 },
-          confirmed
-            ? { backgroundColor: 'rgba(34,197,94,0.22)', borderColor: 'rgba(34,197,94,0.5)' }
-            : null,
-        ]}
-        className={`${base} ${variants[variant]} ${isDisabled ? 'opacity-50' : ''}`}
-      >
-        {busy ? (
-          <ActivityIndicator size="small" color={spinner[variant]} />
-        ) : confirmed ? (
-          <>
-            <AnimatedCheckmark size={18} color="#22C55E" active />
-            <SafeText
-              style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E' }}
-              className="text-center text-[14px] font-semibold"
-            >
-              {confirmedLabel}
-            </SafeText>
-          </>
-        ) : (
-          <>
-            {action.icon}
-            <SafeText
-              style={{ fontFamily: 'ShareTech_400Regular' }}
-              className={`text-center text-[14px] font-semibold ${labels[variant]}`}
-            >
-              {label}
-            </SafeText>
-          </>
-        )}
-      </Pressable>
-    </Animated.View>
+    <InteractiveActionButton
+      label={label}
+      confirmedLabel={confirmedLabel}
+      confirmed={confirmed}
+      loading={!!loading}
+      disabled={!!disabled}
+      onPress={onPress}
+      icon={action.icon}
+      effect={resolvedEffect}
+      hapticStyle={variant === 'destructive' ? 'warning' : 'light'}
+      preserveSurfaceOnConfirm={false}
+      style={{ minHeight: 50 }}
+      className={`${base} ${variants[variant]}`}
+      textClassName={`text-center text-[14px] font-semibold ${labels[variant]}`}
+      dotColor={dotColors[variant]}
+    />
   );
 }
 
@@ -242,6 +197,7 @@ export default function BottomSheet({
   const reducedMotion = useReducedMotion();
 
   const [rendered, setRendered] = useState(visible);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const translateY = useSharedValue(windowHeight);
   const backdropOpacity = useSharedValue(0);
   const closingRef = useRef(false);
@@ -367,23 +323,29 @@ export default function BottomSheet({
             />
           </Animated.View>
 
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          <KeyboardSafeView
+            enabled={rendered}
             style={{ justifyContent: 'flex-end' }}
             pointerEvents="box-none"
+            onKeyboardShow={(h) => setKeyboardHeight(h)}
+            onKeyboardHide={() => setKeyboardHeight(0)}
           >
             <Animated.View
               style={[
                 {
-                  maxHeight: windowHeight * maxHeightRatio,
+                  maxHeight:
+                    keyboardHeight > 0
+                      ? Math.max(260, Math.min(windowHeight * maxHeightRatio, windowHeight - keyboardHeight - insets.top - 12))
+                      : windowHeight * maxHeightRatio,
                   borderTopLeftRadius: 24,
                   borderTopRightRadius: 24,
                 },
                 sheetAnimatedStyle,
                 sheetStyle,
               ]}
-              className="overflow-hidden bg-[#0d1028]"
+              className="overflow-hidden bg-[#0a0b1e]"
             >
+              <AppBackgroundLayer overlayOpacity={0.9} />
               {/* Draggable handle + header area */}
               <GestureDetector gesture={panGesture}>
                 <View>
@@ -506,7 +468,7 @@ export default function BottomSheet({
                 </View>
               )}
             </Animated.View>
-          </KeyboardAvoidingView>
+          </KeyboardSafeView>
         </View>
       </GestureHandlerRootView>
     </Modal>

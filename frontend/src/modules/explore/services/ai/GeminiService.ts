@@ -27,6 +27,40 @@ interface GeminiResponse {
   followUpSuggestions: string[];
 }
 
+const AI_DISCOVERY_RESPONSE_SCHEMA: Record<string, unknown> = {
+  type: 'OBJECT',
+  properties: {
+    recommendations: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          destinationName: { type: 'STRING' },
+          country: { type: 'STRING' },
+          explanation: { type: 'STRING' },
+          confidence: { type: 'NUMBER' },
+          estimatedBudget: {
+            type: 'OBJECT',
+            properties: {
+              min: { type: 'NUMBER' },
+              max: { type: 'NUMBER' },
+              currency: { type: 'STRING' },
+            },
+          },
+          recommendedDuration: { type: 'STRING' },
+          bestTimeToVisit: { type: 'STRING' },
+          travelStyle: { type: 'STRING' },
+          matchReasons: { type: 'ARRAY', items: { type: 'STRING' } },
+          travelTips: { type: 'ARRAY', items: { type: 'STRING' } },
+        },
+        required: ['destinationName', 'explanation', 'confidence'],
+      },
+    },
+    followUpSuggestions: { type: 'ARRAY', items: { type: 'STRING' } },
+  },
+  required: ['recommendations', 'followUpSuggestions'],
+};
+
 /* ── GeminiService ──────────────────────────────────────────────────────────── */
 
 export const GeminiService = {
@@ -35,25 +69,28 @@ export const GeminiService = {
    * Never uses client-bundled Gemini API keys or deprecated `gemini-pro`, and
    * never pollutes conversational `assistantChat` history.
    */
-  async callGemini(prompt: string): Promise<GeminiResponse> {
+  async callGemini(prompt: string, systemPrompt?: string): Promise<GeminiResponse> {
     const startTime = Date.now();
-    const response = await this.callFirebaseFunction(prompt);
+    const response = await this.callFirebaseFunction(prompt, systemPrompt);
     console.log('[GeminiService] exploreDiscoverAI responded in', Date.now() - startTime, 'ms');
     return response;
   },
 
   /**
-   * Call Gemini via stateless Firebase callable function (`exploreDiscoverAI`).
+   * Call Gemini via stateless Firebase callable function (`exploreDiscoverAI`)
+   * with strict Gemini `responseSchema` structured output.
    */
-  async callFirebaseFunction(prompt: string): Promise<GeminiResponse> {
+  async callFirebaseFunction(prompt: string, systemPrompt?: string): Promise<GeminiResponse> {
     const { exploreDiscoverAI } = await import('@/src/firebase/callables');
 
     const result = await exploreDiscoverAI({
       systemPrompt:
+        systemPrompt ||
         'You are TICS travel discovery AI. Return ONLY valid JSON matching the requested schema. No markdown, no code fences, no commentary outside JSON.',
       userPrompt: prompt,
       maxOutputTokens: 1600,
       temperature: 0.4,
+      responseSchema: AI_DISCOVERY_RESPONSE_SCHEMA,
     });
 
     if (!result?.text) {
@@ -113,10 +150,19 @@ export const GeminiService = {
     const recommendations: AIRecommendation[] = [];
 
     for (const rec of response.recommendations || []) {
-      // Find matching destination from Firestore data
-      const matchingDest = destinations.find(
-        (d) => d.name.toLowerCase() === rec.destinationName.toLowerCase()
-      );
+      const rawName = String(rec.destinationName ?? '').trim().toLowerCase();
+      if (!rawName) continue;
+      // Strip optional ", Country" suffix if Gemini includes it in destinationName
+      const baseName = rawName.split(',')[0].trim();
+
+      // Find matching destination from Firestore data (exact -> base name -> normalized contains)
+      const matchingDest =
+        destinations.find((d) => d.name.toLowerCase() === rawName) ||
+        destinations.find((d) => d.name.toLowerCase() === baseName) ||
+        destinations.find((d) => {
+          const dn = d.name.toLowerCase();
+          return (dn.length >= 4 && baseName.includes(dn)) || (baseName.length >= 4 && dn.includes(baseName));
+        });
 
       if (!matchingDest) {
         console.warn(`[GeminiService] Destination not found in dataset: ${rec.destinationName}`);
@@ -136,6 +182,8 @@ export const GeminiService = {
         bestTimeToVisit: rec.bestTimeToVisit || 'Year-round',
         travelStyle: rec.travelStyle || 'General',
         matchReasons: rec.matchReasons || [],
+        verifiedOperatorCount: matchingDest.verifiedOperatorCount,
+        candidateType: matchingDest.candidateType,
       });
     }
 

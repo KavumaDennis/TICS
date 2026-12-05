@@ -269,7 +269,7 @@ export function NearMeScreen({
 
   if (gpsStatus === 'denied' || gpsStatus === 'blocked') {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Near Me" subtitle="Location permission needed" onBack={onBack} />
         <StateView
           icon="location-outline"
@@ -291,7 +291,7 @@ export function NearMeScreen({
 
   if (loading && places.length === 0) {
     return (
-      <View className="flex-1 bg-[#0a0b1e]">
+      <View className="flex-1">
         <ScreenHeader title="Near Me" subtitle="Detecting nearby places..." onBack={onBack} />
         <ExploreScreenSkeleton />
       </View>
@@ -301,7 +301,7 @@ export function NearMeScreen({
   /* ── Main Screen ──────────────────────────────────────────────────────────── */
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       {/* Spatial Card-to-Detail Expansion Overlay (Principle 2 + 6) */}
       <ExpandableOverlay
         visible={Boolean(selectedPlace)}
@@ -475,7 +475,7 @@ export function NearMeScreen({
 
           {/* ── Map View ──────────────────────────────────────────────────── */}
           {viewMode === 'map' && (
-            <View className="flex-1 items-center justify-center bg-[#0a0b1e]">
+            <View className="flex-1 items-center justify-center">
               <View className="items-center px-8">
                 <Ionicons name="map-outline" size={64} color="#555" />
                 <SafeText className="text-gray-400 text-lg font-semibold mt-4 font-sharetech">Map View</SafeText>

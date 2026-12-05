@@ -61,7 +61,13 @@ export default function OperatorDiscoveryScreen() {
     country?: string;
   }>();
   const setSelectedOperator = useTripRequestStore((s) => s.setSelectedOperator);
-  const activeTrip = useTripStore((s) => s.trips[0]);
+  const activeTrip = useTripStore((s) => {
+    const activeStatuses = new Set(['active', 'airborne', 'boarding', 'arriving', 'upcoming', 'delayed']);
+    return (
+      s.trips.find((t) => activeStatuses.has(String(t.status || '').toLowerCase())) ??
+      undefined
+    );
+  });
   const user = useAuthStore((s) => s.user);
 
   const initialService: TripServiceKey | 'all' =
@@ -169,7 +175,7 @@ export default function OperatorDiscoveryScreen() {
   const retry = () => setRetryTick((t) => t + 1);
 
   return (
-    <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+    <View className='p-1' style={{ flex: 1, backgroundColor: 'transparent' }}>
       <View className='p-2 mb-3 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full'>
         <Pressable
           onPress={() => router.back()}

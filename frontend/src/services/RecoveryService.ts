@@ -88,6 +88,7 @@ export interface MonitoringContext {
 export type DisruptionType =
   | 'flight_delayed'
   | 'flight_cancelled'
+  | 'flight_diverted'
   | 'weather_severe'
   | 'late_arrival'
   | 'missed_pickup'
@@ -178,8 +179,10 @@ function maxSeverity(
  * `disruptionFromAlert` and is merged by `collectDisruptions`.
  */
 export function detectDisruption(ctx: MonitoringContext): DisruptionEvent {
+  const flightStatus = String(ctx.flight?.status || '').toLowerCase();
+
   // Rule 1: Flight cancelled (checked before delay — a cancelled flight wins)
-  if (ctx.flight && (ctx.flight.status === 'canceled' || ctx.flight.status === 'cancelled')) {
+  if (ctx.flight && (flightStatus === 'canceled' || flightStatus === 'cancelled')) {
     return {
       type: 'flight_cancelled',
       severity: 'critical',
@@ -191,17 +194,70 @@ export function detectDisruption(ctx: MonitoringContext): DisruptionEvent {
     };
   }
 
-  // Rule 2: Flight delayed > 30 minutes
-  if (ctx.flight && ctx.flight.delayMinutes != null && ctx.flight.delayMinutes > 30) {
+  // Rule 1b: Flight diverted (matches backend pickupDisruptionCoordinator)
+  if (ctx.flight && flightStatus === 'diverted') {
+    return {
+      type: 'flight_diverted',
+      severity: 'critical',
+      title: 'Flight Diverted',
+      message: 'Your flight has been diverted to an alternate airport. Pause airport pickup and confirm your new arrival airport.',
+      detectedAt: new Date().toISOString(),
+      basis: 'verified',
+      details: {
+        status: ctx.flight.status,
+        delayMinutes: ctx.flight.delayMinutes,
+        arrivalAirport: ctx.flight.arrivalAirport,
+        gate: ctx.flight.gate,
+        terminal: ctx.flight.terminal,
+      },
+    };
+  }
+
+  // Rule 2: Flight delayed >= 30 minutes (thresholds aligned with backend pickupDisruptionCoordinator)
+  if (ctx.flight && ctx.flight.delayMinutes != null && ctx.flight.delayMinutes >= 30) {
     return {
       type: 'flight_delayed',
-      severity: ctx.flight.delayMinutes > 90 ? 'critical' : ctx.flight.delayMinutes > 60 ? 'warning' : 'info',
+      severity:
+        ctx.flight.delayMinutes >= 120
+          ? 'critical'
+          : ctx.flight.delayMinutes >= 60
+            ? 'warning'
+            : 'info',
       title: 'Flight Delayed',
       message: `Your flight has been delayed by ${ctx.flight.delayMinutes} minutes.`,
       detectedAt: new Date().toISOString(),
       basis: 'verified',
       details: { delayMinutes: ctx.flight.delayMinutes, gate: ctx.flight.gate, terminal: ctx.flight.terminal },
     };
+  }
+
+  // Rule 2b: Missed pickup (from last-mile status or overdue pickup time)
+  const lmStatus = String(ctx.lastMileStatus || '').toLowerCase();
+  if (lmStatus === 'missed' || lmStatus === 'no_show' || lmStatus === 'driver_cancelled') {
+    return {
+      type: 'missed_pickup',
+      severity: 'critical',
+      title: 'Missed Pickup',
+      message: 'Your scheduled airport pickup could not be completed. Request immediate operator assistance.',
+      detectedAt: new Date().toISOString(),
+      basis: 'verified',
+      details: { lastMileStatus: ctx.lastMileStatus, pickupTime: ctx.pickupTime },
+    };
+  }
+  if (ctx.pickupTime && (lmStatus === 'scheduled' || lmStatus === 'pending')) {
+    const pickupMs = Date.parse(ctx.pickupTime);
+    if (Number.isFinite(pickupMs) && Date.now() - pickupMs > 30 * 60_000) {
+      const overdueMin = Math.round((Date.now() - pickupMs) / 60_000);
+      return {
+        type: 'missed_pickup',
+        severity: 'critical',
+        title: 'Pickup Overdue',
+        message: `Your scheduled pickup is ${overdueMin} minutes overdue. Contact your operator to arrange a replacement driver.`,
+        detectedAt: new Date().toISOString(),
+        basis: 'estimate',
+        details: { lastMileStatus: ctx.lastMileStatus, pickupTime: ctx.pickupTime, overdueMinutes: overdueMin },
+      };
+    }
   }
 
   // Rule 3: Severe weather at destination
@@ -291,6 +347,17 @@ export function disruptionFromAlert(alert: RecoveryAlertSignal): DisruptionEvent
           details: { alertSource: alert.source ?? 'system' },
         };
       }
+      if (/divert/i.test(text)) {
+        return {
+          type: 'flight_diverted',
+          severity: 'critical',
+          title: alert.title || 'Flight Diverted',
+          message: alert.message || 'Your flight has been diverted to an alternate airport.',
+          detectedAt: new Date().toISOString(),
+          basis,
+          details: { alertSource: alert.source ?? 'system' },
+        };
+      }
       const delayMatch = text.match(/(\d+)\s*(min|minute)/i);
       return {
         type: 'flight_delayed',
@@ -316,6 +383,17 @@ export function disruptionFromAlert(alert: RecoveryAlertSignal): DisruptionEvent
         details: { alertSource: alert.source ?? 'system' },
       };
     case 'transport':
+      if (/missed\s*pickup|no[- ]?show|driver\s*cancel/i.test(text)) {
+        return {
+          type: 'missed_pickup',
+          severity: 'critical',
+          title: alert.title || 'Missed Pickup',
+          message: alert.message || 'Your scheduled pickup could not be completed.',
+          detectedAt: new Date().toISOString(),
+          basis,
+          details: { alertSource: alert.source ?? 'system' },
+        };
+      }
       return {
         type: 'traffic_delay',
         severity,
@@ -468,6 +546,46 @@ const RECOVERY_RULES: RecoveryRule[] = [
         basis: 'estimate',
         estimatedMinutes: 10,
         estimatedCost: 'Change fee per hotel policy — confirm before paying',
+        feasibility: 'medium',
+      },
+    ],
+  },
+  {
+    event: 'flight_diverted',
+    severity: 'critical',
+    title: 'Flight Diverted',
+    message: 'Your flight has been diverted to an alternate airport.',
+    summary: 'Pause airport pickup immediately and coordinate arrival transfer once your revised airport is confirmed.',
+    newETA: () => null,
+    actions: [
+      {
+        label: 'Confirm revised arrival airport',
+        description: 'Verify with airline crew or support where the aircraft is landing and whether onward transport is provided',
+        target: 'traveler',
+        icon: 'airplane-outline',
+        basis: 'verified',
+        estimatedMinutes: 15,
+        estimatedCost: 'Covered by airline under diversion policy',
+        feasibility: 'high',
+      },
+      {
+        label: 'Pause airport pickup',
+        description: 'Notify your operator to hold driver dispatch until the new arrival airport and time are confirmed',
+        target: 'operator',
+        icon: 'business-outline',
+        basis: 'verified',
+        estimatedMinutes: 5,
+        estimatedCost: 'No extra cost — dispatch hold',
+        feasibility: 'high',
+      },
+      {
+        label: 'Update hotel check-in',
+        description: 'Inform your accommodation about the diversion and delayed arrival window',
+        target: 'hotel',
+        icon: 'bed-outline',
+        basis: 'estimate',
+        estimatedMinutes: 10,
+        estimatedCost: 'Confirm late check-in policy with hotel',
         feasibility: 'medium',
       },
     ],
@@ -667,8 +785,8 @@ export function generateRecoveryPlan(disruption: DisruptionEvent, ctx: Monitorin
     tripId: ctx.tripId,
     disruption: {
       ...disruption,
-      title: rule.title,
-      message: rule.message,
+      title: disruption.title || rule.title,
+      message: disruption.message || rule.message,
       severity: maxSeverity(rule.severity, disruption.severity),
     },
     actions,
@@ -773,9 +891,13 @@ const ACTIVE_TRIP_STATUSES = new Set(['upcoming', 'boarding', 'active', 'airborn
 export function analyzeTripRecovery(input: RecoveryAnalysisInput): RecoveryPlan | null {
   const { trip } = input;
   if (!trip || trip.status === 'completed') return null;
-  const isAirlineCancelled = trip.status === 'canceled' && input.flight?.status === 'canceled';
-  if (trip.status === 'canceled' && !isAirlineCancelled) return null;
-  if (!isAirlineCancelled && !ACTIVE_TRIP_STATUSES.has(trip.status ?? '')) return null;
+  const tripStatus = String(trip.status ?? '').toLowerCase();
+  const flightStatus = String(input.flight?.status ?? '').toLowerCase();
+  const isTripCancelled = tripStatus === 'canceled' || tripStatus === 'cancelled';
+  const isFlightCancelled = flightStatus === 'canceled' || flightStatus === 'cancelled';
+  const isAirlineCancelled = isTripCancelled && isFlightCancelled;
+  if (isTripCancelled && !isAirlineCancelled) return null;
+  if (!isAirlineCancelled && !ACTIVE_TRIP_STATUSES.has(tripStatus)) return null;
 
   const now = Date.now();
   const plannedETA =

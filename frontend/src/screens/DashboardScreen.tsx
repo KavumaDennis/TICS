@@ -34,8 +34,12 @@ import { useTripType } from '@/src/hooks/useTripType';
 import { getTripStatus } from '@/src/utils/tripStatus';
 import DestinationInsights from '@/src/components/DestinationInsights';
 import UgandaWildlifeHeroCarousel from '@/src/components/UgandaWildlifeHeroCarousel';
+import { isProActive } from '@/src/utils/proStatus';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { MaskReveal } from '@/src/components/ui/MaskReveal';
+import { computeJourneyMode } from '@/src/utils/journeyMode';
+import JourneyModeStrip from '@/src/components/JourneyModeStrip';
+import TravelWrappedBanner from '@/src/components/wrapped/TravelWrappedBanner';
 
 const CONTENT_PADDING = 16; // px-2 on both sides
 
@@ -138,7 +142,7 @@ const CarouselItem = memo(function CarouselItem({ t, alertsByTripId, recsByTripI
                     <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 9 }}>
                       {depIn.startsWith('Departed') ? 'In progress' : 'Not yet started'}
                     </SafeText>
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 9 }}>
+                    <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 9 }}>
                       {tripProgress}%
                     </SafeText>
                   </View>
@@ -150,7 +154,7 @@ const CarouselItem = memo(function CarouselItem({ t, alertsByTripId, recsByTripI
                       borderRadius: 2,
                     }} />
                   </View>
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 9, marginTop: 4 }}>
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 9, marginTop: 4 }}>
                     {t.departureTime && t.arrivalTime
                       ? `${new Date(t.departureTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} → ${new Date(t.arrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
                       : ''}
@@ -343,6 +347,21 @@ export default function DashboardScreen() {
     return { label: 'On Track', color: '#3B82F6', bg: 'rgba(59,130,246,0.15)' };
   }, [trip, isCompletedOrCancelled, flight]);
 
+  const activeAssignment = useRideTrackingStore((s) => s.assignment);
+  const journeyModeState = useMemo(
+    () =>
+      computeJourneyMode({
+        activeTrip: trip,
+        latestTrip,
+        flightStatus: flight?.status ?? null,
+        delayMinutes: (flight as any)?.delayMinutes ?? null,
+        assignmentStatus: activeAssignment?.status ?? null,
+        hasOperator: !!activeOperator,
+        hasHotel: Array.isArray((trip as any)?.hotels) && (trip as any).hotels.length > 0,
+      }),
+    [trip, latestTrip, flight, activeAssignment, activeOperator],
+  );
+
   // Quick Actions — replaces the old "Why Users Love TICS" section
   // Uses latestTrip (not displayTrip) so they reference the latest completed trip when no active trip
   const quickActions = useMemo(() => {
@@ -426,11 +445,71 @@ export default function DashboardScreen() {
         },
         disabled: !uid,
       },
+      {
+        key: 'tics-pro',
+        icon: 'crown-outline' as const,
+        iconFamily: 'MaterialCommunityIcons' as const,
+        label: 'TICS Pro Hub',
+        subtitle: isProActive(userDoc) ? 'All Pro perks unlocked' : '0% fees & priority recovery',
+        color: '#3B82F6',
+        bgColor: 'rgba(59,130,246,0.15)',
+        onPress: () => router.push('/premium/benefits' as any),
+        disabled: !uid,
+      },
+      {
+        key: 'escrow-wallet',
+        icon: 'shield-lock-outline' as const,
+        iconFamily: 'MaterialCommunityIcons' as const,
+        label: 'Escrow Wallet & Receipts',
+        subtitle: 'Payment rails & booking receipts',
+        color: '#22C55E',
+        bgColor: 'rgba(34,197,94,0.15)',
+        onPress: () => router.push('/account/payment' as any),
+        disabled: !uid,
+      },
+      {
+        key: 'travel-passport',
+        icon: 'passport' as const,
+        iconFamily: 'MaterialCommunityIcons' as const,
+        label: 'Travel Passport & XP',
+        subtitle: 'Country stamps & unlocked perks',
+        color: '#8B5CF6',
+        bgColor: 'rgba(139,92,246,0.15)',
+        onPress: () => router.push('/(tabs)/profile' as any),
+        disabled: !uid,
+      },
+      {
+        key: 'operator-chat',
+        icon: 'chat-processing-outline' as const,
+        iconFamily: 'MaterialCommunityIcons' as const,
+        label: 'Operator Chat',
+        subtitle: activeOperator ? `Message ${activeOperator.operatorName}` : 'Direct trip & booking chat',
+        color: '#06B6D4',
+        bgColor: 'rgba(6,182,212,0.15)',
+        onPress: () => {
+          if (refTrip) {
+            const convId = `recovery_${refTrip.id}`;
+            router.push({
+              pathname: `/chat/${convId}` as any,
+              params: {
+                entityType: 'recovery',
+                entityId: refTrip.id,
+                tripId: refTrip.id,
+                operatorId: activeOperator?.operatorId || '',
+                title: activeOperator?.operatorName || `${refTrip.title} Desk`,
+              },
+            } as any);
+          } else {
+            router.push('/operator/trip-requests' as any);
+          }
+        },
+        disabled: !uid,
+      },
     ];
 
     return (
       <>
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-lg font-sharetech ml-1">
+        <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-lg font-sharetech ml-1">
           Quick Actions
         </SafeText>
         <View className="flex-col flex-wrap gap-3 justify-between mt-3">
@@ -445,10 +524,8 @@ export default function DashboardScreen() {
                 className="active:opacity-90 flex-1"
               >
                 <View
-                  className={`p-3 rounded-full flex-row items-center gap-3 bg-tics-amber/35 border border-tics-amber/20 ${action.disabled ? 'opacity-50' : ''}`}
+                  className={`p-3 rounded-full flex-row items-center gap-3 bg-tics-amber/35 border border-tics-amber/20 ${action.disabled ? 'opacity-60' : ''}`}
                   style={{
-                    borderWidth: 1,
-                    borderColor: action.bgColor.replace('0.15', '0.1'),
                   }}
                 >
                   <View
@@ -536,6 +613,12 @@ export default function DashboardScreen() {
       </UgandaWildlifeHeroCarousel>
 
       <ScrollView className="px-1 mt-3" showsVerticalScrollIndicator={false}>
+        {uid ? <JourneyModeStrip modeState={journeyModeState} /> : null}
+        {uid ? (
+          <View className="mb-3">
+            <TravelWrappedBanner tripsCount={trips.length} />
+          </View>
+        ) : null}
         {!uid ? (
           <Card accent="blue" className="py-6">
             <SafeText style={{
@@ -554,7 +637,7 @@ export default function DashboardScreen() {
               </Pressable>
               <Pressable
                 onPress={() => router.push('/auth/register')}
-                className="flex-1 rounded-full border border-tics-amber/50 bg-white/[0.06] p-6"
+                className="flex-1 rounded-full border border-tics-amber/60 bg-white/[0.06] p-6"
               >
                 <SafeText style={{
                   fontFamily: 'ShareTech_400Regular',
@@ -620,9 +703,9 @@ export default function DashboardScreen() {
                       width: idx === selectedTripIndex ? 24 : 8,
                       height: 8,
                       borderWidth: idx === selectedTripIndex ? 0 : 1,
-                      borderColor: idx === selectedTripIndex ? "" : "rgb(150,199,179,0.5)",
+                      borderColor: idx === selectedTripIndex ? 'transparent' : 'rgba(59,130,246,0.35)',
                       borderRadius: 4,
-                      backgroundColor: idx === selectedTripIndex ? 'rgba(150,199,179,0.55)' : 'rgba(148,163,184,0.3)',
+                      backgroundColor: idx === selectedTripIndex ? '#3B82F6' : 'rgba(148,163,184,0.28)',
                     }}
                   />
                 ))}
@@ -700,7 +783,7 @@ export default function DashboardScreen() {
                         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 9 }}>
                           {depIn.startsWith('Departed') ? 'In progress' : 'Not yet started'}
                         </SafeText>
-                        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 9 }}>
+                        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 9 }}>
                           {tripProgress}%
                         </SafeText>
                       </View>
@@ -713,7 +796,7 @@ export default function DashboardScreen() {
                             backgroundColor: tripProgress > 0 ? '#22C55E' : '#3B82F6',
                           }} />
                       </View>
-                      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#64748b', fontSize: 9, marginTop: 4 }}>
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 9, marginTop: 4 }}>
                         {trip.departureTime && trip.arrivalTime
                           ? `${new Date(trip.departureTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} → ${new Date(trip.arrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
                           : ''}
@@ -734,49 +817,14 @@ export default function DashboardScreen() {
             </Card>
           </Pressable>
         ) : (
-          <Card accent="purple" className="py-6">
-            <SafeText
-              style={{
-                fontFamily: 'ShareTech_400Regular',
-              }}
-              className="text-tics-amber ml-1 text-[22px]">Add your trip</SafeText>
-            <Text
-              style={{
-                fontFamily: 'ShareTech_400Regular',
-                fontSize: 13,
-              }}
-              className="mt-2 ml-1 text-tics-muted text-[12px] leading-5">
-              Sync from email, import a booking, or enter manually to unlock monitoring.
-            </Text>
-            <Pressable
-              onPress={() => router.push('/trip/add' as any)} className="mt-5 rounded-full p-6 bg-tics-amber/35 border border-tics-amber/20">
-              <SafeText
-                style={{
-                  fontFamily: 'ShareTech_400Regular',
-                }}
-                className="text-center text-[13px] text-white">Add Trip</SafeText>
-            </Pressable>
-          </Card>
+          <>
+          </>
+        
         )}
 
         {trip ? (
           <Card accent="none" className="mt-5">
             <View className="flex-row flex-wrap justify-between gap-3">
-              {/* Trip Status card — always visible */}
-
-              {/* <Pressable
-                style={{ width: '48%' }}
-                onPress={() => router.push(({ pathname: `/trips/${trip.id}` } as any))}
-                className="active:opacity-90">
-                <View className="flex-row items-center rounded-3xl bg-tics-amber/25 border border-tics-amber/10 px-3 py-3">
-                  <View className="flex-1">
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular', fontWeight: '500' }} className="text-tics-text self-start text-[13px]">Trip Status</SafeText>
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular', backgroundColor: statusInfo.bgColor, borderWidth: 1, borderColor: statusInfo.bgColor, color: statusInfo.color }} className="mt-3 self-start py-1 px-2 rounded-full text-[12px]" numberOfLines={1}>
-                      {dashboardStatusLabel}
-                    </SafeText>
-                  </View>
-                </View>
-              </Pressable> */}
 
               {[
                 {
@@ -800,7 +848,7 @@ export default function DashboardScreen() {
                 },
                 {
                   key: 'recs',
-                  icon: 'sparkles' as const,
+                  icon: 'bulb' as const,
                   label: 'Intelligence',
                   status: isCompletedOrCancelled
                     ? 'Archived'

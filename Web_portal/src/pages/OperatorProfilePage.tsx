@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { getFirebaseFirestore } from '../lib/firebase';
+import { isSafeHttpUrl } from '../lib/safeUrl';
 import { useAuthStore } from '../store/authStore';
 import {
   CheckCircle,
@@ -51,9 +52,10 @@ export default function OperatorProfilePage() {
     lodgeName: '',
   });
   const [newCountry, setNewCountry] = useState('');
+  const [hydratedUid, setHydratedUid] = useState<string | null>(null);
 
   useEffect(() => {
-    if (operator) {
+    if (operator && operator.uid !== hydratedUid) {
       const mergedCountries = normalizeCountryList(
         operator.country || '',
         Array.isArray(operator.operatingCountries) ? operator.operatingCountries : [],
@@ -79,8 +81,9 @@ export default function OperatorProfilePage() {
         ),
         lodgeName: operator.lodgeName || '',
       });
+      setHydratedUid(operator.uid ?? '__loaded__');
     }
-  }, [operator]);
+  }, [operator, hydratedUid]);
 
   const toggleService = (key: string) => {
     setForm((prev) => ({
@@ -147,10 +150,17 @@ export default function OperatorProfilePage() {
         }
       }
 
+      const trimmedLogo = (form.logoUrl || '').trim();
+      if (trimmedLogo && (!isSafeHttpUrl(trimmedLogo) || !trimmedLogo.toLowerCase().startsWith('https://'))) {
+        setError('Logo URL must be a valid https:// URL');
+        setSaving(false);
+        return;
+      }
+
       const updateData: any = {
         name: form.name,
         lodgeName: form.companyName,
-        logoUrl: form.logoUrl,
+        logoUrl: trimmedLogo,
         description: form.description,
         location: form.location,
         country: form.country || mergedCountries[0] || '',
@@ -184,7 +194,7 @@ export default function OperatorProfilePage() {
             name: form.name,
             email: form.email,
             phone: form.contactPhone,
-            logoUrl: form.logoUrl,
+            logoUrl: trimmedLogo,
             description: form.description,
             location: form.location,
             country: form.country || mergedCountries[0] || '',
@@ -257,14 +267,14 @@ export default function OperatorProfilePage() {
       />
 
       {error && (
-        <div className="flex items-center gap-2 rounded-2xl border border-danger-500/25 bg-danger-500/10 p-4 text-danger-400" role="alert">
+        <div className="flex items-center gap-2 border border-danger-500/25 bg-danger-500/10 p-4 text-danger-400" role="alert">
           <AlertCircle className="h-5 w-5 shrink-0" />
           <span className="text-sm">{error}</span>
         </div>
       )}
 
       {saved && (
-        <div className="flex items-center gap-2 rounded-2xl border border-success-500/25 bg-success-500/10 p-4 text-success-400" role="status">
+        <div className="flex items-center gap-2 border border-success-500/25 bg-success-500/10 p-4 text-success-400" role="status">
           <CheckCircle className="h-5 w-5 shrink-0" />
           <span className="text-sm">Profile updated successfully.</span>
         </div>
@@ -368,14 +378,14 @@ export default function OperatorProfilePage() {
                     type="button"
                     onClick={() => toggleService(svc.key)}
                     aria-pressed={selected}
-                    className={`flex items-start gap-3 rounded-xl border p-3 text-left transition-colors ${
+                    className={`flex items-start gap-3 border p-3 text-left transition-colors ${
                       selected
                         ? 'border-brand-500/60 bg-brand-500/15 text-ink'
                         : 'border-white/[0.08] bg-navy-800/60 text-ink-muted hover:border-white/20'
                     }`}
                   >
                     <span
-                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center border ${
                         selected
                           ? 'border-brand-400 bg-brand-500 text-white'
                           : 'border-white/20 bg-navy-900'
@@ -458,7 +468,7 @@ export default function OperatorProfilePage() {
                 {form.operatingCountries.map((c) => (
                   <span
                     key={c}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-brand-500/40 bg-brand-500/15 px-3 py-1 text-xs text-brand-200"
+                    className="inline-flex items-center gap-1.5 border border-brand-500/40 bg-brand-500/15 px-3 py-1 text-xs text-brand-200"
                   >
                     {c}
                     <button
@@ -480,7 +490,7 @@ export default function OperatorProfilePage() {
                     key={c}
                     type="button"
                     onClick={() => toggleOperatingCountry(c)}
-                    className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-2xs text-ink-subtle transition-colors hover:border-white/20 hover:text-ink"
+                    className=" border border-white/10 bg-white/[0.03] px-2.5 py-1 text-2xs text-ink-subtle transition-colors hover:border-white/20 hover:text-ink"
                   >
                     + {c}
                   </button>
@@ -637,7 +647,7 @@ export default function OperatorProfilePage() {
                   src={galleryCover}
                   alt=""
                   loading="lazy"
-                  className="mb-4 h-28 w-full rounded-xl object-cover ring-1 ring-white/10"
+                  className="mb-4 h-28 w-full object-cover ring-1 ring-white/10"
                   onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
                 />
               ) : null}
@@ -645,11 +655,11 @@ export default function OperatorProfilePage() {
                 <img
                   src={form.logoUrl}
                   alt=""
-                  className="h-16 w-16 rounded-2xl object-cover ring-1 ring-white/10"
+                  className="h-16 w-16 object-cover ring-1 ring-white/10"
                   onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
                 />
               ) : (
-                <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-500/30 to-accent-500/30 font-display text-xl text-brand-200 ring-1 ring-white/10">
+                <div className="flex h-16 w-16 items-center justify-center bg-gradient-to-br from-brand-500/30 to-accent-500/30 font-display text-xl text-brand-200 ring-1 ring-white/10">
                   {initials}
                 </div>
               )}
@@ -660,11 +670,11 @@ export default function OperatorProfilePage() {
               {form.description && (
                 <p className="mt-4 line-clamp-5 text-sm leading-relaxed text-ink-muted">{form.description}</p>
               )}
-              <div className="mt-5 flex w-full items-center justify-between rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3 text-left">
+              <div className="mt-5 flex w-full items-center justify-between border border-white/[0.06] bg-navy-800/50 p-3 text-left">
                 <span className="micro-label">Drivers</span>
                 <span className="font-display text-lg text-ink">{form.availableDrivers}</span>
               </div>
-              <div className="mt-2 flex w-full items-center justify-between rounded-2xl border border-white/[0.06] bg-navy-800/50 p-3 text-left">
+              <div className="mt-2 flex w-full items-center justify-between border border-white/[0.06] bg-navy-800/50 p-3 text-left">
                 <span className="micro-label">Gallery</span>
                 <span
                   className={`text-xs font-medium ${

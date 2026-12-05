@@ -207,7 +207,7 @@ export default function SavedPlacesScreen() {
   }, [savedItems, normalizedQuery]);
 
   return (
-    <View className="flex-1 bg-[#0a0b1e]">
+    <View className="flex-1">
       <ScreenHeader
         title="Saved"
         subtitle={`${savedPlaces.length} places · ${savedItems.length} saved items`}
@@ -225,7 +225,7 @@ export default function SavedPlacesScreen() {
         <SearchField
           value={searchQuery}
           onChangeText={setSearchQuery}
-          placeholder="Search saved places, alerts, or recommendations..."
+          placeholder="Saved places, alerts, or recommendations..."
           onClear={() => setSearchQuery('')}
         />
 
@@ -282,7 +282,7 @@ export default function SavedPlacesScreen() {
                   <View className="flex-row items-center justify-between gap-2">
                     <View className="flex-row items-center gap-1.5">
                       <Ionicons
-                        name={item.itemType === 'alert' ? 'notifications-outline' : 'sparkles-outline'}
+                        name={item.itemType === 'alert' ? 'notifications-outline' : 'bookmark-outline'}
                         size={13}
                         color="#60A5FA"
                       />
@@ -318,7 +318,7 @@ export default function SavedPlacesScreen() {
         </ScrollView>
       ) : (
         <ScrollView
-          className="flex-1 px-3"
+          className="flex-1 px-1"
           contentContainerStyle={{ gap: 12, paddingTop: 6, paddingBottom: 40 }}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -346,7 +346,7 @@ export default function SavedPlacesScreen() {
               return (
                 <Pressable
                   key={place.id}
-                  className="rounded-3xl p-1 overflow-hidden bg-tics-amber/20 border border-tics-amber/20 active:opacity-90"
+                  className="rounded-4xl p-1 overflow-hidden bg-tics-amber/20 border border-tics-amber/20 active:opacity-90"
                   onPress={() => {
                     if (place.destinationId) {
                       DestinationCache.set({
@@ -390,10 +390,10 @@ export default function SavedPlacesScreen() {
                     }
                   }}
                 >
-                  <View className="rounded-3xl overflow-hidden" style={{ height: 160, position: 'relative' }}>
+                  <View className="overflow-hidden" style={{ height: 160, position: 'relative', borderRadius: 30 }}>
                     <FallbackImage
                       uri={displayImage}
-                      style={{ width: '100%', height: '100%', borderRadius: 20 }}
+                      style={{ width: '100%', height: '100%', }}
                       resizeMode="cover"
                     />
                     <View
@@ -429,14 +429,14 @@ export default function SavedPlacesScreen() {
                       )}
                     </View>
                   </View>
-                  <View className="p-3 flex-row items-center justify-between">
-                    <View className="flex-row items-center gap-2">
-                      <Ionicons name="time-outline" size={14} color="#94a3b8" />
-                      <SafeText className="text-slate-400 text-[11px] font-sharetech">
+                  <View className="p-2 flex-row items-center justify-between">
+                    <View className="flex-row items-center gap-2 ml-2">
+                      <Ionicons name="time-outline" size={14} color="#F8FAFC" />
+                      <SafeText className="text-tics-text text-[11px] font-sharetech">
                         Saved {place.savedAt?.toLocaleDateString?.() || ''}
                       </SafeText>
                     </View>
-                    <View className="flex-row items-center gap-2">
+                    <View className="flex-row items-center gap-2 bg-tics-amber/35 p-1.5 px-2.5 rounded-full">
                       {typeof place.rating === 'number' && place.rating > 0 && (
                         <View className="flex-row items-center gap-1">
                           <Ionicons name="star" size={12} color="#F59E0B" />
@@ -453,7 +453,7 @@ export default function SavedPlacesScreen() {
                         hitSlop={8}
                         className="p-1"
                       >
-                        <Ionicons name="trash-outline" size={15} color="#94a3b8" />
+                        <Ionicons name="trash-outline" size={15} color="#EF4444" />
                       </Pressable>
                     </View>
                   </View>

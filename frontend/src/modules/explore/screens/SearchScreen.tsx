@@ -11,14 +11,15 @@ import {
   View,
   FlatList,
   TouchableOpacity,
-  KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Text,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSearch } from '@/src/modules/explore/hooks/useSearch';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { KeyboardSafeView } from '@/src/components/ui/KeyboardSafeView';
 import { SearchField } from '@/src/components/SearchField';
 import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import { FilterChip, StateView } from '@/src/components/ui/TicsPrimitives';
@@ -86,10 +87,8 @@ export function SearchScreen({
   const hasActiveFilter = typeFilter !== 'all' || sortBy !== 'relevance';
 
   return (
-    <KeyboardAvoidingView
-      style={{ paddingTop: Math.max(insets.top, 8) }}
-      className="flex-1 bg-[#0a0b1e] px-2"
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <KeyboardSafeView
+      className="flex-1 p-1"
     >
       {/* Search Header */}
       <View className="p-1.5 flex-row items-center gap-2 bg-tics-amber/25 border border-tics-amber/15 rounded-full mb-2">
@@ -164,9 +163,9 @@ export function SearchScreen({
                 />
               </View>
               <View className="flex-1">
-                <SafeText className="text-[14px] text-tics-text font-sharetech">{item.text}</SafeText>
+                <Text className="text-[14px] text-tics-text font-sharetech">{item.text}</Text>
                 {item.subtext ? (
-                  <SafeText className="text-[11px] text-slate-400 mt-0.5 font-sharetech">{item.subtext}</SafeText>
+                  <Text className="text-[11px] text-slate-400 mt-0.5 font-sharetech">{item.subtext}</Text>
                 ) : null}
               </View>
             </TouchableOpacity>
@@ -241,7 +240,7 @@ export function SearchScreen({
           keyExtractor={(item) => item.id}
           renderItem={({ item }) => (
             <TouchableOpacity
-              className="flex-row bg-white/[0.05] rounded-3xl mb-3 overflow-hidden border border-white/10"
+              className="flex-row bg-tics-amber/25 rounded-3xl mb-3 overflow-hidden border border-tics-amber/15"
               onPress={() => {
                 if (item.type === 'event') {
                   onNavigateToEvent(item.id);
@@ -263,7 +262,7 @@ export function SearchScreen({
                 }}
                 category={item.type}
                 seed={item.name}
-                className="w-[100px] h-[112px]"
+                className="w-[100px] h-[115px] rounded-2xl"
                 resizeMode="cover"
               />
               <View className="flex-1 p-3 justify-center">
@@ -288,15 +287,15 @@ export function SearchScreen({
                     </SafeText>
                   </View>
                 )}
-                <View className="flex-row items-center gap-2 mt-2">
-                  <View className="flex-row items-center gap-1 bg-tics-blue/20 px-2 py-0.5 rounded-full">
+                <View className="gap-2 mt-2">
+                  <View className="flex-row items-center gap-1 bg-tics-blue/20 self-start px-2 py-0.5 rounded-full">
                     <Ionicons name={item.type === 'event' ? 'calendar-outline' : 'compass-outline'} size={11} color="#60A5FA" />
                     <SafeText className="text-[10px] text-blue-300 capitalize font-sharetech">{item.type}</SafeText>
                   </View>
                   {item.description ? (
-                    <SafeText className="flex-1 text-[11px] text-slate-400 font-sharetech" numberOfLines={1}>
+                    <Text className="flex-1 text-[11px] text-slate-400 font-sharetech" numberOfLines={2}>
                       {item.description}
-                    </SafeText>
+                    </Text>
                   ) : null}
                 </View>
               </View>
@@ -329,6 +328,6 @@ export function SearchScreen({
           }}
         />
       )}
-    </KeyboardAvoidingView>
+    </KeyboardSafeView>
   );
 }

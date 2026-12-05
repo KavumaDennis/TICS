@@ -11,17 +11,20 @@
  *  • Save-for-later stored under users/{uid}/saved/{itemId}.
  */
 import * as admin from 'firebase-admin';
+import * as crypto from 'crypto';
 import { logger } from 'firebase-functions';
 import {
   onDocumentCreated,
   onDocumentDeleted,
   onDocumentUpdated,
 } from 'firebase-functions/v2/firestore';
-import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import { HttpsError, onCall, onRequest } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { FieldValue } from 'firebase-admin/firestore';
 import {
+  AERODATABOX_API_KEY,
   AVIATIONSTACK_API_KEY,
+  FLIGHT_WEBHOOK_SECRET,
   GEMINI_API_KEY,
   OPENWEATHER_API_KEY,
 } from './secrets';
@@ -32,6 +35,14 @@ import {
   type NormalizedFlightRecord,
   type ProviderFlightPayload,
 } from './domain/flightNormalizer';
+import {
+  adaptAeroDataBoxFlight,
+  fetchRealWorldFlight,
+} from './domain/flightProviders';
+import {
+  fetchAirportMetar,
+  fetchOpenMeteoWeather,
+} from './domain/weatherProviders';
 import {
   computeCanonicalWeatherRiskScore,
 } from './domain/riskAssessment';
@@ -312,66 +323,139 @@ async function writeWeatherForTrip(tripId: string, trip: TripDoc): Promise<Weath
     return true;
   });
 
-  if (!unique.length) {
-    logger.warn(`writeWeatherForTrip: no candidates for tripId=${tripId}`);
+  // Prefer exact destination coordinates when available (eliminates ambiguous city-name matches)
+  const rawTripAny = trip as any;
+  const destLat =
+    typeof rawTripAny?.destinationAirport?.latitude === 'number'
+      ? rawTripAny.destinationAirport.latitude
+      : typeof rawTripAny?.destinations?.[0]?.lat === 'number'
+        ? rawTripAny.destinations[0].lat
+        : null;
+  const destLng =
+    typeof rawTripAny?.destinationAirport?.longitude === 'number'
+      ? rawTripAny.destinationAirport.longitude
+      : typeof rawTripAny?.destinations?.[0]?.lng === 'number'
+        ? rawTripAny.destinations[0].lng
+        : null;
+  const hasExactCoords = destLat !== null && destLng !== null && Number.isFinite(destLat) && Number.isFinite(destLng);
+
+  if (!unique.length && !hasExactCoords) {
+    logger.warn(`writeWeatherForTrip: no coordinates or city candidates for tripId=${tripId}`);
     return null;
   }
 
   let json: any = null;
   let usedCity = unique[0] ?? '';
+  let usedCoords = false;
 
-  for (const city of unique) {
+  if (hasExactCoords) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 7000);
       const resp = await fetch(
-        `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(city)}&units=metric&appid=${apiKey}`,
+        `https://api.openweathermap.org/data/2.5/weather?lat=${destLat}&lon=${destLng}&units=metric&appid=${apiKey}`,
         { signal: controller.signal },
       );
       clearTimeout(timer);
-      if (resp.ok) { json = await resp.json(); usedCity = city; break; }
-      logger.info(`writeWeatherForTrip: ${resp.status} for "${city}", trying next…`);
+      if (resp.ok) {
+        json = await resp.json();
+        usedCoords = true;
+      }
     } catch (e) {
-      logger.info(`writeWeatherForTrip: fetch error for "${city}"`, e);
+      logger.info(`writeWeatherForTrip: coord fetch error (${destLat},${destLng}), falling back to city name`, e);
     }
   }
 
   if (!json) {
-    logger.warn(`writeWeatherForTrip: all candidates failed (tried: ${unique.join(', ')})`);
+    for (const city of unique) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 7000);
+        const resp = await fetch(
+          `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(city)}&units=metric&appid=${apiKey}`,
+          { signal: controller.signal },
+        );
+        clearTimeout(timer);
+        if (resp.ok) { json = await resp.json(); usedCity = city; break; }
+        logger.info(`writeWeatherForTrip: ${resp.status} for "${city}", trying next…`);
+      } catch (e) {
+        logger.info(`writeWeatherForTrip: fetch error for "${city}"`, e);
+      }
+    }
+  }
+
+  // Open-Meteo 16-day fallback/enrichment + NOAA Aviation METAR (free, zero API key)
+  const destIcao: string | null =
+    rawTripAny?.destinationAirport?.icao ??
+    rawTripAny?.destinationAirport?.icaoCode ??
+    null;
+
+  const [openMeteo, airportMetar] = await Promise.all([
+    hasExactCoords ? fetchOpenMeteoWeather(destLat!, destLng!, trip.arrivalTime) : Promise.resolve(null),
+    destIcao ? fetchAirportMetar(destIcao) : Promise.resolve(null),
+  ]);
+
+  if (!json && !openMeteo) {
+    logger.warn(`writeWeatherForTrip: all weather providers failed (tried: ${unique.join(', ')})`);
     return null;
   }
 
-  const tempC: number | null = json?.main?.temp ?? null;
-  const feelsLikeC: number | null = json?.main?.feels_like ?? null;
-  const humidity: number | null = json?.main?.humidity ?? null;
-  const description: string | null = json?.weather?.[0]?.description ?? null;
-  const weatherMain: string | null = json?.weather?.[0]?.main ?? null;
-  const windKph: number | null = json?.wind?.speed != null ? Math.round(json.wind.speed * 3.6) : null;
-  const locationName: string = json?.name ?? usedCity;
+  const tempC: number | null = json?.main?.temp ?? openMeteo?.tempC ?? null;
+  const feelsLikeC: number | null = json?.main?.feels_like ?? openMeteo?.feelsLikeC ?? null;
+  const humidity: number | null = json?.main?.humidity ?? openMeteo?.humidity ?? null;
+  const description: string | null = json?.weather?.[0]?.description ?? openMeteo?.description ?? null;
+  const weatherMain: string | null = json?.weather?.[0]?.main ?? openMeteo?.weatherMain ?? null;
+  const windKph: number | null =
+    json?.wind?.speed != null ? Math.round(json.wind.speed * 3.6) : openMeteo?.windKph ?? null;
+  const locationName: string = json?.name ?? usedCity ?? 'Destination';
+  const weatherProvider: 'openweather' | 'open-meteo' = json ? 'openweather' : 'open-meteo';
 
-  // Fetch 5-day / 3h forecast alongside current observation (clearly distinguished)
-  let forecastSummary: Array<{ dtTxt: string; tempC: number; description: string; rainProb: number }> = [];
-  try {
-    const fcController = new AbortController();
-    const fcTimer = setTimeout(() => fcController.abort(), 6000);
-    const fcResp = await fetch(
-      `https://api.openweathermap.org/data/2.5/forecast?q=${encodeURIComponent(usedCity)}&units=metric&cnt=8&appid=${apiKey}`,
-      { signal: fcController.signal },
-    );
-    clearTimeout(fcTimer);
-    if (fcResp.ok) {
-      const fcJson: any = await fcResp.json();
-      if (Array.isArray(fcJson?.list)) {
-        forecastSummary = fcJson.list.slice(0, 6).map((item: any) => ({
-          dtTxt: String(item.dt_txt ?? ''),
-          tempC: Number(item.main?.temp ?? 0),
-          description: String(item.weather?.[0]?.description ?? ''),
-          rainProb: typeof item.pop === 'number' ? item.pop : 0,
-        }));
+  // Fetch 5-day / 3h OpenWeather forecast alongside current observation (or reuse Open-Meteo 16-day)
+  let forecastSummary: Array<{ dtTxt: string; tempC: number; description: string; rainProb: number }> =
+    openMeteo?.forecast ?? [];
+  let arrivalForecastRainProb: number | null = openMeteo?.arrivalDayForecast?.rainProb ?? null;
+  if (json && apiKey) {
+    try {
+      const fcController = new AbortController();
+      const fcTimer = setTimeout(() => fcController.abort(), 6000);
+      const fcUrl = usedCoords
+        ? `https://api.openweathermap.org/data/2.5/forecast?lat=${destLat}&lon=${destLng}&units=metric&cnt=16&appid=${apiKey}`
+        : `https://api.openweathermap.org/data/2.5/forecast?q=${encodeURIComponent(usedCity)}&units=metric&cnt=16&appid=${apiKey}`;
+      const fcResp = await fetch(fcUrl, { signal: fcController.signal });
+      clearTimeout(fcTimer);
+      if (fcResp.ok) {
+        const fcJson: any = await fcResp.json();
+        if (Array.isArray(fcJson?.list)) {
+          const mapped = fcJson.list.map((item: any) => ({
+            dtMs: typeof item.dt === 'number' ? item.dt * 1000 : Date.parse(String(item.dt_txt ?? '')),
+            dtTxt: String(item.dt_txt ?? ''),
+            tempC: Number(item.main?.temp ?? 0),
+            description: String(item.weather?.[0]?.description ?? ''),
+            rainProb: typeof item.pop === 'number' ? item.pop : 0,
+          }));
+          forecastSummary = mapped.slice(0, 6).map(({ dtMs: _dt, ...rest }: any) => rest);
+
+          // Pick forecast slot closest to trip arrival time (if within 5-day horizon)
+          const arrMs = trip.arrivalTime ? Date.parse(trip.arrivalTime) : NaN;
+          if (Number.isFinite(arrMs) && mapped.length > 0) {
+            let closest = mapped[0];
+            let minDiff = Math.abs(mapped[0].dtMs - arrMs);
+            for (const slot of mapped) {
+              const diff = Math.abs(slot.dtMs - arrMs);
+              if (diff < minDiff) {
+                minDiff = diff;
+                closest = slot;
+              }
+            }
+            if (minDiff <= 6 * 3_600_000) {
+              arrivalForecastRainProb = closest.rainProb;
+            }
+          }
+        }
       }
+    } catch {
+      // Forecast is best-effort enrichment; current observation / Open-Meteo still stands
     }
-  } catch {
-    // Forecast is best-effort enrichment; current observation still stands
   }
 
   const canonicalRisk = computeCanonicalWeatherRiskScore({
@@ -380,13 +464,17 @@ async function writeWeatherForTrip(tripId: string, trip: TripDoc): Promise<Weath
     windKph: windKph ?? 0,
     weatherMain: weatherMain ?? 'Clear',
     description: description ?? 'clear sky',
-    rainProbability: forecastSummary[0]?.rainProb ?? null,
+    rainProbability: arrivalForecastRainProb ?? forecastSummary[0]?.rainProb ?? null,
     isForecast: false,
     observedAt: new Date().toISOString(),
   });
 
-  const riskScore = canonicalRisk.riskScore;
-  const riskSummary = canonicalRisk.summary;
+  // Factor NOAA Aviation METAR advisories (IFR/LIFR/runway gusts/thunderstorms) into risk
+  const metarBoost = airportMetar?.advisory ? (airportMetar.flightCategory === 'LIFR' ? 3 : 2) : 0;
+  const riskScore = Math.min(10, canonicalRisk.riskScore + metarBoost);
+  const riskSummary = airportMetar?.advisory
+    ? `${canonicalRisk.summary} Airport METAR (${airportMetar.icao}): ${airportMetar.advisory}.`
+    : canonicalRisk.summary;
 
   const weatherDoc: WeatherDoc = {
     tripId,
@@ -402,20 +490,29 @@ async function writeWeatherForTrip(tripId: string, trip: TripDoc): Promise<Weath
     updatedAt: FieldValue.serverTimestamp(),
   };
 
-  // Write to legacy flat collection AND trip subcollection
+  // Write BOTH flat canonical fields (consumed by AI Assistant context) AND nested
+  // legacy fields (consumed by weatherStore) to weather_monitoring/{tripId}
   const batch = db.batch();
   batch.set(db.collection('weather_monitoring').doc(tripId), {
-    // Backward compat shape (weatherStore reads this)
     tripId,
+    provider: weatherProvider,
+    location: locationName,
+    tempC,
+    feelsLikeC,
+    humidity,
+    description,
+    weatherMain,
     locations: [{ label: locationName }],
     current: {
       temp: tempC,
       feelsLike: feelsLikeC,
       humidity,
-      weather: json?.weather ?? [],
+      weather: json?.weather ?? [{ main: weatherMain, description }],
       observedAt: new Date().toISOString(),
     },
     forecast: forecastSummary,
+    arrivalDayForecast: openMeteo?.arrivalDayForecast ?? null,
+    metar: airportMetar ?? null,
     windKph,
     riskScore,
     riskSeverity: canonicalRisk.severity,
@@ -424,7 +521,14 @@ async function writeWeatherForTrip(tripId: string, trip: TripDoc): Promise<Weath
   }, { merge: true });
   batch.set(
     db.collection('trips').doc(tripId).collection('weather_monitoring').doc('current'),
-    { ...weatherDoc, riskSeverity: canonicalRisk.severity, forecast: forecastSummary },
+    {
+      ...weatherDoc,
+      provider: weatherProvider,
+      riskSeverity: canonicalRisk.severity,
+      forecast: forecastSummary,
+      arrivalDayForecast: openMeteo?.arrivalDayForecast ?? null,
+      metar: airportMetar ?? null,
+    },
     { merge: true },
   );
   await batch.commit();
@@ -475,63 +579,17 @@ async function generateWeatherAlerts(tripId: string, trip: TripDoc, w: WeatherDo
   }
 }
 
-/* ─── Flight Engine ───────────────────────────────────────────────────────── */
-
-async function fetchAviationStackFlight(apiKey: string, flightIata: string): Promise<ProviderFlightPayload | null> {
-  // Prefer HTTPS by default so the AviationStack API key is never transmitted in plaintext.
-  // If an account is on AviationStack's free plan (error code 105: https_access_restricted),
-  // log the billing restriction explicitly and fall back to HTTP ONLY if explicitly opted in
-  // via `AVIATIONSTACK_ALLOW_HTTP_FALLBACK=true`.
-  const preferHttps = process.env.AVIATIONSTACK_USE_HTTPS !== 'false';
-  const allowHttpFallback = process.env.AVIATIONSTACK_ALLOW_HTTP_FALLBACK === 'true';
-
-  const attempt = async (scheme: 'https' | 'http'): Promise<{ data: ProviderFlightPayload | null; httpsRestricted: boolean }> => {
-    const url = `${scheme}://api.aviationstack.com/v1/flights?access_key=${encodeURIComponent(apiKey)}&flight_iata=${encodeURIComponent(flightIata)}&limit=1`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-    try {
-      const resp = await fetch(url, { signal: controller.signal });
-      clearTimeout(timer);
-      const json: any = await resp.json().catch(() => null);
-      if (json?.error?.code === 105 || json?.error?.type === 'https_access_restricted') {
-        return { data: null, httpsRestricted: true };
-      }
-      if (!resp.ok || json?.error) {
-        logger.warn(`writeFlightMonitoringForTrip: AviationStack ${resp.status} (${json?.error?.type ?? 'unknown'}) for ${flightIata}`);
-        return { data: null, httpsRestricted: false };
-      }
-      return { data: (json?.data?.[0] as ProviderFlightPayload | undefined) ?? null, httpsRestricted: false };
-    } catch (e) {
-      clearTimeout(timer);
-      logger.warn(`writeFlightMonitoringForTrip: AviationStack ${scheme} fetch error for ${flightIata}`, e);
-      return { data: null, httpsRestricted: false };
-    }
-  };
-
-  if (preferHttps) {
-    const httpsRes = await attempt('https');
-    if (!httpsRes.httpsRestricted) return httpsRes.data;
-    if (!allowHttpFallback) {
-      logger.warn(
-        `writeFlightMonitoringForTrip: AviationStack plan rejected HTTPS (code 105) for ${flightIata}. ` +
-        'Upgrade plan or set AVIATIONSTACK_ALLOW_HTTP_FALLBACK=true explicitly if HTTP is acceptable.',
-      );
-      return null;
-    }
-    logger.warn(`writeFlightMonitoringForTrip: Falling back to HTTP for ${flightIata} (AVIATIONSTACK_ALLOW_HTTP_FALLBACK=true)`);
-  }
-
-  const httpRes = await attempt('http');
-  return httpRes.data;
-}
+/* ─── Flight Engine (AeroDataBox primary -> AviationStack fallback + Webhook) ─ */
 
 async function writeFlightMonitoringForTrip(
   tripId: string,
   trip: TripDoc,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; webhookPayload?: ProviderFlightPayload; webhookProvider?: string } = {},
 ): Promise<FlightDoc | null> {
-  const apiKey = AVIATIONSTACK_API_KEY.value() || process.env.AVIATIONSTACK_API_KEY || '';
-  if (!apiKey || !isNonEmptyString(trip.flightNumber)) return null;
+  if (!isNonEmptyString(trip.flightNumber)) return null;
+  const aeroDataBoxKey = AERODATABOX_API_KEY.value() || process.env.AERODATABOX_API_KEY || '';
+  const aviationStackKey = AVIATIONSTACK_API_KEY.value() || process.env.AVIATIONSTACK_API_KEY || '';
+  if (!options.webhookPayload && !aeroDataBoxKey && !aviationStackKey) return null;
 
   const flightIata = trip.flightNumber.replace(/\s+/g, '').toUpperCase();
 
@@ -539,7 +597,7 @@ async function writeFlightMonitoringForTrip(
   const prevSnap = await db.collection('flight_monitoring').doc(tripId).get();
   const prev = prevSnap.data() as (Partial<NormalizedFlightRecord> & { updatedAt?: FirebaseFirestore.Timestamp }) | undefined;
 
-  if (!options.force) {
+  if (!options.force && !options.webhookPayload) {
     const lastSyncedMs = prev?.lastSyncedAt
       ? Date.parse(prev.lastSyncedAt)
       : prev?.updatedAt?.toMillis?.() ?? null;
@@ -555,10 +613,27 @@ async function writeFlightMonitoringForTrip(
   }
 
   try {
-    const data = await fetchAviationStackFlight(apiKey, flightIata);
+    let data: ProviderFlightPayload | null = options.webhookPayload ?? null;
+    let providerName: string = options.webhookProvider ?? 'aviationstack';
+
     if (!data) {
-      logger.info(`writeFlightMonitoringForTrip: no data for ${flightIata}`);
-      return null;
+      const tripAny = trip as any;
+      const fetched = await fetchRealWorldFlight({
+        flightIata,
+        aeroDataBoxKey,
+        aviationStackKey,
+        matchContext: {
+          departureTime: trip.departureTime,
+          depIata: tripAny?.departureAirport?.iata ?? tripAny?.departureAirport?.code ?? null,
+          arrIata: tripAny?.destinationAirport?.iata ?? tripAny?.destinationAirport?.code ?? null,
+        },
+      });
+      if (!fetched) {
+        logger.info(`writeFlightMonitoringForTrip: no date-matched data for ${flightIata}`);
+        return null;
+      }
+      data = fetched.payload;
+      providerName = fetched.provider;
     }
 
     const normalized = buildNormalizedFlightRecord(
@@ -572,8 +647,13 @@ async function writeFlightMonitoringForTrip(
 
     const flightDoc: FlightDoc & Record<string, unknown> = {
       tripId,
+      provider: providerName,
       flightNumber: normalized.flightNumber,
       airline: normalized.airline,
+      departureAirport: normalized.departureAirport,
+      arrivalAirport: normalized.arrivalAirport,
+      departureTimezone: normalized.departureTimezone,
+      arrivalTimezone: normalized.arrivalTimezone,
       status: normalized.status,
       normalizedStatus: normalized.normalizedStatus,
       rawProviderStatus: normalized.rawProviderStatus,
@@ -952,7 +1032,7 @@ async function runMonitoringCycle(
 /* ─── Exported Cloud Functions ────────────────────────────────────────────── */
 
 export const monitorTrips = onSchedule(
-  { schedule: 'every 15 minutes', secrets: [OPENWEATHER_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
+  { schedule: 'every 15 minutes', secrets: [OPENWEATHER_API_KEY, AERODATABOX_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
   async () => {
     const futureIso = new Date(Date.now() + 48 * 3_600_000).toISOString();
     const pastIso = new Date(Date.now() - 24 * 3_600_000).toISOString();
@@ -980,7 +1060,7 @@ export const monitorTrips = onSchedule(
 );
 
 export const seedTripArtifactsOnCreate = onDocumentCreated(
-  { document: 'trips/{tripId}', secrets: [OPENWEATHER_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
+  { document: 'trips/{tripId}', secrets: [OPENWEATHER_API_KEY, AERODATABOX_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
   async (event) => {
     const tripId = String(event.params.tripId);
     const trip = event.data?.data() as TripDoc | undefined;
@@ -991,7 +1071,7 @@ export const seedTripArtifactsOnCreate = onDocumentCreated(
 );
 
 export const syncTripOnUpdate = onDocumentUpdated(
-  { document: 'trips/{tripId}', secrets: [OPENWEATHER_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
+  { document: 'trips/{tripId}', secrets: [OPENWEATHER_API_KEY, AERODATABOX_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
   async (event) => {
     const tripId = String(event.params.tripId);
     const before = event.data?.before.data() as (TripDoc & { _synced?: boolean }) | undefined;
@@ -1057,7 +1137,7 @@ export const notifyOnNewAlert = onDocumentCreated('alerts/{alertId}', async (eve
 /* ─── refreshTripMonitoring callable ─────────────────────────────────────── */
 
 export const refreshTripMonitoring = onCall(
-  { secrets: [OPENWEATHER_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
+  { secrets: [OPENWEATHER_API_KEY, AERODATABOX_API_KEY, AVIATIONSTACK_API_KEY, GEMINI_API_KEY] },
   async (req) => {
     const uid = req.auth?.uid;
     if (!uid) throw new HttpsError('unauthenticated', 'Sign in required.');
@@ -1117,10 +1197,11 @@ export const submitAppRating = onCall(async (req) => {
   const uid = req.auth?.uid;
   if (!uid) throw new HttpsError('unauthenticated', 'Sign in required.');
 
-  const { stars, feedback } = req.data as { stars: number; feedback?: string };
-  if (typeof stars !== 'number' || stars < 1 || stars > 5) {
-    throw new HttpsError('invalid-argument', 'stars must be 1–5.');
+  const { stars, feedback } = (req.data ?? {}) as { stars: number; feedback?: string };
+  if (typeof stars !== 'number' || !Number.isFinite(stars) || !Number.isInteger(stars) || stars < 1 || stars > 5) {
+    throw new HttpsError('invalid-argument', 'stars must be an integer 1–5.');
   }
+  const safeFeedback = typeof feedback === 'string' ? feedback.trim().slice(0, 1000) : '';
 
   const userRatingRef = db.collection('users').doc(uid).collection('ratings').doc('app_rating');
   const userRef = db.collection('users').doc(uid);
@@ -1142,7 +1223,7 @@ export const submitAppRating = onCall(async (req) => {
 
     tx.set(
       userRatingRef,
-      { uid, stars, feedback: feedback ?? null, updatedAt: FieldValue.serverTimestamp(), ...(wasExisting ? {} : { createdAt: FieldValue.serverTimestamp() }) },
+      { uid, stars, feedback: safeFeedback || null, updatedAt: FieldValue.serverTimestamp(), ...(wasExisting ? {} : { createdAt: FieldValue.serverTimestamp() }) },
       { merge: true },
     );
 
@@ -1423,7 +1504,12 @@ export const onFlightMonitoringUpdate = onDocumentUpdated('flight_monitoring/{tr
   }
 });
 
-export { notifyAssignmentCreated, notifyAssignmentUpdated, bridgeConfirmedTravelRequest } from './assignmentNotifications';
+export {
+  notifyAssignmentCreated,
+  notifyAssignmentUpdated,
+  bridgeConfirmedTravelRequest,
+  notifyConversationMessage,
+} from './assignmentNotifications';
 export { generateDestinationRecommendations, logDestinationInteraction } from './destinationRecommendations';
 export {
   requestOperatorOnboarding,
@@ -1431,7 +1517,96 @@ export {
   syncOperatorClaims,
   operatorTripBriefing,
 } from './operatorAuth';
-export { exploreDiscoverAI } from './exploreAI';
+export { exploreDiscoverAI, getDiscoveryWeather, searchPexelsImages, discoverEventsProxy } from './exploreAI';
+
+/* ─── Real-Time Push Flight Webhook (AeroDataBox / FlightAware / Cirium) ─── */
+
+export const flightStatusWebhook = onRequest(
+  { secrets: [FLIGHT_WEBHOOK_SECRET] },
+  async (req, res) => {
+    if (req.method !== 'POST') {
+      res.status(405).json({ ok: false, error: 'Method Not Allowed' });
+      return;
+    }
+
+    const expectedSecret = FLIGHT_WEBHOOK_SECRET.value() || process.env.FLIGHT_WEBHOOK_SECRET || '';
+    // Header-only secret (never accept secrets in URL query strings where they leak into logs)
+    const providedSecret = String(req.headers['x-tics-webhook-secret'] ?? '');
+    const expectedBuf = Buffer.from(expectedSecret, 'utf8');
+    const providedBuf = Buffer.from(providedSecret, 'utf8');
+    if (
+      !expectedSecret ||
+      expectedBuf.length !== providedBuf.length ||
+      !crypto.timingSafeEqual(expectedBuf, providedBuf)
+    ) {
+      res.status(401).json({ ok: false, error: 'Unauthorized webhook request' });
+      return;
+    }
+
+    const body: any = req.body ?? {};
+    // Accept either AeroDataBox webhook format (`flights: [...]`) or canonical ProviderFlightPayload
+    const rawItems: any[] = (
+      Array.isArray(body?.flights)
+        ? body.flights
+        : body?.flight
+          ? [body.flight]
+          : [body]
+    ).slice(0, 50);
+
+    let updatedTrips = 0;
+    for (const item of rawItems) {
+      const flightIata = String(
+        item?.number ?? item?.flightNumber ?? item?.flight_iata ?? item?.ident_iata ?? '',
+      )
+        .replace(/\s+/g, '')
+        .toUpperCase();
+      if (!flightIata) continue;
+
+      const isAeroDataBox = Boolean(item?.departure?.scheduledTime || item?.arrival?.scheduledTime || item?.status);
+      const adapted: ProviderFlightPayload = isAeroDataBox
+        ? adaptAeroDataBoxFlight(item)
+        : (item as ProviderFlightPayload);
+      const providerName = isAeroDataBox ? 'aerodatabox_webhook' : 'flight_webhook';
+
+      const snap = await db
+        .collection('trips')
+        .where('flightNumber', '==', flightIata)
+        .limit(25)
+        .get();
+
+      for (const docSnap of snap.docs) {
+        const trip = docSnap.data() as TripDoc;
+        const st = String(trip?.status ?? '').toLowerCase();
+        if (st === 'completed' || st === 'canceled' || st === 'cancelled') continue;
+        await writeFlightMonitoringForTrip(docSnap.id, trip, {
+          force: true,
+          webhookPayload: adapted,
+          webhookProvider: providerName,
+        });
+        updatedTrips++;
+      }
+    }
+
+    res.status(200).json({ ok: true, updatedTrips });
+  },
+);
+export {
+  executeRecoveryAction,
+  awardEcosystemXP,
+  createTripShareLink,
+  getPublicTripShare,
+  ensurePickupPin,
+  verifyPickupHandshake,
+  driverUpdateAssignment,
+  registerDriverAccount,
+  submitVerifiedReview,
+  createEscrowPayment,
+  releaseEscrowPayment,
+  activateTicsPro,
+  inviteTripCompanion,
+  joinTripByInvite,
+  upsertOrganization,
+} from './ecosystem';
 
 const assistantRateWindows = new Map<string, number[]>();
 function allowAssistantCall(uid: string): boolean {
@@ -1478,8 +1653,28 @@ export const assistantChat = onCall(
       incrementMessageCount,
     } = await import('./assistant/context');
 
+    const {
+      ASSISTANT_TOOL_DECLARATIONS,
+      executeAssistantTool,
+      extractAndSaveUserMemory,
+      generateConversationSummary,
+    } = await import('./assistant/tools');
+
     const effectiveConvId = resetConversation || !rawConvId ? `${uid}_${tripId ?? 'general'}_${Date.now()}` : rawConvId;
+    const apiKey = GEMINI_API_KEY.value() || process.env.GEMINI_API_KEY || '';
+
     if (resetConversation && rawConvId) {
+      // Summarize archived thread before closing it
+      const oldTurns = await getConversationHistory(uid, rawConvId, 8);
+      if (oldTurns.length > 0) {
+        const archivedSummary = await generateConversationSummary(oldTurns, apiKey);
+        await updateConversationSummary(
+          uid,
+          rawConvId,
+          archivedSummary,
+          oldTurns[oldTurns.length - 1]?.text?.slice(0, 200) ?? '',
+        );
+      }
       await archiveConversation(uid, rawConvId);
     }
 
@@ -1490,29 +1685,8 @@ export const assistantChat = onCall(
     }
 
     // Fetch PRIOR conversation history BEFORE writing the current user turn
-    // (fixes duplicate user turn bug!).
     const priorHistory = await getConversationHistory(uid, effectiveConvId, 12);
-
     const msgCol = convRef.collection('messages');
-    await msgCol.add({
-      role: 'user',
-      content: message,
-      timestamp: FieldValue.serverTimestamp(),
-    });
-
-    const legacyMsgCol = db
-      .collection('assistant_conversations')
-      .doc(effectiveConvId)
-      .collection('assistant_messages');
-    await legacyMsgCol.add({
-      role: 'user',
-      text: message,
-      uid,
-      tripId,
-      createdAt: FieldValue.serverTimestamp(),
-    });
-
-    await incrementMessageCount(uid, effectiveConvId);
 
     // Build rich LIVE context honoring explicit `tripId` (trip + flight + weather + alerts + recovery + Last Mile)
     const context = await buildAssistantContext(uid, effectiveConvId, tripId);
@@ -1525,7 +1699,7 @@ export const assistantChat = onCall(
         parts: [{ text: String(h.text) }],
       }));
 
-    const contents = [
+    const contents: Array<{ role: string; parts: Array<Record<string, any>> }> = [
       ...geminiHistory,
       {
         role: 'user',
@@ -1533,47 +1707,100 @@ export const assistantChat = onCall(
       },
     ];
 
-    const apiKey = GEMINI_API_KEY.value() || process.env.GEMINI_API_KEY || '';
     let answer: string | null = null;
     let lastStatus = 0;
+    const toolSuggestedActions: Array<{ id: string; label: string; icon: string; route: string }> = [];
+    const executedTools: Array<{ name: string; label: string; status: 'ok' | 'info' }> = [];
 
     if (apiKey) {
       const modelsToTry = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
       for (const model of modelsToTry) {
         try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 12_000);
-          const resp = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                system_instruction: { parts: [{ text: systemText }] },
-                contents,
-                generationConfig: { temperature: 0.6, maxOutputTokens: 1024 },
-              }),
-              signal: controller.signal,
-            },
-          );
-          clearTimeout(timer);
+          let workingContents = [...contents];
+          let resolvedText: string | null = null;
 
-          if (resp.ok) {
-            const json = await resp.json();
+          // Allow up to 2 tool-calling rounds before final text answer
+          for (let round = 0; round < 3; round++) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 12_000);
+            const body: Record<string, any> = {
+              system_instruction: { parts: [{ text: systemText }] },
+              contents: workingContents,
+              generationConfig: { temperature: 0.6, maxOutputTokens: 1024 },
+            };
+            if (round < 2) {
+              body.tools = ASSISTANT_TOOL_DECLARATIONS;
+            }
+
+            const resp = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+                signal: controller.signal,
+              },
+            );
+            clearTimeout(timer);
+
+            if (!resp.ok) {
+              lastStatus = resp.status;
+              const errorText = await resp.text();
+              logger.warn(`assistantChat: ${model} returned ${resp.status}: ${errorText.substring(0, 200)}`);
+              if (resp.status === 401 || resp.status === 403) {
+                resolvedText = null;
+                break;
+              }
+              throw new Error(`HTTP_${resp.status}`);
+            }
+
+            const json: any = await resp.json();
+            const candidateParts: Array<Record<string, any>> = json?.candidates?.[0]?.content?.parts ?? [];
+            const fnCallPart = candidateParts.find((p) => p?.functionCall?.name);
+
+            if (fnCallPart?.functionCall?.name && round < 2) {
+              const fnName = String(fnCallPart.functionCall.name);
+              const fnArgs = (fnCallPart.functionCall.args ?? {}) as Record<string, any>;
+              const toolResult = await executeAssistantTool(
+                uid,
+                fnName,
+                fnArgs,
+                context,
+                toolSuggestedActions,
+                executedTools,
+              );
+
+              workingContents = [
+                ...workingContents,
+                { role: 'model', parts: [fnCallPart] },
+                {
+                  role: 'user',
+                  parts: [
+                    {
+                      functionResponse: {
+                        name: fnName,
+                        response: { result: toolResult },
+                      },
+                    },
+                  ],
+                },
+              ];
+              continue;
+            }
+
             const extracted = extractGeminiText(json);
             if (extracted) {
-              answer = extracted;
-              logger.info(`assistantChat: ${model} succeeded`);
-              break;
+              resolvedText = extracted;
+              logger.info(`assistantChat: ${model} succeeded (rounds=${round + 1}, tools=${executedTools.length})`);
             }
-          } else {
-            lastStatus = resp.status;
-            const errorText = await resp.text();
-            logger.warn(`assistantChat: ${model} returned ${resp.status}: ${errorText.substring(0, 200)}`);
-            if (resp.status === 401 || resp.status === 403) break;
-            // On 429, 404, or 5xx -> fall through to fallback model (gemini-2.5-flash-lite)
-            continue;
+            break;
           }
+
+          if (resolvedText) {
+            answer = resolvedText;
+            break;
+          }
+          if (lastStatus === 401 || lastStatus === 403) break;
         } catch (e: any) {
           logger.warn(`assistantChat: ${model} threw: ${e?.message ?? 'Unknown error'}`);
           continue;
@@ -1591,38 +1818,241 @@ export const assistantChat = onCall(
         answer: degraded,
         conversationId: effectiveConvId,
         degraded: true,
+        suggestedActions: [],
+        executedTools: [],
       };
     }
+
+    // Single Source of Truth: persist both user and assistant turns ONLY to
+    // users/{uid}/conversations/{effectiveConvId}/messages (cuts Firestore writes in half)
+    await msgCol.add({
+      role: 'user',
+      content: message,
+      timestamp: FieldValue.serverTimestamp(),
+    });
 
     await msgCol.add({
       role: 'assistant',
       content: answer,
+      ...(executedTools.length > 0 ? { executedTools } : {}),
       timestamp: FieldValue.serverTimestamp(),
     });
 
-    await legacyMsgCol.add({
-      role: 'assistant',
-      text: answer,
-      uid,
-      tripId,
-      createdAt: FieldValue.serverTimestamp(),
-    });
+    await convRef.set(
+      {
+        lastMessage: answer.slice(0, 200),
+        messageCount: FieldValue.increment(2),
+        updatedAt: FieldValue.serverTimestamp(),
+        ...(tripId ? { tripId } : {}),
+      },
+      { merge: true },
+    );
 
-    await incrementMessageCount(uid, effectiveConvId);
-
+    // Background LLM summary (every 6 messages) & durable memory extraction (non-blocking)
     const nextMsgCount = Number(convSnap.data()?.messageCount ?? 0) + 2;
+    const backgroundTasks: Promise<unknown>[] = [
+      extractAndSaveUserMemory(uid, message, answer, apiKey),
+    ];
     if (nextMsgCount % 6 === 0) {
-      const shortSummary = `Topic: ${message.slice(0, 140)} | Latest: ${answer.slice(0, 140)}`;
-      await updateConversationSummary(uid, effectiveConvId, shortSummary, answer.slice(0, 200));
+      const turnsForSummary = [
+        ...priorHistory.slice(-6),
+        { role: 'user' as const, text: message },
+        { role: 'assistant' as const, text: answer },
+      ];
+      backgroundTasks.push(
+        generateConversationSummary(turnsForSummary, apiKey).then((llmSummary) =>
+          updateConversationSummary(uid, effectiveConvId, llmSummary, answer.slice(0, 200)),
+        ),
+      );
+    }
+    await Promise.allSettled(backgroundTasks);
+
+    const lowerMsg = message.toLowerCase();
+    const suggestedActions: Array<{ id: string; label: string; icon: string; route: string }> = [
+      ...toolSuggestedActions,
+    ];
+    const activeTripId = tripId || context.currentTrip?.id || null;
+
+    const pushUniqueAction = (act: { id: string; label: string; icon: string; route: string }) => {
+      if (!suggestedActions.some((existing) => existing.route === act.route || existing.id === act.id)) {
+        suggestedActions.push(act);
+      }
+    };
+
+    if (activeTripId && /(delay|cancel|disrupt|recover|missed|late|reschedule)/.test(lowerMsg)) {
+      pushUniqueAction({
+        id: 'open-recovery',
+        label: 'Open Recovery Plan',
+        icon: 'shield-alert-outline',
+        route: `/operator/recovery-trip/${activeTripId}`,
+      });
+    }
+    if (activeTripId && /(pickup|driver|taxi|ride|airport|hotel|transfer|last mile)/.test(lowerMsg)) {
+      pushUniqueAction({
+        id: 'open-last-mile',
+        label: 'Coordinate Pickup',
+        icon: 'car-outline',
+        route: `/last-mile/${activeTripId}`,
+      });
+    }
+    if (/(operator|tour|safari|guide|book|quote)/.test(lowerMsg)) {
+      pushUniqueAction({
+        id: 'find-operator',
+        label: 'Match Verified Operator',
+        icon: 'account-search-outline',
+        route: activeTripId
+          ? `/operator/describe-trip?tripId=${encodeURIComponent(activeTripId)}`
+          : '/operator/describe-trip',
+      });
+    }
+    if (/(explore|visit|eat|do|nearby|weather|place|attraction)/.test(lowerMsg)) {
+      pushUniqueAction({
+        id: 'open-explore',
+        label: 'Explore Nearby',
+        icon: 'compass-outline',
+        route: '/explore/nearby',
+      });
+    }
+    if (activeTripId && suggestedActions.length === 0) {
+      pushUniqueAction({
+        id: 'trip-hub',
+        label: 'View Live Trip',
+        icon: 'airplane',
+        route: `/trips/${activeTripId}`,
+      });
+      pushUniqueAction({
+        id: 'last-mile',
+        label: 'Airport Pickup',
+        icon: 'car-outline',
+        route: `/last-mile/${activeTripId}`,
+      });
     }
 
     return {
       answer,
       conversationId: effectiveConvId,
       degraded: false,
+      suggestedActions: suggestedActions.slice(0, 3),
+      executedTools,
     };
   },
 );
+
+/* ─── Proactive Trip-Stage Briefing Callable ─────────────────────────────── */
+
+export const getProactiveTripBriefing = onCall(async (req) => {
+  const uid = req.auth?.uid;
+  if (!uid) throw new HttpsError('unauthenticated', 'Sign in required.');
+
+  const requestedTripId = (req.data as any)?.tripId ? String((req.data as any).tripId) : null;
+  const { buildAssistantContext } = await import('./assistant/context');
+  const context = await buildAssistantContext(uid, null, requestedTripId);
+
+  if (!context.currentTrip) {
+    return { briefing: null };
+  }
+
+  const trip = context.currentTrip;
+  const live = context.liveIntelligence;
+  const now = Date.now();
+  const depMs = trip.startedAt ? new Date(trip.startedAt).getTime() : NaN;
+  const arrMs = trip.endedAt ? new Date(trip.endedAt).getTime() : NaN;
+  const hoursToDep = Number.isFinite(depMs) ? (depMs - now) / (1000 * 60 * 60) : null;
+  const hoursSinceArr = Number.isFinite(arrMs) ? (now - arrMs) / (1000 * 60 * 60) : null;
+
+  const isDisrupted =
+    Boolean(live?.recovery) ||
+    (live?.flight?.delayMinutes ?? 0) >= 30 ||
+    ['canceled', 'cancelled', 'delayed', 'diverted'].includes(String(live?.flight?.normalizedStatus ?? '').toLowerCase());
+
+  let stage: 'disrupted' | 't_minus_3h' | 't_minus_24h' | 'arrived' | 'upcoming' = 'upcoming';
+  let badge = 'TRIP BRIEFING';
+  let headline = `${trip.origin} to ${trip.destination}`;
+  let summary = '';
+  let prompt = `Give me a live briefing for my trip to ${trip.destination}.`;
+  const actions: Array<{ id: string; label: string; icon: string; route: string }> = [];
+
+  if (isDisrupted) {
+    stage = 'disrupted';
+    badge = 'DISRUPTION BRIEFING';
+    const delayTxt = live?.flight?.delayMinutes ? `${live.flight.delayMinutes} min delay` : live?.flight?.normalizedStatus ?? 'disruption';
+    headline = `Flight ${trip.flightNumber ?? ''} · ${delayTxt}`.trim();
+    summary =
+      live?.recovery?.summary ||
+      'Live monitoring detected a schedule change. Review recovery options and keep your pickup synced.';
+    prompt = `My flight ${trip.flightNumber ?? ''} to ${trip.destination} has a disruption (${delayTxt}). What are my recovery options and pickup status?`;
+    actions.push(
+      { id: 'brief-recovery', label: 'Recovery Plan', icon: 'shield-alert-outline', route: `/operator/recovery-trip/${trip.id}` },
+      { id: 'brief-pickup', label: 'Sync Pickup', icon: 'car-outline', route: `/last-mile/${trip.id}` },
+    );
+  } else if (hoursSinceArr !== null && hoursSinceArr >= 0 && hoursSinceArr <= 12) {
+    stage = 'arrived';
+    badge = 'ARRIVAL BRIEFING';
+    headline = `Welcome to ${trip.destination}`;
+    summary = live?.lastMile?.assignmentStatus
+      ? `Pickup ${live.lastMile.assignmentStatus}${live.lastMile.driverName ? ` with ${live.lastMile.driverName}` : ''}.`
+      : `You've arrived in ${trip.destination}. Need airport pickup or nearby recommendations?`;
+    prompt = `I just arrived in ${trip.destination}. Confirm my pickup status and suggest top nearby spots.`;
+    actions.push(
+      { id: 'brief-pickup', label: 'Airport Pickup', icon: 'car-outline', route: `/last-mile/${trip.id}` },
+      { id: 'brief-explore', label: 'Explore Nearby', icon: 'compass-outline', route: '/explore/nearby' },
+    );
+  } else if (hoursToDep !== null && hoursToDep > 0 && hoursToDep <= 4) {
+    stage = 't_minus_3h';
+    badge = 'T-3H DEPARTURE';
+    headline = `${trip.flightNumber ?? 'Flight'} departs in ${Math.max(1, Math.round(hoursToDep))}h`;
+    summary = [
+      live?.flight?.gate ? `Gate ${live.flight.gate}` : null,
+      live?.flight?.terminal ? `Terminal ${live.flight.terminal}` : null,
+      live?.weather?.tempC != null ? `${Math.round(live.weather.tempC)}°C in ${trip.destination}` : null,
+    ]
+      .filter(Boolean)
+      .join(' · ') || 'Check your gate, terminal, and airport transfer timing.';
+    prompt = `My flight ${trip.flightNumber ?? ''} leaves soon. Summarize my gate, terminal, weather at ${trip.destination}, and transfer readiness.`;
+    actions.push(
+      { id: 'brief-trip', label: 'Live Trip', icon: 'airplane', route: `/trips/${trip.id}` },
+      { id: 'brief-pickup', label: 'Coordinate Pickup', icon: 'car-outline', route: `/last-mile/${trip.id}` },
+    );
+  } else if (hoursToDep !== null && hoursToDep > 4 && hoursToDep <= 30) {
+    stage = 't_minus_24h';
+    badge = 'T-24H CHECKLIST';
+    headline = `Tomorrow: ${trip.origin} → ${trip.destination}`;
+    summary = live?.weather?.tempC != null
+      ? `${Math.round(live.weather.tempC)}°C (${live.weather.description ?? 'clear'}) in ${trip.destination}. Ready for check-in & packing?`
+      : 'Check-in window is opening. Review packing, weather, and arrival pickup.';
+    prompt = `I fly to ${trip.destination} within 24 hours. Give me a concise check-in, weather, packing, and arrival pickup checklist.`;
+    actions.push(
+      { id: 'brief-trip', label: 'Trip Details', icon: 'airplane', route: `/trips/${trip.id}` },
+      { id: 'brief-op', label: 'Match Operator', icon: 'account-search-outline', route: `/operator/describe-trip?tripId=${encodeURIComponent(trip.id)}` },
+    );
+  } else {
+    stage = 'upcoming';
+    badge = 'LIVE TRIP READY';
+    headline = `${trip.title || `${trip.origin} → ${trip.destination}`}`;
+    const alertCount = live?.alerts?.length ?? 0;
+    summary = alertCount > 0
+      ? `${alertCount} active alert${alertCount > 1 ? 's' : ''} monitored for your trip.`
+      : live?.weather?.tempC != null
+        ? `${trip.destination}: ${Math.round(live.weather.tempC)}°C, ${live.weather.description ?? 'monitored'}.`
+        : 'Flight, weather, and operator coordination are active.';
+    prompt = `Give me a quick live status briefing for my trip to ${trip.destination}.`;
+    actions.push(
+      { id: 'brief-trip', label: 'View Trip', icon: 'airplane', route: `/trips/${trip.id}` },
+    );
+  }
+
+  return {
+    briefing: {
+      tripId: trip.id,
+      stage,
+      badge,
+      headline,
+      summary,
+      prompt,
+      actions,
+    },
+  };
+});
 
 /* ─── Email Sync callable ─────────────────────────────────────────────────── */
 
@@ -1668,6 +2098,12 @@ export const syncFromEmail = onCall(async (req) => {
 });
 
 export { syncOperatorMetricsOnTravelRequest } from './operatorMetrics';
+export {
+  generateTravelWrapped,
+  generateOperatorWrapped,
+  createWrappedShareLink,
+  getPublicWrappedShare,
+} from './travelWrapped';
 
 /* ─── Booking Import callable ─────────────────────────────────────────────── */
 

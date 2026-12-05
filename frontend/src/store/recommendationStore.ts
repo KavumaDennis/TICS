@@ -54,9 +54,10 @@ type RecommendationState = {
   error: string | null;
   startRecommendationsListener: (userId: string, tripId: string) => void;
   stopRecommendationsListener: (tripId: string) => void;
+  clearTripRecommendations: (tripId: string) => void;
 };
 
-const unsubByTrip: Record<string, Unsubscribe | undefined> = {};
+const unsubByTrip: Record<string, { userId: string; unsub: Unsubscribe } | undefined> = {};
 
 const VALID_KINDS = new Set([
   'action', 'smart_tip', 'alternative_route', 'alternative_flight',
@@ -96,8 +97,15 @@ export const useRecommendationStore = create<RecommendationState>((set, get) => 
   error: null,
 
   startRecommendationsListener: (userId, tripId) => {
-    // Already listening for this trip
-    if (unsubByTrip[tripId]) return;
+    if (!userId || !tripId) return;
+    // Already listening for this user + trip
+    if (unsubByTrip[tripId]?.userId === userId) return;
+
+    const existing = unsubByTrip[tripId];
+    if (existing) {
+      delete unsubByTrip[tripId];
+      try { existing.unsub(); } catch { /* ignore */ }
+    }
 
     set({ loading: true, error: null });
 
@@ -108,12 +116,13 @@ export const useRecommendationStore = create<RecommendationState>((set, get) => 
       orderBy('createdAt', 'desc'),
     );
 
-    unsubByTrip[tripId] = onSnapshot(
+    const unsub = onSnapshot(
       q,
       (snap) => {
         const recs = snap.docs.map(mapRec);
         set((state) => ({
           loading: false,
+          error: null,
           byTripId: { ...state.byTripId, [tripId]: recs },
         }));
       },
@@ -122,18 +131,25 @@ export const useRecommendationStore = create<RecommendationState>((set, get) => 
         set({ loading: false, error: err?.message ?? 'Failed to load recommendations' });
       },
     );
+    unsubByTrip[tripId] = { userId, unsub };
   },
 
   stopRecommendationsListener: (tripId) => {
-    const unsub = unsubByTrip[tripId];
-    if (unsub) {
+    const entry = unsubByTrip[tripId];
+    if (entry) {
       delete unsubByTrip[tripId];
-      try { unsub(); } catch { /* ignore */ }
+      try { entry.unsub(); } catch { /* ignore */ }
     }
     set((state) => {
       const next = { ...state.byTripId };
       delete next[tripId];
       return { byTripId: next };
     });
+  },
+
+  clearTripRecommendations: (tripId) => {
+    set((state) => ({
+      byTripId: { ...state.byTripId, [tripId]: [] },
+    }));
   },
 }));

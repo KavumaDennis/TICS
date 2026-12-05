@@ -11,7 +11,7 @@ import { View, Text } from 'react-native';
 
 export function ExploreScreenSkeleton() {
   return (
-    <View className="flex-1 bg-[#0a0b1e] p-4">
+    <View className="flex-1 p-4">
       {/* Search skeleton */}
       <View className="bg-gray-800/50 rounded-2xl h-14 mb-6" />
       

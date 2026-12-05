@@ -397,7 +397,7 @@ export function TripAIBuilder({ trip }: { trip: Trip | null }) {
   return (
     <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-4xl" style={{ padding: 16, gap: 10 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Ionicons name="sparkles-outline" size={16} color="#A78BFA" />
+        <Ionicons name="map-outline" size={16} color="#A78BFA" />
         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 12, letterSpacing: 0.8 }}>
           AI JOURNEY BUILDER · {tripType}
         </SafeText>

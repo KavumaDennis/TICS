@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRight, CornerDownLeft, LogOut, Search, UserCog } from 'lucide-react';
+import { ArrowRight, CornerDownLeft, LogOut, Search } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { ALL_NAV_ITEMS, isActivePath } from './navigation';
 
@@ -16,7 +16,8 @@ const FOCUSABLE =
 export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const navigate = useNavigate();
   const location = useLocation();
-  const { logout } = useAuthStore();
+  const { logout, operator } = useAuthStore();
+  const isAdmin = operator?.role === 'admin';
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -26,6 +27,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const results = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const pages = ALL_NAV_ITEMS.filter((item) => {
+      if (item.adminOnly && !isAdmin) return false;
       if (!needle) return true;
       return (
         item.label.toLowerCase().includes(needle) ||
@@ -41,13 +43,6 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps) {
     }));
 
     const actions = [
-      {
-        id: 'action:profile',
-        label: 'Open operator profile',
-        hint: 'Update your lodge details and contact information',
-        icon: UserCog,
-        action: () => navigate('/profile'),
-      },
       {
         id: 'action:signout',
         label: 'Sign out',

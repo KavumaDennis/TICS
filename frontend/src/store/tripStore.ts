@@ -16,6 +16,7 @@ import {
 import { tripsCollection } from '@/src/firebase/collections';
 import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
 import { isTripActive } from '@/src/utils/tripStatus';
+import { airlineName } from '@/src/utils/airlineDisplay';
 
 export type AirportData = {
   airportCode: string;
@@ -113,7 +114,7 @@ function mapTripDoc(id: string, data: any): Trip {
     to: data.to,
     departureTime: data.departureTime,
     arrivalTime: data.arrivalTime,
-    airline: data.airline ?? null,
+    airline: airlineName(data.airline) || null,
     flightNumber: data.flightNumber ?? null,
     departureAirport: data.departureAirport ?? undefined,
     destinationAirport: data.destinationAirport ?? undefined,

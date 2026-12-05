@@ -6,10 +6,10 @@ import {
   Pressable,
   ScrollView,
   ActivityIndicator,
-  Alert,
-  KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
+import { KeyboardSafeView } from '@/src/components/ui/KeyboardSafeView';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -19,6 +19,7 @@ import Card from '@/src/components/Card';
 import { syncFromEmail } from '@/src/firebase/callables';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
 
 type EmailSource = 'gmail' | 'outlook';
 
@@ -42,17 +43,17 @@ export default function EmailSyncScreen() {
 
   const handleSync = async () => {
     if (!user) {
-      Alert.alert('Sign in required', 'Please sign in to sync trips from email.');
+      showAppAlert('Sign in required', 'Please sign in to sync trips from email.');
       return;
     }
 
     if (!subject.trim()) {
-      Alert.alert('Missing field', 'Please enter the email subject.');
+      showAppAlert('Missing field', 'Please enter the email subject.');
       return;
     }
 
     if (!body.trim()) {
-      Alert.alert('Missing field', 'Please paste the email body/content.');
+      showAppAlert('Missing field', 'Please paste the email body/content.');
       return;
     }
 
@@ -76,12 +77,12 @@ export default function EmailSyncScreen() {
           airline: result.trip.airline ? String(result.trip.airline) : undefined,
           flightNumber: result.trip.flightNumber ? String(result.trip.flightNumber) : undefined,
         });
-        Alert.alert('Trip synced!', `Successfully created "${result.trip.title}"`);
+        showAppAlert('Trip synced!', `Successfully created "${result.trip.title}"`);
       } else {
-        Alert.alert('Could not parse', result.reason ?? 'No travel data found in this email. Try a different email or use manual entry.');
+        showAppAlert('Could not parse', result.reason ?? 'No travel data found in this email. Try a different email or use manual entry.');
       }
     } catch (err: any) {
-      Alert.alert('Error', err?.message ?? 'Failed to sync email. Please try again.');
+      showAppAlert('Error', err?.message ?? 'Failed to sync email. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -93,8 +94,7 @@ export default function EmailSyncScreen() {
 
   return (
    
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      <KeyboardSafeView
         className="flex-1"
       >
         <ScrollView className="flex-1 p-1 pb-10">
@@ -190,19 +190,19 @@ export default function EmailSyncScreen() {
           </Card>
 
           {/* Parse button */}
-          <Pressable
-            onPress={handleSync}
+          <InteractiveActionButton
+            label="Parse & Sync Trip"
+            confirmedLabel="Trip Synced!"
+            loading={loading}
+            confirmed={!!parsedResult}
             disabled={loading}
-            className="mt-6 bg-tics-amber/35 border border-tics-amber/20 rounded-full py-6 items-center"
-          >
-            {loading ? (
-              <ActivityIndicator color="#22c55e" />
-            ) : (
-              <View className="flex-row items-center">
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="ml-2 text-tics-text text-[15px]">Parse & Sync Trip</SafeText>
-              </View>
-            )}
-          </Pressable>
+            onPress={handleSync}
+            effect="celebrate"
+            dotColor="#22c55e"
+            containerClassName="mt-6"
+            className="bg-tics-amber/35 border border-tics-amber/20 rounded-full py-6"
+            textClassName="text-tics-text text-[15px]"
+          />
 
           {/* Parsed result */}
           {parsedResult && (
@@ -235,16 +235,18 @@ export default function EmailSyncScreen() {
                 </View>
               </View>
 
-              <Pressable
+              <InteractiveActionButton
+                label="Done — Back to trips"
                 onPress={handleDone}
-                className="mt-4 bg-tics-green/20 border border-tics-green/40 rounded-xl py-3 items-center"
-              >
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-green text-[14px]">Done — Back to trips</SafeText>
-              </Pressable>
+                effect="pulse"
+                containerClassName="mt-4"
+                className="bg-tics-green/20 border border-tics-green/40 rounded-xl py-3"
+                textClassName="text-tics-green text-[14px]"
+              />
             </Card>
           )}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardSafeView>
     
   );
 }

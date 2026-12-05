@@ -10,7 +10,8 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useMemo, useState, useEffect, useCallback } from 'react';
-import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Linking, Pressable, ScrollView, Share, Text, TextInput, View } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { doc, onSnapshot, collection, query, where, limit, setDoc, getDoc, serverTimestamp, deleteDoc, getDocs } from 'firebase/firestore';
 
@@ -31,6 +32,15 @@ import type { RideRequestDoc } from '@/src/firebase/lastMileTypes';
 import type { TravelerOperatorDoc } from '@/src/firebase/lastMileTypes';
 import type { TravelRequestDoc } from '@/src/firebase/travelRequestTypes';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { InteractiveMapView, type MapMarkerItem } from '@/src/components/InteractiveMapView';
+import {
+  fetchDirections,
+  haversineDistance,
+  formatDistance,
+  formatDuration,
+  type DirectionResult,
+} from '@/src/services/DirectionsService';
+import { parseSafeLatLng } from '@/src/utils/mapGeometry';
 
 /* ── Helpers ─────────────────────────────────────────────────────────── */
 
@@ -77,7 +87,7 @@ export default function LastMileCoordinationScreen() {
       } else {
         const perm = await Location.requestForegroundPermissionsAsync();
         if (perm.status !== 'granted') {
-          Alert.alert(
+          showAppAlert(
             'Location Permission Required',
             'Allow location access so your operator can view your live and last-known position for pickup coordination.',
           );
@@ -268,7 +278,7 @@ export default function LastMileCoordinationScreen() {
   // ── Handle ride request ─────────────────────────────────────────────
   const handleRequestRide = useCallback(async () => {
     if (!activeOperator || !uid || !trip?.id) {
-      Alert.alert(
+      showAppAlert(
         'No Operator Selected',
         'Please select an operator first to request a ride.',
         [
@@ -287,7 +297,7 @@ export default function LastMileCoordinationScreen() {
     }
 
     if (!pickupLocation.trim()) {
-      Alert.alert('Pickup Required', 'Please enter your preferred pickup location.');
+      showAppAlert('Pickup Required', 'Please enter your preferred pickup location.');
       return;
     }
 
@@ -326,14 +336,14 @@ export default function LastMileCoordinationScreen() {
         console.warn('[LastMile] Pickup preferences not saved:', prefsError);
       }
 
-      Alert.alert(
+      showAppAlert(
         'Ride Requested',
         prefsSaved
           ? `Your ride request has been sent to ${activeOperator.operatorName || 'your operator'}. They will review and assign a driver shortly.`
           : `Your ride request was sent to ${activeOperator.operatorName || 'your operator'}, but your pickup preferences could not be saved. They will still see your pickup location in the request.`,
       );
     } catch (e: any) {
-      Alert.alert('Request Failed', e?.message || 'Failed to submit ride request. Please try again.');
+      showAppAlert('Request Failed', e?.message || 'Failed to submit ride request. Please try again.');
     } finally {
       setSubmittingRequest(false);
     }
@@ -347,9 +357,9 @@ export default function LastMileCoordinationScreen() {
       await refreshTripMonitoring(trip.id);
     } catch (e: any) {
       if (e?.message === 'Unavailable' || e?.code === 'unavailable') {
-        Alert.alert('Refresh limited', 'Could not reach server. Showing cached data.');
+        showAppAlert('Refresh limited', 'Could not reach server. Showing cached data.');
       } else {
-        Alert.alert('Refresh failed', e?.message ?? 'Please try again.');
+        showAppAlert('Refresh failed', e?.message ?? 'Please try again.');
       }
     } finally {
       setRefreshing(false);
@@ -372,7 +382,7 @@ export default function LastMileCoordinationScreen() {
 
   const handleCallDriver = async () => {
     if (!assignment?.driverPhone) {
-      Alert.alert('Error', 'Driver phone number not available');
+      showAppAlert('Error', 'Driver phone number not available');
       return;
     }
     const phone = assignment.driverPhone.startsWith('0')
@@ -383,13 +393,13 @@ export default function LastMileCoordinationScreen() {
     if (supported) {
       await Linking.openURL(url);
     } else {
-      Alert.alert('Error', 'Unable to open phone dialer');
+      showAppAlert('Error', 'Unable to open phone dialer');
     }
   };
 
   const handleWhatsAppDriver = async () => {
     if (!assignment?.driverPhone) {
-      Alert.alert('Error', 'Driver phone number not available');
+      showAppAlert('Error', 'Driver phone number not available');
       return;
     }
     const phone = assignment.driverPhone.replace(/[^\d]/g, '');
@@ -403,7 +413,7 @@ export default function LastMileCoordinationScreen() {
     if (supported) {
       await Linking.openURL(whatsappUrl);
     } else {
-      Alert.alert('WhatsApp Not Installed', 'Please install WhatsApp to contact the driver.');
+      showAppAlert('WhatsApp Not Installed', 'Please install WhatsApp to contact the driver.');
     }
   };
 
@@ -412,6 +422,94 @@ export default function LastMileCoordinationScreen() {
   const hasPendingRequest = latestRequest && ['pending', 'accepted'].includes(latestRequest.status);
   const hasAssignedRide = latestRequest && ['assigned', 'in_progress', 'ride_started', 'started'].includes(latestRequest.status);
   const isRideCompleted = latestRequest && ['completed', 'cancelled', 'canceled'].includes(latestRequest.status);
+
+  // Route preview coordinates & directions for a pending ride request (available
+  // immediately after destination selection, before the operator confirms).
+  const pendingPickupCoord = useMemo(
+    () =>
+      parseSafeLatLng(latestRequest?.pickupLat, latestRequest?.pickupLng) ??
+      parseSafeLatLng(trip?.destinationAirport?.latitude, trip?.destinationAirport?.longitude),
+    [
+      latestRequest?.pickupLat,
+      latestRequest?.pickupLng,
+      trip?.destinationAirport?.latitude,
+      trip?.destinationAirport?.longitude,
+    ],
+  );
+  const pendingDestCoord = useMemo(
+    () => parseSafeLatLng(latestRequest?.destinationLat, latestRequest?.destinationLng),
+    [latestRequest?.destinationLat, latestRequest?.destinationLng],
+  );
+  const [pendingRoute, setPendingRoute] = useState<DirectionResult | null>(null);
+
+  useEffect(() => {
+    if (!hasPendingRequest || !pendingPickupCoord || !pendingDestCoord) {
+      setPendingRoute(null);
+      return;
+    }
+    let cancelled = false;
+    fetchDirections(
+      pendingPickupCoord.latitude,
+      pendingPickupCoord.longitude,
+      pendingDestCoord.latitude,
+      pendingDestCoord.longitude,
+    ).then((res) => {
+      if (!cancelled) setPendingRoute(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasPendingRequest, pendingPickupCoord, pendingDestCoord]);
+
+  const pendingMapMarkers = useMemo<MapMarkerItem[]>(() => {
+    const items: MapMarkerItem[] = [];
+    if (pendingPickupCoord) {
+      items.push({
+        id: 'pending-pickup',
+        latitude: pendingPickupCoord.latitude,
+        longitude: pendingPickupCoord.longitude,
+        title: 'Pickup',
+        description: latestRequest?.pickupLocation || 'Airport arrival',
+        color: '#3B82F6',
+      });
+    }
+    if (pendingDestCoord) {
+      items.push({
+        id: 'pending-dest',
+        latitude: pendingDestCoord.latitude,
+        longitude: pendingDestCoord.longitude,
+        title: 'Destination',
+        description: latestRequest?.destination || dest,
+        color: '#8B5CF6',
+      });
+    }
+    return items;
+  }, [pendingPickupCoord, pendingDestCoord, latestRequest?.pickupLocation, latestRequest?.destination, dest]);
+
+  const pendingPolyline = useMemo(() => {
+    if (pendingRoute?.polylinePoints?.length) return pendingRoute.polylinePoints;
+    if (pendingPickupCoord && pendingDestCoord) return [pendingPickupCoord, pendingDestCoord];
+    return [];
+  }, [pendingRoute, pendingPickupCoord, pendingDestCoord]);
+
+  const pendingDistanceMeters = useMemo(() => {
+    if (pendingRoute?.distanceMeters) return pendingRoute.distanceMeters;
+    if (pendingPickupCoord && pendingDestCoord) {
+      return haversineDistance(
+        pendingPickupCoord.latitude,
+        pendingPickupCoord.longitude,
+        pendingDestCoord.latitude,
+        pendingDestCoord.longitude,
+      );
+    }
+    return 0;
+  }, [pendingRoute, pendingPickupCoord, pendingDestCoord]);
+
+  const pendingDurationSeconds = useMemo(() => {
+    if (pendingRoute?.durationSeconds) return pendingRoute.durationSeconds;
+    if (pendingDistanceMeters > 0) return (pendingDistanceMeters / 1000 / 35) * 3600;
+    return 0;
+  }, [pendingRoute, pendingDistanceMeters]);
 
   // Latest described-trip request sent to the active operator. `pending` means
   // the operator has not responded yet; `accepted` is a proposal the traveler
@@ -592,7 +690,7 @@ export default function LastMileCoordinationScreen() {
             <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 12, marginTop: 6 }}>Loading operator info...</SafeText>
           </View>
         ) : activeOperator ? (
-          <View className="rounded-3xl border border-tics-amber/30 bg-white/[0.05]" style={{ padding: 16 }}>
+          <View className="rounded-4xl border border-tics-amber/15 bg-tics-amber/25" style={{ padding: 16 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
               <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: 'rgba(34,197,94,0.2)', alignItems: 'center', justifyContent: 'center' }}>
                 <Ionicons name="business" size={20} color="#22C55E" />
@@ -613,7 +711,7 @@ export default function LastMileCoordinationScreen() {
                   }
                   const operatorId = activeOperator?.operatorId || assignment?.operatorId;
                   if (!operatorId) {
-                    Alert.alert('No Operator', 'Please select an operator first');
+                    showAppAlert('No Operator', 'Please select an operator first');
                     return;
                   }
                   router.push({
@@ -716,7 +814,7 @@ export default function LastMileCoordinationScreen() {
           <Pressable
             onPress={() => {
               if (!activeOperator) {
-                Alert.alert(
+                showAppAlert(
                   'No Operator Selected',
                   'Please select an operator first to request a ride.',
                   [
@@ -757,6 +855,123 @@ export default function LastMileCoordinationScreen() {
               </SafeText>
             </View>
           </Pressable>
+        )}
+
+        {/* ── Pending Ride Request + Live Route Map Preview (before operator confirms) ── */}
+        {hasPendingRequest && latestRequest && !effectiveShowDriverCard && (
+          <View className="rounded-4xl bg-tics-amber/25 border border-tics-amber/15" style={{ padding: 16, gap: 12 }}>
+            {/* Status header */}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <View
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 20,
+                  backgroundColor: `${(REQUEST_STATUS_META[latestRequest.status]?.color || '#F59E0B')}28`,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Ionicons
+                  name={(REQUEST_STATUS_META[latestRequest.status]?.icon || 'time') as any}
+                  size={20}
+                  color={REQUEST_STATUS_META[latestRequest.status]?.color || '#F59E0B'}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 15 }}>
+                  Ride Request Sent
+                </SafeText>
+                <SafeText
+                  style={{
+                    fontFamily: 'ShareTech_400Regular',
+                    color: REQUEST_STATUS_META[latestRequest.status]?.color || '#F59E0B',
+                    fontSize: 11,
+                    marginTop: 2,
+                  }}
+                >
+                  {REQUEST_STATUS_META[latestRequest.status]?.label || 'Pending — operator reviewing'}
+                </SafeText>
+              </View>
+            </View>
+
+            {/* Pickup → Destination summary */}
+            <View style={{ gap: 6, backgroundColor: 'rgba(10,11,30,0.45)', borderRadius: 16, padding: 12 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Ionicons name="radio-button-on" size={14} color="#3B82F6" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#cbd5e1', fontSize: 12, flex: 1 }} numberOfLines={1}>
+                  {latestRequest.pickupLocation || 'Airport arrival'}
+                </SafeText>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Ionicons name="location" size={14} color="#8B5CF6" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 13, flex: 1 }} numberOfLines={2}>
+                  {latestRequest.destination || dest}
+                </SafeText>
+              </View>
+              {pendingDistanceMeters > 0 && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 4, paddingTop: 6, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.06)' }}>
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', fontSize: 11 }}>
+                    {formatDistance(pendingDistanceMeters)}
+                  </SafeText>
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11 }}>
+                    Est. {formatDuration(pendingDurationSeconds)}
+                  </SafeText>
+                </View>
+              )}
+            </View>
+
+            {/* Interactive Route Map Preview */}
+            {(pendingDestCoord || pendingPickupCoord) && (
+              <View
+                style={{
+                  height: 220,
+                  borderRadius: 20,
+                  overflow: 'hidden',
+                  borderWidth: 1,
+                  borderColor: 'rgba(255,255,255,0.1)',
+                  backgroundColor: '#070a14',
+                }}
+              >
+                <InteractiveMapView
+                  style={{ width: '100%', height: 220 }}
+                  markers={pendingMapMarkers}
+                  polyline={pendingPolyline}
+                  polylineColor="#8B5CF6"
+                  polylineDashed={!pendingRoute?.polylinePoints?.length}
+                  initialCenter={pendingDestCoord ?? pendingPickupCoord!}
+                  initialZoom={12}
+                />
+              </View>
+            )}
+
+            {/* Open Full-Screen Route Map button */}
+            <Pressable
+              onPress={() => {
+                router.push({
+                  pathname: '/last-mile/tracking' as any,
+                  params: {
+                    assignmentId: '',
+                    tripId: trip?.id || '',
+                    preview: 'true',
+                    destName: latestRequest.destination || dest,
+                    destLat: pendingDestCoord ? String(pendingDestCoord.latitude) : '',
+                    destLng: pendingDestCoord ? String(pendingDestCoord.longitude) : '',
+                    pickupName: latestRequest.pickupLocation || 'Airport arrival',
+                    pickupLat: pendingPickupCoord ? String(pendingPickupCoord.latitude) : '',
+                    pickupLng: pendingPickupCoord ? String(pendingPickupCoord.longitude) : '',
+                  },
+                } as any);
+              }}
+              className="rounded-full gap-3 flex-row p-5 bg-tics-amber/35 border border-tics-amber/20"
+              style={{ alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Ionicons name="map" size={18} color="#fff" />
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 14 }}>
+                View Full Route Map
+              </SafeText>
+            </Pressable>
+          </View>
         )}
 
         {/* ── Assignment / Driver Assigned - Full driver card ── */}
@@ -900,7 +1115,7 @@ export default function LastMileCoordinationScreen() {
             }}
           >
             <View className="bg-tics-amber/35 border border-tics-amber/20 rounded-full p-6" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-              <Ionicons name="sparkles-outline" size={18} color="#fff" />
+              <Ionicons name="navigate-outline" size={18} color="#fff" />
               <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#fff', fontSize: 13 }}>Ask AI to plan my last mile</SafeText>
             </View>
           </Pressable>

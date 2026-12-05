@@ -9,6 +9,8 @@ import {
   History,
   MessageSquare,
   ArrowRight,
+  Clock,
+  Building2,
 } from 'lucide-react';
 import {
   addDoc,
@@ -20,7 +22,8 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { getFirebaseFirestore } from '../lib/firebase';
+import { httpsCallable } from 'firebase/functions';
+import { getFirebaseFirestore, getFirebaseFunctions } from '../lib/firebase';
 import { useAuthStore } from '../store/authStore';
 import type { RecoveryPlanDoc } from '../types';
 import PageHeader from '../components/ui/PageHeader';
@@ -104,6 +107,7 @@ export default function RecoveryPlansPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [responding, setResponding] = useState<Record<string, boolean>>({});
+  const [executingAction, setExecutingAction] = useState<Record<string, string | null>>({});
   const [responseTarget, setResponseTarget] = useState<RecoveryPlanDoc | null>(null);
   const [note, setNote] = useState('');
   const [filter, setFilter] = useState<FilterKey>('all');
@@ -117,10 +121,18 @@ export default function RecoveryPlansPage() {
       query(collection(db, 'recoveryPlans'), where('operatorId', '==', operator.uid)),
       (snap) => {
         const items = snap.docs.map((d) => ({ id: d.id, ...d.data() } as RecoveryPlanDoc));
+        const toMs = (value: any): number => {
+          if (!value) return 0;
+          if (typeof value === 'number') return value;
+          if (typeof value?.toMillis === 'function') return value.toMillis();
+          if (typeof value?.seconds === 'number') return value.seconds * 1000;
+          const parsed = Date.parse(String(value));
+          return Number.isFinite(parsed) ? parsed : 0;
+        };
         items.sort((a, b) => {
           const p = (STATUS_PRIORITY[a.status] ?? 9) - (STATUS_PRIORITY[b.status] ?? 9);
           if (p !== 0) return p;
-          return String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? ''));
+          return toMs(b.createdAt) - toMs(a.createdAt);
         });
         setPlans(items);
         setLoading(false);
@@ -157,6 +169,55 @@ export default function RecoveryPlansPage() {
     return plans.filter((p) => p.status === 'completed' || p.status === 'dismissed');
   }, [plans, filter]);
 
+  const handleExecuteRecoveryAction = async (
+    plan: RecoveryPlanDoc,
+    actionType: 'shift_pickup' | 'notify_hotel_late_arrival',
+  ) => {
+    if (!operator || !plan.tripId) return;
+    const key = plan.id || plan.tripId;
+    setExecutingAction((prev) => ({ ...prev, [key]: actionType }));
+    try {
+      const fn = httpsCallable<
+        { tripId: string; actionType: 'shift_pickup' | 'notify_hotel_late_arrival'; delayMinutes?: number },
+        { ok: boolean; shiftedAssignments?: number; shiftMins?: number; hotelName?: string }
+      >(getFirebaseFunctions(), 'executeRecoveryAction');
+      const delayMins = Number(plan.disruption?.details?.delayMinutes) || 45;
+      const res = await fn({
+        tripId: plan.tripId,
+        actionType,
+        ...(actionType === 'shift_pickup' ? { delayMinutes: delayMins } : {}),
+      });
+      if (actionType === 'shift_pickup') {
+        const count = res.data?.shiftedAssignments ?? 0;
+        const mins = res.data?.shiftMins ?? delayMins;
+        toast({
+          title: 'Pickup window shifted',
+          description:
+            count > 0
+              ? `Shifted ${count} active pickup${count === 1 ? '' : 's'} by +${mins}m and notified the traveler.`
+              : `Recorded +${mins}m pickup adjustment on the recovery plan.`,
+          tone: 'success',
+        });
+      } else {
+        toast({
+          title: 'Hotel late-arrival notice logged',
+          description: res.data?.hotelName
+            ? `Logged late check-in notice for ${res.data.hotelName}.`
+            : 'Logged late arrival alert for the traveler’s accommodation.',
+          tone: 'success',
+        });
+      }
+    } catch (err: any) {
+      toast({
+        title: 'Recovery action failed',
+        description: err?.message || 'Could not execute recovery action.',
+        tone: 'danger',
+      });
+    } finally {
+      setExecutingAction((prev) => ({ ...prev, [key]: null }));
+    }
+  };
+
   const handleRespond = async (plan: RecoveryPlanDoc, rawNote: string) => {
     if (!operator || !plan.tripId) return;
     const trimmed = rawNote.trim();
@@ -166,7 +227,7 @@ export default function RecoveryPlansPage() {
     try {
       const db = getFirebaseFirestore();
       // Rules only permit operatorResponse + updatedAt — status/actions untouched.
-      await updateDoc(doc(db, 'recoveryPlans', plan.tripId), {
+      await updateDoc(doc(db, 'recoveryPlans', plan.id || plan.tripId), {
         operatorResponse: { note: trimmed, respondedAt: serverTimestamp() },
         updatedAt: serverTimestamp(),
       });
@@ -289,36 +350,45 @@ export default function RecoveryPlansPage() {
           ) : (
             <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
               {visiblePlans.map((plan, cardIndex) => {
-                const doneCount = plan.actions.filter((a) => a.completed).length;
-                const progress = plan.actions.length ? Math.round((doneCount / plan.actions.length) * 100) : 0;
+                const actions = Array.isArray(plan.actions) ? plan.actions : [];
+                const disruption = plan.disruption ?? {
+                  type: 'advisory',
+                  severity: 'info' as const,
+                  title: 'Trip Disruption',
+                  message: 'Traveler recovery plan active.',
+                  detectedAt: '',
+                  basis: 'suggestion' as const,
+                };
+                const doneCount = actions.filter((a) => a.completed).length;
+                const progress = actions.length ? Math.round((doneCount / actions.length) * 100) : 0;
                 const needsAssist = plan.status === 'assistance_requested';
                 const terminal = plan.status === 'completed' || plan.status === 'dismissed';
 
                 return (
                   <article
-                    key={plan.tripId}
+                    key={plan.id || plan.tripId}
                     style={{ animationDelay: `${Math.min(cardIndex, 10) * 45}ms` }}
                     className={`card-hover overflow-hidden border-l-2 p-4 animate-cascade-in ${
-                      SEVERITY_ACCENT[plan.disruption.severity] ?? 'border-l-white/20'
+                      SEVERITY_ACCENT[disruption.severity] ?? 'border-l-white/20'
                     } ${needsAssist ? 'ring-1 ring-inset ring-accent-500/30' : ''}`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="flex min-w-0 items-start gap-2.5">
                         <span
                           className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-white/[0.04] ${
-                            SEVERITY_ICON[plan.disruption.severity] ?? 'text-ink-muted'
+                            SEVERITY_ICON[disruption.severity] ?? 'text-ink-muted'
                           }`}
                         >
                           <ShieldAlert className="h-4 w-4" strokeWidth={1.85} />
                         </span>
                         <div className="min-w-0">
-                          <h2 className="text-[15px] font-semibold leading-snug text-ink">{plan.disruption.title}</h2>
-                          <p className="mt-1 text-xs leading-relaxed text-ink-muted">{plan.disruption.message}</p>
+                          <h2 className="text-[15px] font-semibold leading-snug text-ink">{disruption.title}</h2>
+                          <p className="mt-1 text-xs leading-relaxed text-ink-muted">{disruption.message}</p>
                         </div>
                       </div>
                       <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                        <span className={SEVERITY_BADGE[plan.disruption.severity] ?? 'badge-blue'}>
-                          {plan.disruption.severity}
+                        <span className={SEVERITY_BADGE[disruption.severity] ?? 'badge-blue'}>
+                          {disruption.severity}
                         </span>
                         <span className={STATUS_BADGE[plan.status] ?? 'badge-gray'}>
                           {plan.status.replace('_', ' ')}
@@ -334,8 +404,8 @@ export default function RecoveryPlansPage() {
                       <div className="min-w-0">
                         <dt className="micro-label mb-1">Evidence</dt>
                         <dd>
-                          <span className={BASIS_BADGE[plan.disruption.basis] ?? 'badge-yellow'}>
-                            {basisLabel(plan.disruption.basis)}
+                          <span className={BASIS_BADGE[disruption.basis] ?? 'badge-yellow'}>
+                            {basisLabel(disruption.basis)}
                           </span>
                         </dd>
                       </div>
@@ -347,19 +417,21 @@ export default function RecoveryPlansPage() {
                       </div>
                     </dl>
 
-                    {needsAssist && plan.assistanceMessage && (
+                    {needsAssist && (plan.assistanceMessage || (plan as any).assistanceNote) && (
                       <div className="mt-3 rounded-xl border border-accent-500/25 bg-accent-500/[0.08] p-3">
                         <p className="mb-1 flex items-center gap-1.5 text-2xs font-medium uppercase tracking-[0.08em] text-accent-400">
                           <LifeBuoy className="h-3 w-3" /> Assistance requested
                         </p>
-                        <p className="text-[13px] leading-relaxed text-ink">“{plan.assistanceMessage}”</p>
+                        <p className="text-[13px] leading-relaxed text-ink">
+                          “{plan.assistanceMessage || (plan as any).assistanceNote}”
+                        </p>
                       </div>
                     )}
 
                     <div className="mt-3.5">
                       <div className="mb-2 flex items-center justify-between gap-3">
                         <p className="micro-label">Recovery steps</p>
-                        <p className="text-2xs tabular-nums text-ink-subtle">{doneCount}/{plan.actions.length} completed</p>
+                        <p className="text-2xs tabular-nums text-ink-subtle">{doneCount}/{actions.length} completed</p>
                       </div>
                       <div
                         className="mb-3 h-1.5 overflow-hidden rounded-full bg-white/10"
@@ -372,7 +444,7 @@ export default function RecoveryPlansPage() {
                         <div className="h-full rounded-full bg-success-500 transition-all duration-500" style={{ width: `${progress}%` }} />
                       </div>
                       <div className="space-y-1.5">
-                        {plan.actions.map((action) => (
+                        {actions.map((action) => (
                           <div
                             key={action.id}
                             className={`flex items-start gap-2.5 rounded-lg border p-2.5 ${
@@ -447,15 +519,41 @@ export default function RecoveryPlansPage() {
                     )}
 
                     {!terminal && (
-                      <div className="mt-3 flex justify-end border-t border-white/[0.06] pt-3">
+                      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={!!executingAction[plan.id || plan.tripId]}
+                            onClick={() => handleExecuteRecoveryAction(plan, 'shift_pickup')}
+                            className="btn-primary text-xs"
+                          >
+                            <Clock className="h-3.5 w-3.5" />
+                            {executingAction[plan.id || plan.tripId] === 'shift_pickup'
+                              ? 'Shifting…'
+                              : `Shift pickup (+${Number(disruption.details?.delayMinutes) || 45}m)`}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!!executingAction[plan.id || plan.tripId]}
+                            onClick={() => handleExecuteRecoveryAction(plan, 'notify_hotel_late_arrival')}
+                            className="btn-secondary text-xs"
+                          >
+                            <Building2 className="h-3.5 w-3.5" />
+                            {executingAction[plan.id || plan.tripId] === 'notify_hotel_late_arrival'
+                              ? 'Logging…'
+                              : (plan as any).hotelNotified
+                                ? 'Hotel notified'
+                                : 'Notify hotel'}
+                          </button>
+                        </div>
                         <button
                           onClick={() => {
                             setResponseTarget(plan);
                             setNote('');
                           }}
-                          className="btn-secondary"
+                          className="btn-secondary text-xs"
                         >
-                          <Send className="h-4 w-4" />
+                          <Send className="h-3.5 w-3.5" />
                           Respond to traveler
                         </button>
                       </div>

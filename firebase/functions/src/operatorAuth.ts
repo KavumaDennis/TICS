@@ -50,7 +50,9 @@ export const requestOperatorOnboarding = onCall(async (req) => {
   };
 
   const name = String(data.name ?? '').trim();
-  const email = String(data.email ?? req.auth?.token?.email ?? '').trim();
+  // Always trust the verified Firebase Auth token email rather than client-supplied email
+  // to prevent email spoofing in users/{uid}.email.
+  const email = String(req.auth?.token?.email ?? '').trim().toLowerCase();
   const country = String(data.country ?? '').trim();
   const lodgeName = String(data.lodgeName ?? '').trim();
   const phone = String(data.phone ?? '').trim();
@@ -221,8 +223,10 @@ export const syncOperatorClaims = onCall(async (req) => {
 
   const userSnap = await db.collection('users').doc(uid).get();
   const role = userSnap.data()?.role;
-  if (role !== 'operator' && role !== 'admin') {
-    throw new HttpsError('permission-denied', 'Account is not an approved operator or admin.');
+  // Never mint 'admin' custom claims from Firestore — admin claims must be
+  // provisioned out-of-band via Admin SDK scripts only.
+  if (role !== 'operator') {
+    throw new HttpsError('permission-denied', 'Account is not an approved operator.');
   }
 
   const userRecord = await admin.auth().getUser(uid);

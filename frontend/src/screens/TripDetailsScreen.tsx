@@ -8,8 +8,13 @@
 
 import { Fontisto, Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import TripEcosystemHub from '@/src/components/TripEcosystemHub';
+import EcosystemChatModal from '@/src/components/EcosystemChatModal';
+import { useAuthStore } from '@/src/store/useAuthStore';
+import { getActiveOperator } from '@/src/services/OperatorService';
+import { useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
@@ -71,7 +76,7 @@ function LocalTripInfo({ trip }: { trip: any }) {
           <View className='h-6 w-1.5 rounded absolute bg-tics-amber' />
           {/* <FontAwesome6 name="car-rear" size={16} color="black" className='ml-4' /> */}
           <View className='p-1 px-3 ml-3  rounded-full bg-tics-amber/25 border border-tics-amber/20'>
-            <Text className='text-tics-amber text-xs' style={{ fontFamily: 'ShareTech_400Regular'}}>Your destination</Text>
+            <Text className='text-tics-amber text-xs' style={{ fontFamily: 'ShareTech_400Regular' }}>Your destination</Text>
           </View>
         </View>
         <View>
@@ -95,9 +100,8 @@ function RegionalTripInfo({ trip, classification }: { trip: any; classification:
   const destInfo = classification?.destinationCountryInfo;
   return (
     <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-4xl" style={{ padding: 16, gap: 10 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <Ionicons name="earth-outline" size={16} color="#F59E0B" />
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#F59E0B', fontSize: 12, letterSpacing: 0.8 }}>
+      <View className='px-3 py-1 bg-amber-400/25 items-center rounded-full self-start'>
+        <SafeText className='text-[10px]' style={{ fontFamily: 'ShareTech_400Regular', color: '#F59E0B', letterSpacing: 0.9 }}>
           REGIONAL CROSSING
         </SafeText>
       </View>
@@ -129,9 +133,9 @@ function RegionalTripInfo({ trip, classification }: { trip: any; classification:
 function InternationalTripInfo({ trip, classification }: { trip: any; classification: any }) {
   const info = classification?.destinationCountryInfo;
   return (
-    <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-3xl" style={{ padding: 16, gap: 12 }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#3B82F6', fontSize: 12, letterSpacing: 0.8 }}>
+    <View className="bg-tics-amber/25 border border-tics-amber/10 rounded-4xl" style={{ padding: 16, gap: 12 }}>
+      <View className='px-3 py-1 bg-tics-amber/35 border border-tics-amber/20 rounded-full self-start' style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <SafeText className='text-[10px]' style={{ fontFamily: 'ShareTech_400Regular', color: '#3B82F6', letterSpacing: 0.9 }}>
           INTERNATIONAL TRAVEL
         </SafeText>
       </View>
@@ -231,6 +235,22 @@ export default function TripDetailsScreen() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const [tab, setTab] = useState<Tab>('overview');
+  const [chatOpen, setChatOpen] = useState(false);
+  const [linkedOperator, setLinkedOperator] = useState<{ operatorId: string; operatorName?: string } | null>(null);
+  const uid = useAuthStore((s) => s.token) || '';
+
+  useEffect(() => {
+    if (!uid || !id) return;
+    let active = true;
+    getActiveOperator(uid, id)
+      .then((rel) => {
+        if (active && rel?.operatorId) {
+          setLinkedOperator({ operatorId: rel.operatorId, operatorName: rel.operatorName });
+        }
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [uid, id]);
 
   const trips = useTripStore((s) => s.trips);
   const trip = useMemo(() => trips.find((t) => t.id === id) ?? null, [id, trips]);
@@ -274,7 +294,7 @@ export default function TripDetailsScreen() {
 
   const handleDeleteTrip = () => {
     if (!trip) return;
-    Alert.alert(
+    showAppAlert(
       'Delete Trip',
       `Are you sure you want to permanently delete "${trip.title}"? Associated monitoring data will also be removed.`,
       [
@@ -287,7 +307,7 @@ export default function TripDetailsScreen() {
               await deleteTrip(trip.id);
               router.back();
             } catch (e: any) {
-              Alert.alert('Delete Failed', e?.message ?? 'Could not delete trip.');
+              showAppAlert('Delete Failed', e?.message ?? 'Could not delete trip.');
             }
           },
         },
@@ -437,8 +457,8 @@ export default function TripDetailsScreen() {
                 {/* Weather section (show for all types) */}
                 {showLiveTracking && (
                   <Pressable onPress={() => router.push(({ pathname: `/monitoring/${trip.id}` } as any))} style={{ opacity: 1 }}>
-                    <View className="p-3 border border-tics-amber/40 bg-white/[0.06] rounded-4xl" style={{ backgroundColor: 'rgba(255,255,255,0.04)' }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
+                    <View className="p-3 border border-tics-amber/15 bg-tics-amber/25 rounded-4xl">
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 15 }}>
                         <Ionicons name="partly-sunny" size={18} color="#FBBF24" />
                         <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11 }}>WEATHER AT DESTINATION</SafeText>
                       </View>
@@ -542,7 +562,7 @@ export default function TripDetailsScreen() {
                   </Pressable>
                   <Pressable style={{ flex: 1 }} onPress={() => router.push(({ pathname: `/bookings/${trip.id}` } as any))}>
                     <View className="bg-white/[0.05] border border-tics-amber/50 rounded-full p-6" style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-                      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#1e56cd', fontSize: 13 }}>Bookings</SafeText>
+                      <SafeText className='text-tics-text' style={{ fontFamily: 'ShareTech_400Regular', fontSize: 13 }}>Bookings</SafeText>
                     </View>
                   </Pressable>
                 </View>
@@ -550,8 +570,8 @@ export default function TripDetailsScreen() {
                 {/* Coordinate Journey CTA — only for regional/international trips (last-mile coordination) */}
                 {!isLocal && (
                   <Pressable onPress={() => router.push(({ pathname: `/last-mile/${trip.id}` } as any))} className="active:opacity-90">
-                    <View className="rounded-3xl bg-tics-amber/25 border border-tics-amber/10" style={{ padding: 18 }}>
-                      <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', fontSize: 12, letterSpacing: 0.8, marginBottom: 12 }}>
+                    <View className="rounded-4xl bg-tics-amber/25 border border-tics-amber/10" style={{ padding: 18 }}>
+                      <SafeText className='px-3 py-1 rounded-full bg-tics-green/30 self-start text-[10px]' style={{ fontFamily: 'ShareTech_400Regular', color: '#22C55E', letterSpacing: 0.9, marginBottom: 12 }}>
                         COORDINATE JOURNEY
                       </SafeText>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -577,8 +597,8 @@ export default function TripDetailsScreen() {
             {/* ═══ FLIGHTS / ROUTE TAB ═══ */}
             {tab === 'flights' && (
               <View style={{ gap: 12 }}>
-                <View style={{ padding: 18 }} className="rounded-3xl bg-tics-amber/25 border border-tics-amber/10">
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: isCompletedOrCancelled ? '#64748B' : isLocal ? '#22C55E' : '#60A5FA', fontSize: 12, letterSpacing: 0.8, marginBottom: 12 }}>
+                <View style={{ padding: 18 }} className="rounded-4xl bg-tics-amber/25 border border-tics-amber/10">
+                  <SafeText className='px-3 py-1 border-tics-amber/20 bg-tics-amber/35 self-start rounded-full text-[10px]' style={{ fontFamily: 'ShareTech_400Regular', color: isCompletedOrCancelled ? '#64748B' : isLocal ? '#22C55E' : '#60A5FA', letterSpacing: 0.8, marginBottom: 12 }}>
                     {isLocal ? 'ROUTE DETAILS' : isCompletedOrCancelled ? 'FLIGHT SUMMARY' : 'LIVE FLIGHT DATA'}
                   </SafeText>
 
@@ -641,8 +661,12 @@ export default function TripDetailsScreen() {
             {/* ═══ CONNECTIONS TAB ═══ */}
             {tab === 'connections' && (
               <View style={{ gap: 12 }}>
-                <View className="rounded-3xl bg-tics-amber/25 border border-tics-amber/10" style={{ padding: 18 }}>
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: isCompletedOrCancelled ? '#64748B' : '#A78BFA', fontSize: 12, letterSpacing: 0.8, marginBottom: 12 }}>ROUTE</SafeText>
+                <View className="rounded-4xl bg-tics-amber/25 border border-tics-amber/10" style={{ padding: 18 }}>
+                  <SafeText
+                  className='bg-tics-amber/35 border border-tics-amber/20 rounded-full self-start px-3 py-1 text-[10px]'
+                    style={{ fontFamily: 'ShareTech_400Regular', color: isCompletedOrCancelled ? '#64748B' : '#A78BFA', fontSize: 12, letterSpacing: 0.8, marginBottom: 12 }}>
+                    ROUTE
+                  </SafeText>
                   <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                     <View>
                       <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: isCompletedOrCancelled ? '#94a3b8' : '#f8fafc', fontSize: 22 }}>{toCode(trip.from)}</SafeText>
@@ -717,11 +741,29 @@ export default function TripDetailsScreen() {
               </View>
             )}
 
+            <TripEcosystemHub
+              tripId={trip.id}
+              tripTitle={trip.title}
+              companionEmails={Array.isArray((trip as any).companionEmails) ? (trip as any).companionEmails : []}
+              onOpenChat={() => setChatOpen(true)}
+            />
+
             <DestinationCarousel trip={trip} />
 
           </ScrollView>
         </View>
       </View>
+      <EcosystemChatModal
+        visible={chatOpen}
+        onClose={() => setChatOpen(false)}
+        title={linkedOperator?.operatorName || `${trip.title} — Operator Desk`}
+        entityType="recovery"
+        entityId={trip.id}
+        tripId={trip.id}
+        travelerId={uid}
+        operatorId={linkedOperator?.operatorId || (trip as any).operatorId || null}
+        currentUserId={uid}
+      />
       <PersistentTabBar />
     </>
   );

@@ -363,15 +363,77 @@ export const EventsProvider = {
 
     console.log(`[EventsProvider] getEvents: global=${global}, useLocation=${useLocation}, lat=${lat}, lng=${lng}, radius=${radiusKm}km`);
 
-    // Fetch from Ticketmaster
-    const rawEvents = global
-      ? await fetchFromTicketmasterGlobal(dateRange?.start, dateRange?.end)
-      : await fetchFromTicketmaster(lat!, lng!, radiusKm, dateRange?.start, dateRange?.end);
+    // 1. Query unified backend proxy (curated Firestore regional events + Ticketmaster v2 via Secret Manager)
+    const proxyEvents: Event[] = [];
+    try {
+      const { discoverEventsProxy } = await import('@/src/firebase/callables');
+      const rawProxy = await discoverEventsProxy({
+        lat: useLocation ? lat : undefined,
+        lng: useLocation ? lng : undefined,
+        radiusKm,
+      });
+      for (const item of rawProxy) {
+        const startDt = new Date(item.startDate || Date.now());
+        if (Number.isNaN(startDt.getTime())) continue;
+        const endDt = item.endDate ? new Date(item.endDate) : startDt;
+        const coords: DestinationCoordinates = item.coordinates || { lat: lat ?? 0, lng: lng ?? 0 };
+        const title = String(item.title || 'Event');
+        proxyEvents.push({
+          id: String(item.id),
+          title,
+          slug: title.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+          description: String(item.description || ''),
+          shortDescription: String(item.shortDescription || item.description || '').slice(0, 140),
+          category: mapCategory(String(item.category || 'Culture')),
+          subcategory: String(item.category || ''),
+          country: String(item.venue?.country || ''),
+          city: String(item.venue?.city || ''),
+          coordinates: coords,
+          venue: {
+            name: String(item.venue?.name || 'Local Venue'),
+            address: String(item.venue?.address || ''),
+            coordinates: coords,
+            capacity: 0,
+            website: item.ticketUrl || '',
+            phone: '',
+          } as EventVenue,
+          images: item.imageUrl
+            ? [{ url: String(item.imageUrl), caption: '', credit: '' } as DestinationImage]
+            : [{ url: 'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?w=400', caption: '', credit: '' }],
+          startDate: startDt,
+          endDate: Number.isNaN(endDt.getTime()) ? startDt : endDt,
+          ticketUrl: item.ticketUrl || '',
+          ticketPrice: '',
+          organizer: String(item.source === 'firestore' ? 'TICS Regional' : item.category || 'Event'),
+          website: item.ticketUrl || '',
+          popularity: 65,
+          rating: 4.4,
+          destinationId: '',
+          relatedEventIds: [],
+          tags: [String(item.category || 'event'), String(item.source || 'firestore')].filter(Boolean),
+          featured: item.source === 'firestore',
+          trending: false,
+          active: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+      }
+    } catch {
+      // Fall back gracefully to direct client Ticketmaster if backend proxy unavailable
+    }
 
-    // Transform raw Ticketmaster events into our Event model
-    const ticketmasterEvents: Event[] = rawEvents
-      .map(transformTicketmasterEvent)
-      .filter((e): e is Event => e !== null);
+    // 2. Supplement with direct Ticketmaster only if proxy returned 0 and a client key exists
+    let directEvents: Event[] = [];
+    if (proxyEvents.length === 0 && getTicketmasterKey()) {
+      const rawEvents = global
+        ? await fetchFromTicketmasterGlobal(dateRange?.start, dateRange?.end)
+        : await fetchFromTicketmaster(lat!, lng!, radiusKm, dateRange?.start, dateRange?.end);
+      directEvents = rawEvents
+        .map(transformTicketmasterEvent)
+        .filter((e): e is Event => e !== null);
+    }
+
+    const ticketmasterEvents: Event[] = proxyEvents.length > 0 ? proxyEvents : directEvents;
 
     console.log(`[EventsProvider] Transformed ${ticketmasterEvents.length} events`);
 

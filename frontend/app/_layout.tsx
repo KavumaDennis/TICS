@@ -10,7 +10,7 @@
  *  • Listeners are keyed by tripId so switching trips has zero latency.
  *  • Cleanup runs when auth state changes (logout).
  */
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@react-navigation/native';
 import { Stack } from 'expo-router';
@@ -26,9 +26,15 @@ import {
   useFonts,
   ShareTech_400Regular,
 } from '@expo-google-fonts/share-tech';
+import {
+  Syne_700Bold,
+  Syne_800ExtraBold,
+} from '@expo-google-fonts/syne';
 
-import { darkNavTheme } from '@/src/constants/theme';
+import { colors, darkNavTheme } from '@/src/constants/theme';
+import AppBackgroundLayer from '@/src/components/AppBackgroundLayer';
 import { usePushNotifications } from '@/src/hooks/usePushNotifications';
+import { useLiveSurfaces } from '@/src/hooks/useLiveSurfaces';
 import { useAppStore } from '@/src/store/appStore';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useTripStore } from '@/src/store/tripStore';
@@ -50,6 +56,7 @@ import AIHubTab from '@/src/components/AIHubButton';
 import AIHubBottomSheet from '@/src/components/AIHubBottomSheet';
 import { StageProvider } from '@/src/motion/StageProvider';
 import { ToastHost } from '@/src/components/ui/ToastProvider';
+import { GlobalAlertHost } from '@/src/components/AlertModal';
 import AppOpenSplashOverlay from '@/src/components/AppOpenSplashOverlay';
 
 /**
@@ -88,15 +95,25 @@ export function ErrorBoundary({ error, reset }: { error: Error; reset: () => voi
   );
 }
 
-export default function RootLayout() {
-  const [fontsLoaded] = useFonts({
-    ShareTech_400Regular,
-  });
+const renderScreenLayout = ({ children }: { children: React.ReactElement }) => (
+  <View style={{ flex: 1 }}>
+    <AppBackgroundLayer />
+    {children}
+  </View>
+);
 
-  const hydrate = useAuthStore((s) => s.hydrate);
-  const hydrated = useAuthStore((s) => s.hydrated);
-  const appHydrate = useAppStore((s) => s.hydrate);
-  const appHydrated = useAppStore((s) => s.hydrated);
+const ROOT_STACK_OPTIONS = {
+  headerShown: false,
+  contentStyle: { backgroundColor: 'transparent' },
+  animation: 'none' as const,
+};
+
+/**
+ * Isolated Firestore & presence listener orchestrator.
+ * Kept in its own memoized component so live trips/location store updates
+ * never trigger re-renders of the navigation Stack or global overlays.
+ */
+const RootListeners = memo(function RootListeners() {
   const uid = useAuthStore((s) => s.token);
 
   // Trip store
@@ -115,9 +132,7 @@ export default function RootLayout() {
   const stopWeather = useWeatherStore((s) => s.stopWeatherListener);
   const startFlight = useFlightMonitoringStore((s) => s.startFlightMonitoringListener);
   const stopFlight = useFlightMonitoringStore((s) => s.stopFlightMonitoringListener);
-  const startMobility = useMobilityStore((s) => s.startMobilityListener);
   const stopMobility = useMobilityStore((s) => s.stopMobilityListener);
-  const startTransport = useTransportStore((s) => s.startListener);
   const stopTransport = useTransportStore((s) => s.stopListener);
 
   // User-level stores
@@ -140,12 +155,9 @@ export default function RootLayout() {
   // Track which tripIds have active per-trip listeners
   const activeTripListeners = useRef<Set<string>>(new Set());
 
-
   usePushNotifications();
+  useLiveSurfaces();
 
-  // Hydrate on mount
-  useEffect(() => { hydrate(); }, [hydrate]);
-  useEffect(() => { appHydrate(); }, [appHydrate]);
   useEffect(() => { void hydrateSharing(uid); }, [hydrateSharing, uid]);
 
   // Presence is independent of location permission and sharing preference.
@@ -165,35 +177,6 @@ export default function RootLayout() {
     if (uid) return;
     void stopPresence({ removeNode: true });
   }, [uid]);
-
-  //Hide na d show status bar on android for immersive mode
-  useEffect(() => {
-    if (Platform.OS !== "android") return;
-
-    async function enableImmersiveMode() {
-      try {
-        await NavigationBar.setVisibilityAsync("hidden");
-        await NavigationBar.setBehaviorAsync("overlay-swipe");
-        await NavigationBar.setBackgroundColorAsync("#00000000");
-      } catch (e) {
-        console.log("NavigationBar:", e);
-      }
-    }
-
-    enableImmersiveMode();
-  }, []);
-
-  // Safety net – force hydration to complete after 15 seconds no matter what.
-  useEffect(() => {
-    const t = setTimeout(() => {
-      if (!hydrated || !appHydrated) {
-        console.warn("[ROOT] Forcing hydration complete after timeout");
-        if (!hydrated) useAuthStore.setState({ hydrated: true });
-        if (!appHydrated) useAppStore.setState({ hydrated: true });
-      }
-    }, 15_000);
-    return () => clearTimeout(t);
-  }, [hydrated, appHydrated]);
 
   // Auth-level listeners (start/stop on uid change)
   useEffect(() => {
@@ -263,39 +246,79 @@ export default function RootLayout() {
     });
   }, [trips, uid]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  return null;
+});
 
-  console.log("fontsLoaded:", fontsLoaded);
-  console.log("hydrated:", hydrated);
-  console.log("appHydrated:", appHydrated);
+export default function RootLayout() {
+  const [fontsLoaded] = useFonts({
+    ShareTech_400Regular,
+    Syne_700Bold,
+    Syne_800ExtraBold,
+  });
+
+  const hydrate = useAuthStore((s) => s.hydrate);
+  const hydrated = useAuthStore((s) => s.hydrated);
+  const appHydrate = useAppStore((s) => s.hydrate);
+  const appHydrated = useAppStore((s) => s.hydrated);
+
+  // Hydrate on mount
+  useEffect(() => { hydrate(); }, [hydrate]);
+  useEffect(() => { appHydrate(); }, [appHydrate]);
+
+  // Hide navigation bar on android for immersive mode
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+
+    async function enableImmersiveMode() {
+      try {
+        await NavigationBar.setVisibilityAsync("hidden");
+        await NavigationBar.setBehaviorAsync("overlay-swipe");
+        await NavigationBar.setBackgroundColorAsync("#00000000");
+      } catch {
+        // Ignore on unsupported Android versions
+      }
+    }
+
+    enableImmersiveMode();
+  }, []);
+
+  // Safety net – force hydration to complete after 15 seconds no matter what.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (!hydrated || !appHydrated) {
+        if (!hydrated) useAuthStore.setState({ hydrated: true });
+        if (!appHydrated) useAppStore.setState({ hydrated: true });
+      }
+    }, 15_000);
+    return () => clearTimeout(t);
+  }, [hydrated, appHydrated]);
 
   const appReady = Boolean(fontsLoaded && hydrated && appHydrated);
 
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: darkNavTheme.colors.background }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bg }}>
+      <AppBackgroundLayer />
+      <RootListeners />
       {appReady ? (
         <QueryClientProvider client={queryClient}>
         <ThemeProvider value={darkNavTheme}>
           <StageProvider>
             <Stack
-              screenOptions={{
-                headerShown: false,
-                contentStyle: { backgroundColor: darkNavTheme.colors.background },
-                animation: "fade",
-                animationDuration: 180,
-              }}
+              screenLayout={renderScreenLayout}
+              screenOptions={ROOT_STACK_OPTIONS}
             >
               <Stack.Screen name="index" />
-              <Stack.Screen name="onboarding/splash" />
-              <Stack.Screen name="onboarding/intro" />
-              <Stack.Screen name="onboarding/monitoring" />
-              <Stack.Screen name="onboarding/recommendations" />
-              <Stack.Screen name="onboarding/coordination" />
-              <Stack.Screen name="auth/login" />
-              <Stack.Screen name="auth/register" />
+              <Stack.Screen name="onboarding/splash" options={{ animation: 'fade' }} />
+              <Stack.Screen name="onboarding/intro" options={{ animation: 'fade' }} />
+              <Stack.Screen name="onboarding/monitoring" options={{ animation: 'fade' }} />
+              <Stack.Screen name="onboarding/recommendations" options={{ animation: 'fade' }} />
+              <Stack.Screen name="onboarding/coordination" options={{ animation: 'fade' }} />
+              <Stack.Screen name="auth/login" options={{ animation: 'fade' }} />
+              <Stack.Screen name="auth/register" options={{ animation: 'fade' }} />
               <Stack.Screen name="(tabs)" />
               <Stack.Screen name="dashboard" />
               <Stack.Screen name="trip-input" />
-              <Stack.Screen name="trips/[id]" />
+              <Stack.Screen name="trips/[id]/index" />
               <Stack.Screen name="trips/[id]/map" />
               <Stack.Screen name="trip/email-sync" />
               <Stack.Screen name="trip/booking-import" />
@@ -317,6 +340,14 @@ export default function RootLayout() {
               <Stack.Screen name="explore/weekend-escapes" />
               <Stack.Screen name="explore/events" />
               <Stack.Screen name="explore/discovery" />
+              <Stack.Screen
+                name="wrapped/index"
+                options={{ presentation: 'fullScreenModal', animation: 'fade' }}
+              />
+              <Stack.Screen
+                name="wrapped/[year]"
+                options={{ presentation: 'fullScreenModal', animation: 'fade' }}
+              />
             </Stack>
           </StageProvider>
           <StatusBar hidden />
@@ -325,6 +356,8 @@ export default function RootLayout() {
           <AIHubBottomSheet />
           {/* Global masked-reveal toast notifications */}
           <ToastHost />
+          {/* Global bottom-sheet alerts */}
+          <GlobalAlertHost />
         </ThemeProvider>
         </QueryClientProvider>
       ) : null}

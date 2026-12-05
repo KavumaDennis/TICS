@@ -126,6 +126,9 @@ export default function RideRequestsPage() {
       query(collection(db, 'drivers'), where('operatorId', '==', operator.uid), where('active', '==', true)),
       (snap) => {
         setDrivers(snap.docs.map(d => ({ ...d.data() as DriverDoc, id: d.id })));
+      },
+      (err) => {
+        console.error('Failed to load drivers:', err);
       }
     );
 
@@ -159,6 +162,7 @@ export default function RideRequestsPage() {
         operatorId: operator.uid,
         operatorName: (operator as any).name || '',
         driverId: driver.id,
+        driverUid: (driver as any).driverUid || null,
         driverName: driver.name,
         driverPhone: driver.phone || 'N/A',
         vehicle: driver.vehicle,
@@ -184,6 +188,16 @@ export default function RideRequestsPage() {
         assignedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      // Keep trip.lastMileStatus synchronized with the new assignment
+      if (selectedRequest.tripId) {
+        await updateDoc(doc(db, 'trips', selectedRequest.tripId), {
+          lastMileStatus: 'assigned',
+          assignmentId: assignmentRef.id,
+          assignedDriverId: driver.id,
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
 
       toast({
         title: 'Driver assigned',
@@ -334,10 +348,12 @@ export default function RideRequestsPage() {
               )}
 
               <div className="mt-auto flex flex-col gap-2 border-t border-white/[0.06] pt-3.5 sm:flex-row sm:justify-end">
-                <Link to={`/travelers/${req.tripId}`} className="btn-secondary">
-                  View trip
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
+                {req.tripId && (
+                  <Link to={`/travelers/${req.tripId}`} className="btn-secondary">
+                    View trip
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                )}
                 <button onClick={() => setSelectedRequest(req)} className="btn-primary">
                   <UserCheck className="h-4 w-4" />
                   Assign driver

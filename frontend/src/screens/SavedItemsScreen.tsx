@@ -17,7 +17,7 @@ import { startOperatorMatchForDestination } from '@/src/utils/operatorMatchBridg
 const TYPE_META: Record<SavedItem['itemType'], { icon: string; color: string; label: string }> = {
   alert:          { icon: 'warning-outline',   color: '#EF4444', label: 'Alert'          },
   recommendation: { icon: 'bulb-outline',       color: '#22C55E', label: 'Recommendation' },
-  insight:        { icon: 'sparkles-outline',   color: '#3B82F6', label: 'Insight'        },
+  insight:        { icon: 'analytics-outline',  color: '#3B82F6', label: 'Insight'        },
 };
 
 type Filter = 'all' | SavedItem['itemType'];

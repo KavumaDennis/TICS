@@ -9,9 +9,11 @@ import TripCard from '@/src/components/TripCard';
 import { useTripStore } from '@/src/store/tripStore';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { isTripActive, isTripCompleted } from '@/src/utils/tripStatus';
+import { airlineName } from '@/src/utils/airlineDisplay';
 import { useAlertModal } from '@/src/components/AlertModal';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { SearchField } from '@/src/components/SearchField';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
 
 export default function TripsScreen() {
   const router = useRouter();
@@ -29,11 +31,11 @@ export default function TripsScreen() {
     if (!q) return trips;
     return trips.filter(
       (t) =>
-        t.title?.toLowerCase().includes(q) ||
-        t.from?.toLowerCase().includes(q) ||
-        t.to?.toLowerCase().includes(q) ||
-        t.flightNumber?.toLowerCase().includes(q) ||
-        t.airline?.toLowerCase().includes(q)
+        (typeof t.title === 'string' && t.title.toLowerCase().includes(q)) ||
+        (typeof t.from === 'string' && t.from.toLowerCase().includes(q)) ||
+        (typeof t.to === 'string' && t.to.toLowerCase().includes(q)) ||
+        (typeof t.flightNumber === 'string' && t.flightNumber.toLowerCase().includes(q)) ||
+        airlineName(t.airline).toLowerCase().includes(q)
     );
   }, [trips, search]);
 
@@ -71,15 +73,22 @@ export default function TripsScreen() {
           <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-2 ml-2  text-tics-muted text-[12px] leading-5">Create and manage trips after signing in.</SafeText>
 
           <View className="mt-5 flex-row gap-3">
-            <Pressable onPress={() => router.push('/auth/login')} className="flex-1 rounded-full bg-tics-amber/35 border border-tics-amber/20 p-6">
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-center text-[13px] text-tics-text">Login</SafeText>
-            </Pressable>
-            <Pressable
+            <InteractiveActionButton
+              label="Login"
+              onPress={() => router.push('/auth/login')}
+              effect="pulse"
+              containerClassName="flex-1"
+              className="rounded-full bg-tics-amber/35 border border-tics-amber/20 p-6"
+              textClassName="text-center text-[13px] text-tics-text"
+            />
+            <InteractiveActionButton
+              label="Register"
               onPress={() => router.push('/auth/register')}
-              className="flex-1 rounded-full border border-tics-amber/50 bg-white/[0.06] p-6"
-            >
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-center text-[13px] text-tics-text">Register</SafeText>
-            </Pressable>
+              effect="pulse"
+              containerClassName="flex-1"
+              className="rounded-full border border-tics-amber/50 bg-white/[0.06] p-6"
+              textClassName="text-center text-[13px] text-tics-text"
+            />
           </View>
         </Card>
       </View>
@@ -90,9 +99,13 @@ export default function TripsScreen() {
     <View className="flex-1 p-1">
       <View className="p-2 flex-row items-center justify-between gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full mb-3">
         <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[17px] ml-2">My Trips</SafeText>
-        <Pressable onPress={() => router.push('/trip/add' as any)} className="bg-tics-amber/35 border border-tics-amber/20 px-5 py-4 rounded-full">
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[12px] text-tics-text">+ New Trip</SafeText>
-        </Pressable>
+        <InteractiveActionButton
+          label="+ New Trip"
+          onPress={() => router.push('/trip/add' as any)}
+          effect="pulse"
+          className="bg-tics-amber/35 border border-tics-amber/20 px-5 py-2.5 rounded-full"
+          textClassName="text-[12px] text-tics-text"
+        />
       </View>
 
       {/* Search bar */}
@@ -119,7 +132,7 @@ export default function TripsScreen() {
               <View className="">
                 <SafeText
                   style={{ fontFamily: 'ShareTech_400Regular' }}
-                  className="text-tics-amber text-[16px] ml-2"
+                  className="text-tics-amber text-xl ml-2"
                 >
                   Active Trips ({activeTrips.length})
                 </SafeText>
@@ -134,7 +147,7 @@ export default function TripsScreen() {
                 <View className="flex-row items-center justify-between">
                   <SafeText
                     style={{ fontFamily: 'ShareTech_400Regular' }}
-                    className="text-tics-text text-lg font-sharetech"
+                    className="text-tics-amber text-xl font-sharetech"
                   >
                     Completed Trips ({completedTrips.length})
                   </SafeText>

@@ -22,6 +22,7 @@ import type { NearbyPlace } from '@/src/modules/explore/types/nearme';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { FallbackImage } from '@/src/modules/explore/components/FallbackImage';
 import { MorphIcon } from '@/src/components/ui/MorphIcon';
+import { openSafeExternalUrl } from '@/src/utils/safeUrl';
 
 /* ── Props ──────────────────────────────────────────────────────────────────── */
 
@@ -58,7 +59,7 @@ function NearMePlaceDetailComponent({
 
   const handleWebsite = useCallback(() => {
     if (place.website) {
-      Linking.openURL(place.website);
+      void openSafeExternalUrl(place.website);
     }
   }, [place.website]);
 
@@ -75,7 +76,7 @@ function NearMePlaceDetailComponent({
     : `${place.distance.toFixed(1)}km`;
 
   return (
-    <View className="flex-1 bg-[#0a0b1e] p-1">
+    <View className="flex-1 p-1">
       {/* Header */}
       <View className="relative">
         <FallbackImage
@@ -297,7 +298,7 @@ function NearMePlaceDetailComponent({
       </ScrollView>
 
       {/* Bottom action bar */}
-      <View className="bg-[#0a0b1e] border-t border-white/[0.08] py-3 pb-3">
+      <View className="bg-[#0a0b1e]/80 border-t border-white/[0.08] py-3 pb-3">
         <View className="flex-row items-center gap-2">
           <TouchableOpacity
             className="flex-1 bg-tics-amber/35 border border-tics-amber/20 rounded-full py-6 items-center flex-row justify-center gap-2"

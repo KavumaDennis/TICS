@@ -4,7 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Pressable, Text, View, Dimensions, Animated, ScrollView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
-// import { Text } from '@/src/components/responsive/Text';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -62,7 +62,7 @@ export default function OnboardingShell({
   }, []);
 
   return (
-    <View className="flex-1" style={{ paddingTop: Math.max(insets.top, 16), paddingBottom: Math.max(insets.bottom, 12) }}>
+    <View className="flex-1" style={{ paddingTop: Math.max(insets.top, 16), }}>
       {/* Animated background image slider */}
       {backgroundImage && (
         <Animated.View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, opacity: fadeAnim }}>
@@ -135,31 +135,27 @@ export default function OnboardingShell({
             </View>
 
             {/* Primary button */}
-            <Pressable
+            <InteractiveActionButton
+              label={primaryLabel}
               onPress={onPrimary}
-              className="active:opacity-92 rounded-full p-6 bg-tics-amber/35"
-              style={{ alignItems: 'center' }}
-            >
-              <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[16px] text-white font-semibold">
-                {primaryLabel}
-              </Text>
-            </Pressable>
+              effect="pulse"
+              className="rounded-full p-6 bg-tics-amber/35"
+              textClassName="text-[16px] text-white font-semibold"
+            />
 
             {/* Secondary button */}
             {secondaryLabel && onSecondary && (
-              <Pressable
+              <InteractiveActionButton
+                label={secondaryLabel}
+                onPress={onSecondary}
+                effect="pulse"
                 style={{
-                  alignItems: 'center',
                   borderWidth: 1,
                   borderColor: 'rgba(255,255,255,0.15)',
                 }}
-                onPress={onSecondary}
-                className="active:opacity-80 p-6 rounded-full"
-              >
-                <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-tics-muted">
-                  {secondaryLabel}
-                </Text>
-              </Pressable>
+                className="p-6 rounded-full"
+                textClassName="text-[14px] text-tics-muted"
+              />
             )}
           </View>
         </View>

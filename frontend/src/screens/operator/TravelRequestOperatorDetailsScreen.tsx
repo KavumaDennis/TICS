@@ -10,20 +10,19 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Linking,
   Pressable,
   ScrollView,
   View,
 } from 'react-native';
+import { showAppAlert } from '@/src/components/AlertModal';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { doc, getDoc } from 'firebase/firestore';
 
 import PersistentTabBar from '@/src/components/PersistentTabBar';
 import ProgressTracker from '@/src/components/ProgressTracker';
 import { SafeText } from '@/src/components/responsive/SafeText';
-import { getFirebaseFirestore } from '@/src/firebase/firebaseApp';
+import { fetchOperatorById } from '@/src/services/OperatorService';
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useTripRequestStore } from '@/src/store/tripRequestStore';
 import { FLOW_STEP_STATES, buildFlowSteps } from './flowSteps';
@@ -46,49 +45,29 @@ export default function TravelRequestOperatorDetailsScreen() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!operatorId) return;
+    if (!operatorId) {
+      setError('Operator not found.');
+      setLoading(false);
+      return;
+    }
+    let mounted = true;
     (async () => {
       try {
         setLoading(true);
         setError(null);
-        const db = getFirebaseFirestore();
-
-        let opData: OperatorDoc & { id: string } | null = null;
-
-        try {
-          const snap = await getDoc(doc(db, 'users', operatorId));
-          if (snap.exists()) {
-            opData = { id: snap.id, ...snap.data() } as OperatorDoc & { id: string };
-          }
-        } catch {}
-
-        if (!opData) {
-          try {
-            const snap = await getDoc(doc(db, 'operators', operatorId));
-            if (snap.exists()) {
-              opData = { id: snap.id, ...snap.data() } as OperatorDoc & { id: string };
-            }
-          } catch {}
-        } else if (!opData.gallery || !opData.gallery.images?.length) {
-          // The canonical profile lives in users; the legacy operators doc may
-          // hold the gallery if the profile was saved before the users mirror.
-          try {
-            const snap = await getDoc(doc(db, 'operators', operatorId));
-            if (snap.exists()) {
-              const legacy = snap.data() as OperatorDoc;
-              if (legacy.gallery) opData.gallery = legacy.gallery;
-            }
-          } catch {}
-        }
-
+        const opData = await fetchOperatorById(operatorId);
+        if (!mounted) return;
         if (opData) setOperator(opData);
         else setError('Operator not found.');
       } catch (e: any) {
-        setError(e.message || 'Failed to load operator details.');
+        if (mounted) setError(e.message || 'Failed to load operator details.');
       } finally {
-        setLoading(false);
+        if (mounted) setLoading(false);
       }
     })();
+    return () => {
+      mounted = false;
+    };
   }, [operatorId]);
 
   const handleSendRequest = useCallback(() => {
@@ -105,19 +84,19 @@ export default function TravelRequestOperatorDetailsScreen() {
 
   const handleCall = useCallback((phone: string) => {
     Linking.openURL(`tel:${phone}`).catch(() => {
-      Alert.alert('Error', 'Unable to initiate call.');
+      showAppAlert('Error', 'Unable to initiate call.');
     });
   }, []);
 
   const handleWhatsApp = useCallback((phone: string) => {
     Linking.openURL(`https://wa.me/${phone.replace(/[^0-9]/g, '')}`).catch(() => {
-      Alert.alert('Error', 'Unable to open WhatsApp.');
+      showAppAlert('Error', 'Unable to open WhatsApp.');
     });
   }, []);
 
   if (loading) {
     return (
-      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e', }}>
+      <View className='p-1' style={{ flex: 1, backgroundColor: 'transparent' }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <ActivityIndicator size={32} color="#3B82F6" />
@@ -129,7 +108,7 @@ export default function TravelRequestOperatorDetailsScreen() {
 
   if (error || !operator) {
     return (
-      <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+      <View className='p-1' style={{ flex: 1, backgroundColor: 'transparent' }}>
         <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
           <Ionicons name="alert-circle" size={48} color="#EF4444" style={{ marginBottom: 16 }} />
@@ -153,7 +132,7 @@ export default function TravelRequestOperatorDetailsScreen() {
   const galleryImages = getOperatorGalleryImages(operator);
 
   return (
-    <View className='p-1' style={{ flex: 1, backgroundColor: '#0a0b1e' }}>
+    <View className='p-1' style={{ flex: 1, backgroundColor: 'transparent' }}>
       <ProgressTracker steps={buildFlowSteps(FLOW_STEP_STATES.match)} />
       <ScrollView style={{ flex: 1 }} className='p-2' contentContainerStyle={{ paddingBottom: 24 }}>
         <View style={{ alignItems: 'center', marginBottom: 20 }}>

@@ -70,6 +70,12 @@ before(async () => {
     await setDoc(doc(db, 'rides', 'ride1'), { travelerId: TRAV_A, operatorId: OP_1, tripId: 'tripA', status: 'completed' });
     await setDoc(doc(db, 'rideRequests', 'rr1'), { travelerId: TRAV_A, operatorId: OP_1, tripId: 'tripA', status: 'pending' });
     await setDoc(doc(db, 'exploreAnalytics', 'evt1'), { userId: TRAV_A, event: 'view' });
+    await setDoc(doc(db, 'conversations', 'conv1'), {
+      travelerId: TRAV_A, operatorId: OP_1, participantIds: [TRAV_A, OP_1], lastMessage: 'Hi',
+    });
+    await setDoc(doc(db, 'tripInvites', 'INVITE123456'), {
+      inviteCode: 'INVITE123456', tripId: 'tripA', ownerId: TRAV_A, status: 'pending',
+    });
   });
 });
 
@@ -145,4 +151,30 @@ test('clients CANNOT write mobility, spoof driverLocations, spam notifications, 
   await expectDeny(setDoc(doc(travADb(), 'country_images', 'UG'), { country: 'Uganda', images: [], updatedAt: new Date() }));
   await expectDeny(setDoc(doc(travADb(), 'operatorApplications', TRAV_A), { status: 'approved' }));
   await expectAllow(getDoc(doc(adminDb(), 'trips', 'tripA')));
+});
+
+/* ── 5. Audit Patch Regressions (Cross-Surface Mismatches) ──────────────── */
+
+test('unlinked operator CANNOT unilaterally create travelerOperators link to spy on a traveler', async () => {
+  await expectDeny(setDoc(doc(op2Db(), 'travelerOperators', `${TRAV_A}_${OP_2}`), {
+    travelerId: TRAV_A, operatorId: OP_2, active: true,
+  }));
+});
+
+test('outsider CANNOT hijack existing conversations or tripInvites', async () => {
+  await expectDeny(updateDoc(doc(travBDb(), 'conversations', 'conv1'), {
+    participantIds: [TRAV_A, OP_1, TRAV_B],
+  }));
+  await expectDeny(updateDoc(doc(travBDb(), 'tripInvites', 'INVITE123456'), {
+    ownerId: TRAV_B, status: 'accepted',
+  }));
+});
+
+test('traveler CANNOT forge escrow payments or inject fake drivers into an operator fleet', async () => {
+  await expectDeny(setDoc(doc(travADb(), 'payments', 'forged1'), {
+    travelerId: TRAV_A, operatorId: OP_1, amount: 100, status: 'escrow_held',
+  }));
+  await expectDeny(setDoc(doc(travBDb(), 'drivers', 'fakeDrv'), {
+    driverUid: TRAV_B, operatorId: OP_1, name: 'Fake', active: true,
+  }));
 });

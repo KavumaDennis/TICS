@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Keyboard,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -21,6 +20,9 @@ import { attachTravelRequestToTrip } from '@/src/services/TravelRequestService';
 import { searchAirports, getAirports, getAirportByIATA } from '@/src/services/AirportService';
 import { searchAirlines as searchAirlinesService, getAirlineByIATA, getAirlineByICAO } from '@/src/services/AirlineService';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { KeyboardSafeView } from '@/src/components/ui/KeyboardSafeView';
+import { InteractiveActionButton } from '@/src/components/ui/InteractiveActionButton';
+import { awardEcosystemXP } from '@/src/services/EcosystemService';
 
 export type AirportEntry = {
   code: string;
@@ -222,6 +224,8 @@ export default function TripInputScreen() {
     () => (existingTripId ? trips.find((t) => t.id === existingTripId) ?? null : null),
     [existingTripId, trips],
   );
+
+  const [savedTrip, setSavedTrip] = useState(false);
 
   // Form state — init from existingTrip (edit mode) or prefill params (passed by JourneyCoordinatorService)
   const rawPrefill = useMemo(() => {
@@ -480,10 +484,18 @@ export default function TripInputScreen() {
       flightNumber: cleanFlightNumber,
       departureTime: departureTime.toISOString(),
       arrivalTime: arrivalTime.toISOString(),
+      ...(accommodation.trim()
+        ? {
+            hotelName: accommodation.trim(),
+            hotels: [{ name: accommodation.trim(), city: destinationAirport.city }],
+          }
+        : {}),
     };
 
     if (isEditMode && existingTripId) {
       await updateTrip(existingTripId, payload);
+      setSavedTrip(true);
+      await new Promise((r) => setTimeout(r, 700));
       router.replace({ pathname: '/trips/[id]', params: { id: existingTripId } } as any);
       return;
     }
@@ -496,7 +508,17 @@ export default function TripInputScreen() {
     if (trip && params.bookingRequestId) {
       await attachTravelRequestToTrip(params.bookingRequestId, trip.id).catch(() => {});
     }
-    if (trip) router.replace({ pathname: '/trips/[id]', params: { id: trip.id } } as any);
+    if (trip) {
+      awardEcosystemXP({
+        amount: 75,
+        reason: `Planned trip to ${destinationAirport.city}`,
+        countryCode: destinationAirport.country,
+        actionKey: `trip_create_${trip.id}`,
+      });
+      setSavedTrip(true);
+      await new Promise((r) => setTimeout(r, 750));
+      router.replace({ pathname: '/trips/[id]', params: { id: trip.id } } as any);
+    }
   }
 
   /* ── Field helper ────────────────────────────────────── */
@@ -516,9 +538,8 @@ export default function TripInputScreen() {
   /* ── Render ──────────────────────────────────────────── */
 
   return (
-    <KeyboardAvoidingView
+    <KeyboardSafeView
       className="flex-1"
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
     >
       <ScrollView
         contentContainerStyle={{ gap: 16 }}
@@ -694,6 +715,22 @@ export default function TripInputScreen() {
               <FieldError field="arrivalTime" />
             </View>
 
+            {/* Accommodation / Hotel (Links to Last Mile drop-off & late arrival recovery) */}
+            <View className="py-1">
+              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[10px] ml-2 uppercase tracking-wider">
+                Hotel / Accommodation (optional — auto-links to Last Mile)
+              </SafeText>
+              <TextInput
+                style={{ fontFamily: 'ShareTech_400Regular' }}
+                value={accommodation}
+                onChangeText={setAccommodation}
+                placeholder="e.g. Serena Hotel Kampala, Speke Resort"
+                placeholderTextColor="rgba(248,250,252,0.32)"
+                maxLength={100}
+                className="mt-1 rounded-full border border-tics-amber/30 bg-white/[0.05] text-tics-text p-5"
+              />
+            </View>
+
             {/* Weather location preview */}
             {destinationAirport && (
               <View className="flex-row items-center gap-2 rounded-full border border-tics-amber/30 bg-white/[0.05] text-tics-text p-4">
@@ -711,22 +748,21 @@ export default function TripInputScreen() {
           ) : null}
 
           {/* Submit */}
-          <Pressable
+          <InteractiveActionButton
+            label={isEditMode ? 'Update Trip' : 'Save Trip'}
+            confirmedLabel={isEditMode ? 'Trip Updated!' : 'Trip Saved!'}
+            loading={loading}
+            confirmed={savedTrip}
+            disabled={!canSubmit || loading || savedTrip}
             onPress={onSubmit}
-            disabled={!canSubmit || loading}
-            style={{ alignItems: 'center' }}
-            className="mt-6 bg-tics-amber/35 border border-tics-amber/20 rounded-full py-6"
-          >
-            {loading ? (
-              <ActivityIndicator size={18} color="#000" />
-            ) : (
-              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-tics-text">
-                Save Trip
-              </SafeText>
-            )}
-          </Pressable>
+            effect="celebrate"
+            dotColor="#93C5FD"
+            containerClassName="mt-6"
+            className="bg-tics-amber/35 border border-tics-amber/20 rounded-full py-6"
+            textClassName="text-[14px] text-tics-text"
+          />
         </Card>
       </ScrollView>
-    </KeyboardAvoidingView>
+    </KeyboardSafeView>
   );
 }

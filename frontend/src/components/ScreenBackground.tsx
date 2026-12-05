@@ -1,24 +1,32 @@
 import type { PropsWithChildren } from 'react';
+import { View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 
 type Variant = 'blue' | 'slate' | 'green' | 'purple' | 'alerts' | 'recommendations';
 
-/** Navy-first gradients with subtle category tint (matches TICS glass UI reference). */
-const VARIANT_COLORS: Record<Variant, readonly [string, string, string]> = {
-  blue: ['#0a0b1e', '#151839', '#0a0b1e'] as const,
-  slate: ['#0a0b1e', '#121018', '#0a0b1e'] as const,
-  green: ['#0a0b1e', '#0f2419', '#0a0b1e'] as const,
-  purple: ['#0a0b1e', '#1a1033', '#0a0b1e'] as const,
-  alerts: ['#0a0a14', '#140810', '#0a0a14'] as const,
-  recommendations: ['#060814', '#051810', '#040e08'] as const,
+/**
+ * Translucent category tint overlays that sit above the global blended
+ * AppBackgroundLayer without covering the ambient navy-blue gradient grain.
+ */
+const VARIANT_OVERLAYS: Record<Variant, readonly [string, string, string] | null> = {
+  blue: null,
+  slate: ['rgba(10, 11, 30, 0.25)', 'rgba(18, 16, 24, 0.35)', 'rgba(10, 11, 30, 0.25)'] as const,
+  green: ['rgba(10, 11, 30, 0.18)', 'rgba(15, 36, 25, 0.38)', 'rgba(10, 11, 30, 0.18)'] as const,
+  purple: ['rgba(10, 11, 30, 0.18)', 'rgba(26, 16, 51, 0.38)', 'rgba(10, 11, 30, 0.18)'] as const,
+  alerts: ['rgba(10, 10, 20, 0.22)', 'rgba(20, 8, 16, 0.36)', 'rgba(10, 10, 20, 0.22)'] as const,
+  recommendations: ['rgba(6, 8, 20, 0.20)', 'rgba(5, 24, 16, 0.36)', 'rgba(4, 14, 8, 0.20)'] as const,
 };
 
 export default function ScreenBackground({
   children,
-  variant,
-}: PropsWithChildren<{ variant: Variant }>) {
+  variant = 'blue',
+}: PropsWithChildren<{ variant?: Variant }>) {
+  const overlay = VARIANT_OVERLAYS[variant];
+  if (!overlay) {
+    return <View style={{ flex: 1, backgroundColor: 'transparent' }}>{children}</View>;
+  }
   return (
-    <LinearGradient colors={VARIANT_COLORS[variant]} style={{ flex: 1 }}>
+    <LinearGradient colors={overlay} style={{ flex: 1 }}>
       {children}
     </LinearGradient>
   );

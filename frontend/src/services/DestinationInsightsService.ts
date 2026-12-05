@@ -6,7 +6,8 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
-const OPENWEATHER_API_KEY = process.env.EXPO_PUBLIC_OPENWEATHER_API_KEY || 'YOUR_OPENWEATHER_API_KEY';
+import { getDiscoveryWeather } from '@/src/firebase/callables';
+
 const RESTCOUNTRIES_API_KEY = process.env.EXPO_PUBLIC_RESTCOUNTRIES_API_KEY || '';
 
 export interface DestinationInsight {
@@ -37,42 +38,45 @@ export interface DestinationInsight {
 export async function fetchDestinationInsights(
   query: string
 ): Promise<DestinationInsight | null> {
+  const trimmed = query.trim();
+  if (!trimmed) return null;
+
   try {
-    // Step 1: Get country data from REST Countries API v5
-    const countryResponse = await fetch(
-      `https://api.restcountries.com/countries/v5/names.common/${encodeURIComponent(query)}?fields=name,codes,capital,capitalInfo,latlng,flags,population,region,languages,currencies,timezones`,
-      {
-        headers: {
-          'Authorization': `Bearer ${RESTCOUNTRIES_API_KEY}`,
-        },
-      }
-    );
-
-    console.log("Status:", countryResponse.status);
-    console.log("OK:", countryResponse.ok);
-    console.log("URL:", countryResponse.url);
-
-    if (!countryResponse.ok) {
-      // Try searching by capital instead
-      const capitalResponse = await fetch(
-        `https://api.restcountries.com/countries/v5/capitals/${encodeURIComponent(query)}?fields=name,codes,capital,capitalInfo,latlng,flags,population,region,languages,currencies,timezones`,
-        {
-          headers: {
-            'Authorization': `Bearer ${RESTCOUNTRIES_API_KEY}`,
-          },
+    // 1. Optional paid REST Countries v5 (only when an explicit API key is configured)
+    if (RESTCOUNTRIES_API_KEY) {
+      const v5Endpoints = [
+        `https://api.restcountries.com/countries/v5/names.common/${encodeURIComponent(trimmed)}?fields=name,codes,capital,capitalInfo,latlng,flags,population,region,languages,currencies,timezones`,
+        `https://api.restcountries.com/countries/v5/capitals/${encodeURIComponent(trimmed)}?fields=name,codes,capital,capitalInfo,latlng,flags,population,region,languages,currencies,timezones`,
+      ];
+      for (const url of v5Endpoints) {
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${RESTCOUNTRIES_API_KEY}` },
+        }).catch(() => null);
+        if (res?.ok) {
+          const json = await res.json();
+          const objs = json?.data?.objects || [];
+          if (objs.length > 0) return await buildInsight(objs[0]);
         }
-      );
-      if (!capitalResponse.ok) return null;
-      const capitalResponseData = await capitalResponse.json();
-      const capitalCountries = capitalResponseData.data?.objects || [];
-      if (!capitalCountries.length) return null;
-      return await buildInsight(capitalCountries[0]);
+      }
     }
 
-    const responseData = await countryResponse.json();
-    const countries = responseData.data?.objects || [];
-    if (!countries.length) return null;
-    return await buildInsight(countries[0]);
+    // 2. Official free public REST Countries v3.1 API (no API key required)
+    const v3Fields = 'name,cca2,capital,capitalInfo,latlng,flags,flag,population,region,languages,currencies,timezones';
+    const v3Endpoints = [
+      `https://restcountries.com/v3.1/name/${encodeURIComponent(trimmed)}?fields=${v3Fields}`,
+      `https://restcountries.com/v3.1/capital/${encodeURIComponent(trimmed)}?fields=${v3Fields}`,
+    ];
+    for (const url of v3Endpoints) {
+      const res = await fetch(url).catch(() => null);
+      if (res?.ok) {
+        const list = await res.json();
+        if (Array.isArray(list) && list.length > 0) {
+          return await buildInsight(list[0]);
+        }
+      }
+    }
+
+    return null;
   } catch (error) {
     console.warn('[DestinationInsights] fetch error:', error);
     return null;
@@ -80,18 +84,23 @@ export async function fetchDestinationInsights(
 }
 
 async function buildInsight(country: any): Promise<DestinationInsight> {
-  // API v5 returns nested structure: names.common, capitals[0].name, etc.
+  // Support both REST Countries v5 (`names.common`, `codes.alpha_2`) and v3.1 (`name.common`, `cca2`)
   const countryName = country.names?.common || country.name?.common || 'Unknown';
-  // v5 exposes `codes.alpha_2`, v3 exposed `cca2` — read both.
   const countryCode = (
     country.codes?.alpha_2 ||
     country.cca2 ||
     country.codes?.alpha2 ||
     ''
   ).toUpperCase();
-  const capital = country.capitals?.[0]?.name || country.capital?.[0] || 'N/A';
+  const capital =
+    (typeof country.capitals?.[0]?.name === 'string' ? country.capitals[0].name : null) ||
+    (typeof country.capital?.[0] === 'string' ? country.capital[0] : null) ||
+    'N/A';
   const flagUrl = country.flags?.png || country.flag?.url_png || '';
-  const flagEmoji = country.flags?.emoji || country.flag?.emoji || '';
+  const flagEmoji =
+    typeof country.flag === 'string'
+      ? country.flag
+      : country.flags?.emoji || country.flag?.emoji || '';
   const population = country.population || 0;
   const region = country.region || 'N/A';
 
@@ -105,41 +114,45 @@ async function buildInsight(country: any): Promise<DestinationInsight> {
     Array.isArray(rawCoords) && rawCoords.length === 2 && rawCoords.every((n) => typeof n === 'number')
       ? { lat: rawCoords[0], lng: rawCoords[1] }
       : null;
-  
-  // Languages is an array of objects in v5: [{name: "English", ...}, ...]
-  const languages = country.languages
-    ? country.languages.map((lang: any) => lang.name || lang)
-    : [];
-  
-  // Currencies is an array of objects in v5: [{code: "UGX", name: "Ugandan shilling", symbol: "Sh"}, ...]
-  const currency = country.currencies
-    ? country.currencies.map((c: any) => `${c.name} (${c.code}${c.symbol ? ' ' + c.symbol : ''})`).join(', ')
-    : 'N/A';
-  
+
+  // Languages: v5 returns array [{name}], v3.1 returns object { eng: "English" }
+  const languages: string[] = Array.isArray(country.languages)
+    ? country.languages.map((lang: any) => lang?.name || String(lang)).filter(Boolean)
+    : country.languages && typeof country.languages === 'object'
+      ? Object.values(country.languages).map((v) => String(v)).filter(Boolean)
+      : [];
+
+  // Currencies: v5 returns array [{code, name, symbol}], v3.1 returns object { UGX: { name, symbol } }
+  const currency = Array.isArray(country.currencies)
+    ? country.currencies
+        .map((c: any) => `${c.name} (${c.code}${c.symbol ? ' ' + c.symbol : ''})`)
+        .join(', ')
+    : country.currencies && typeof country.currencies === 'object'
+      ? Object.entries(country.currencies)
+          .map(([code, c]: [string, any]) => `${c?.name ?? code} (${code}${c?.symbol ? ' ' + c.symbol : ''})`)
+          .join(', ')
+      : 'N/A';
+
   const timezone = country.timezones?.[0] || 'UTC';
 
-  // Step 2: Get weather for the capital city
+  // Step 2: Get real-world weather via cached backend proxy (prefers exact capital coords)
   let weather: DestinationInsight['weather'] = null;
-  if (capital !== 'N/A') {
+  if (coordinates || capital !== 'N/A') {
     try {
-      const weatherResponse = await fetch(
-        `https://api.openweathermap.org/data/2.5/weather?q=${encodeURIComponent(capital)}&units=metric&appid=${OPENWEATHER_API_KEY}`
+      const w = await getDiscoveryWeather(
+        coordinates ? { lat: coordinates.lat, lng: coordinates.lng } : { city: capital },
       );
-      if (weatherResponse.ok) {
-        const weatherData = await weatherResponse.json();
+      if (w && typeof w.tempC === 'number') {
         weather = {
-          tempC: Math.round(weatherData.main?.temp || 0),
-          description: weatherData.weather?.[0]?.description || 'Clear',
-          icon: `https://openweathermap.org/img/wn/${weatherData.weather?.[0]?.icon}@2x.png`,
-          humidity: weatherData.main?.humidity || 0,
-          windSpeed: weatherData.wind?.speed || 0,
+          tempC: Math.round(w.tempC),
+          description: w.condition || 'Clear',
+          icon: w.icon || '',
+          humidity: w.humidity ?? 0,
+          windSpeed: w.windKph ?? 0,
         };
-      } else {
-        console.warn(`Weather API returned ${weatherResponse.status} for ${capital}`);
       }
     } catch (error) {
       console.warn(`Weather fetch error for ${capital}:`, error);
-      // Weather is optional, continue without it
     }
   }
 

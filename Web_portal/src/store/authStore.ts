@@ -39,6 +39,7 @@ interface AuthState {
 }
 
 let activeAuthUnsub: Unsubscribe | null = null;
+let registrationInProgress = false;
 
 async function syncClaimsBestEffort(user: any): Promise<void> {
   try {
@@ -111,6 +112,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   register: async (email, password, name, lodgeName, country, services = [], operatingCountries = []) => {
     set({ loading: true, error: null });
     const auth = getFirebaseAuth();
+    registrationInProgress = true;
     try {
       await createUserWithEmailAndPassword(auth, email, password);
       const requestOnboarding = httpsCallable(getFirebaseFunctions(), 'requestOperatorOnboarding');
@@ -138,6 +140,8 @@ export const useAuthStore = create<AuthState>((set) => ({
             : err.message || 'Operator application failed';
       set({ error: message, loading: false });
       throw new Error(message);
+    } finally {
+      registrationInProgress = false;
     }
   },
 
@@ -157,6 +161,10 @@ export const useAuthStore = create<AuthState>((set) => ({
     return new Promise<void>((resolve) => {
       let resolved = false;
       activeAuthUnsub = onAuthStateChanged(auth, async (user) => {
+        if (registrationInProgress) {
+          // Wait for register() to complete requestOperatorOnboarding and signOut without racing
+          return;
+        }
         if (user) {
           try {
             const db = getFirebaseFirestore();

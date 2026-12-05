@@ -13,7 +13,6 @@ import { Feather, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -21,7 +20,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { KeyboardSafeView } from '@/src/components/ui/KeyboardSafeView';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 
 import { useAuthStore } from '@/src/store/useAuthStore';
 import { useAssistantStore } from '@/src/store/assistantStore';
@@ -29,8 +30,15 @@ import { useTripStore } from '@/src/store/tripStore';
 import { useFlightMonitoringStore } from '@/src/store/flightMonitoringStore';
 import { greetingFromEmailOrName, ticsDisplayName } from '@/src/utils/displayName';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import BottomSheet from '@/src/components/ui/BottomSheet';
+import type { AssistantExecutedTool } from '@/src/firebase/callables';
 
-type ChatMsg = { id: string; role: 'user' | 'assistant'; text: string };
+type ChatMsg = {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  executedTools?: AssistantExecutedTool[];
+};
 
 const SUGGESTED = [
   'What is my flight status?',
@@ -46,6 +54,7 @@ export default function AssistantChatScreen() {
   const scrollRef = useRef<ScrollView>(null);
   const autoSendAttemptedRef = useRef(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const uid = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
@@ -59,12 +68,20 @@ export default function AssistantChatScreen() {
   const flightData = useFlightMonitoringStore((s) => trip ? s.byTripId[trip.id] ?? null : null);
 
   const messages = useAssistantStore((s) => s.messages) as unknown as ChatMsg[];
+  const conversations = useAssistantStore((s) => s.conversations);
+  const activeConvId = useAssistantStore((s) => s.conversationId);
+  const briefing = useAssistantStore((s) => s.briefing);
+  const suggestedActions = useAssistantStore((s) => s.suggestedActions);
+  const router = useRouter();
   const sending = useAssistantStore((s) => s.sending);
   const loading = useAssistantStore((s) => s.loading);
   const thinking = useAssistantStore((s) => s.thinking);
   const startConversation = useAssistantStore((s) => s.startConversation);
   const stopConversation = useAssistantStore((s) => s.stopConversation);
   const resetConversation = useAssistantStore((s) => s.resetConversation);
+  const loadConversations = useAssistantStore((s) => s.loadConversations);
+  const selectConversation = useAssistantStore((s) => s.selectConversation);
+  const fetchBriefing = useAssistantStore((s) => s.fetchBriefing);
   const sendMessage = useAssistantStore((s) => s.sendMessage);
   const clearPendingMessage = useAssistantStore((s) => s.clearPendingMessage);
 
@@ -92,11 +109,12 @@ export default function AssistantChatScreen() {
     }
     console.log('[AssistantChatScreen] Starting conversation', { uid, tripId: trip?.id ?? null });
     startConversation(uid, trip?.id ?? null);
+    fetchBriefing(trip?.id ?? null);
     return () => {
       console.log('[AssistantChatScreen] Cleanup - stopping conversation');
       stopConversation();
     };
-  }, [startConversation, stopConversation, uid]);
+  }, [startConversation, stopConversation, fetchBriefing, uid, trip?.id]);
 
   // Step 2: Auto-send pending initial message
   useEffect(() => {
@@ -169,10 +187,10 @@ export default function AssistantChatScreen() {
   const hasMessages = messages.length > 0;
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: '#0a0b1e' }}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+    <KeyboardSafeView
+      style={{ flex: 1, backgroundColor: 'transparent' }}
       className='p-1'
+      onKeyboardShow={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80)}
     >
       {/* ── Header ── */}
       <View className='bg-tics-amber/25 border border-tics-amber/10  p-2 rounded-full' style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
@@ -192,6 +210,21 @@ export default function AssistantChatScreen() {
           </SafeText>
         </View>
         {sending && <ActivityIndicator size={16} color="#60A5FA" />}
+        {/* Conversation History button */}
+        <Pressable
+          onPress={() => {
+            if (uid) loadConversations(uid);
+            setHistoryOpen(true);
+          }}
+          style={{
+            width: 46, height: 46,
+            alignItems: 'center', justifyContent: 'center',
+          }}
+          className='bg-tics-amber/35 border border-tics-amber/20 rounded-full'
+          accessibilityLabel="Conversation history"
+        >
+          <Ionicons name="time-outline" size={20} color="#fff" />
+        </Pressable>
         {/* New Chat / Reset button */}
         <Pressable
           onPress={handleRefresh}
@@ -232,6 +265,57 @@ export default function AssistantChatScreen() {
             </View>
           </View>
         </View>
+
+        {/* Proactive Trip-Stage Briefing Card (shown before first message) */}
+        {briefing && !hasMessages && !autoSendAttemptedRef.current && (
+          <View className='rounded-4xl border border-tics-amber/15 bg-tics-amber/25 p-4 gap-2.5'>
+            <View className='flex-row items-center justify-between'>
+              <SafeText
+                style={{ fontFamily: 'ShareTech_400Regular' }}
+                className='text-[10px] border border-tics-amber/20 bg-tics-amber/35 px-3 py-1 rounded-full text-tics-text'
+              >
+                {briefing.badge}
+              </SafeText>
+              <Ionicons
+                name={briefing.stage === 'disrupted' ? 'alert-circle-outline' : 'pulse-outline'}
+                size={16}
+                color={briefing.stage === 'disrupted' ? '#F59E0B' : '#93C5FD'}
+              />
+            </View>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 15 }}>
+              {briefing.headline}
+            </SafeText>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#cbd5e1', fontSize: 12, lineHeight: 18 }}>
+              {briefing.summary}
+            </SafeText>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 }}>
+              <Pressable
+                onPress={() => {
+                  if (!uid || sending) return;
+                  sendMessage({ uid, tripId: briefing.tripId ?? trip?.id ?? null, text: briefing.prompt });
+                }}
+                className='flex-row items-center gap-1.5 rounded-full border border-tics-amber/20 bg-tics-amber/35 px-3.5 py-2 active:opacity-80'
+              >
+                <MaterialCommunityIcons name="google-assistant" size={14} color="#F8FAFC" />
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className='text-[11px] text-tics-text'>
+                  Ask AI Briefing
+                </SafeText>
+              </Pressable>
+              {briefing.actions.slice(0, 2).map((act) => (
+                <Pressable
+                  key={act.id}
+                  onPress={() => router.push(act.route as any)}
+                  className='flex-row items-center gap-1.5 rounded-full border border-tics-amber/50 bg-white/[0.06] px-3.5 py-2 active:opacity-80'
+                >
+                  <MaterialCommunityIcons name={(act.icon as any) || 'arrow-right'} size={13} color="#93C5FD" />
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className='text-[11px] text-tics-text'>
+                    {act.label}
+                  </SafeText>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        )}
 
         {/* Live context card (shown before first message) */}
         {flightCard && !hasMessages && !autoSendAttemptedRef.current && (
@@ -285,11 +369,27 @@ export default function AssistantChatScreen() {
         )}
 
         {/* Conversation messages */}
-        {messages.map((m) => {
+        {messages.map((m, idx) => {
           const isUser = m.role === 'user';
           const isError = m.text.startsWith('⚠️');
+          const isLastAssistant = !isUser && idx === messages.length - 1;
           return (
             <View key={m.id} style={{ alignItems: isUser ? 'flex-end' : 'flex-start' }}>
+              {!isUser && Array.isArray(m.executedTools) && m.executedTools.length > 0 && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: 6, marginLeft: 43 }}>
+                  {m.executedTools.map((tool, tIdx) => (
+                    <View
+                      key={`${tool.name}_${tIdx}`}
+                      className="flex-row items-center gap-1 rounded-full border border-tics-blue/25 bg-tics-blue/15 px-2.5 py-1"
+                    >
+                      <MaterialCommunityIcons name="check-decagram-outline" size={12} color="#93C5FD" />
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[10px] text-blue-200">
+                        {tool.label}
+                      </SafeText>
+                    </View>
+                  ))}
+                </View>
+              )}
               <View style={{ flexDirection: isUser ? 'row-reverse' : 'row', alignItems: 'flex-end', gap: 8, maxWidth: '88%' }}>
                 <View className='' style={{ width: 35, height: 35, backgroundColor: isUser ? 'rgba(150,199,179, 0.3)' : 'rgba(59,130,246,0.3)', borderWidth: 1, borderColor: isUser ? 'rgba(150,199,179, 0.1)' : 'rgba(59,130,246,0.1)', alignItems: 'center', justifyContent: 'center' }}>
                   {isUser
@@ -311,6 +411,22 @@ export default function AssistantChatScreen() {
                   </Text>
                 </View>
               </View>
+              {isLastAssistant && suggestedActions.length > 0 && (
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8, marginLeft: 43 }}>
+                  {suggestedActions.map((act) => (
+                    <Pressable
+                      key={act.id}
+                      onPress={() => router.push(act.route as any)}
+                      className="flex-row items-center gap-1.5 rounded-full border border-tics-amber/35 bg-tics-amber/35 px-3.5 py-2 active:opacity-80"
+                    >
+                      <MaterialCommunityIcons name={(act.icon as any) || 'arrow-right'} size={14} color="#F8FAFC" />
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-tics-text">
+                        {act.label}
+                      </SafeText>
+                    </Pressable>
+                  ))}
+                </View>
+              )}
             </View>
           );
         })}
@@ -336,20 +452,27 @@ export default function AssistantChatScreen() {
         className='flex-row p-2 bg-tics-amber/25 rounded-full border border-tics-amber/10 mb-1 '
       >
         <View
-          className='border border-[#96C7B3]/30 bg-white/[0.06] '
-          style={{ flex: 1, paddingHorizontal: 8, minHeight: 46, justifyContent: 'center' }}
+          className='border border-tics-amber/35 bg-white/[0.06] rounded-full '
+          style={{ flex: 1, paddingHorizontal: 14, minHeight: 46, justifyContent: 'center' }}
         >
           <TextInput
             value={input}
             onChangeText={setInput}
             placeholder={sending ? 'Thinking...' : 'Ask anything about your trip...'}
-            placeholderTextColor="rgba(248,250,252,0.3)"
-            style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 14, maxHeight: 46, }}
+            placeholderTextColor="rgba(248,250,252,0.35)"
+            style={{
+              fontFamily: 'ShareTech_400Regular',
+              color: '#f8fafc',
+              fontSize: 14,
+              maxHeight: 90,
+              paddingVertical: Platform.OS === 'ios' ? 10 : 8,
+            }}
             multiline
             editable={!sending}
             returnKeyType="send"
             blurOnSubmit
             onSubmitEditing={send}
+            onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 100)}
             className='rounded-full'
           />
         </View>
@@ -365,6 +488,61 @@ export default function AssistantChatScreen() {
           <Ionicons name="send" size={18} color="#fff" />
         </Pressable>
       </View>
-    </KeyboardAvoidingView>
+
+      {/* ── Conversation History Sheet (TICS BottomSheet pattern) ── */}
+      <BottomSheet
+        visible={historyOpen}
+        onClose={() => setHistoryOpen(false)}
+        title="Recent Conversations"
+        description="Switch between your saved TICS AI threads"
+        maxHeightRatio={0.72}
+        thumbDismissLabel="Done"
+      >
+        {conversations.length === 0 ? (
+          <View className="items-center py-8 gap-2">
+            <Ionicons name="chatbubbles-outline" size={28} color="#64748b" />
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-xs text-tics-muted">
+              No saved conversation threads yet.
+            </SafeText>
+          </View>
+        ) : (
+          <View className="gap-2.5">
+            {conversations.map((conv) => {
+              const isCurrent = conv.id === activeConvId;
+              return (
+                <Pressable
+                  key={conv.id}
+                  onPress={() => {
+                    if (uid) selectConversation(uid, conv.id, conv.tripId ?? null);
+                    setHistoryOpen(false);
+                  }}
+                  className={`rounded-3xl border p-3.5 active:opacity-80 ${
+                    isCurrent
+                      ? 'border-tics-amber/40 bg-tics-amber/30'
+                      : 'border-tics-amber/15 bg-tics-amber/15'
+                  }`}
+                >
+                  <View className="flex-row items-center justify-between mb-1">
+                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[10px] text-blue-200">
+                      {conv.status === 'archived' ? 'ARCHIVED THREAD' : isCurrent ? 'ACTIVE THREAD' : 'CONVERSATION'}
+                    </SafeText>
+                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[10px] text-tics-muted">
+                      {conv.messageCount ?? 0} msgs
+                    </SafeText>
+                  </View>
+                  <SafeText
+                    numberOfLines={2}
+                    style={{ fontFamily: 'ShareTech_400Regular' }}
+                    className="text-xs text-tics-text leading-5"
+                  >
+                    {conv.summary || conv.lastMessage || 'Travel assistant conversation'}
+                  </SafeText>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+      </BottomSheet>
+    </KeyboardSafeView>
   );
 }
