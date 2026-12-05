@@ -5,7 +5,16 @@ import { getFunctions, connectFunctionsEmulator, Functions } from 'firebase/func
 import { getDatabase, connectDatabaseEmulator, Database } from 'firebase/database';
 import { getStorage, connectStorageEmulator, FirebaseStorage } from 'firebase/storage';
 
-const useEmulators = String(import.meta.env.VITE_USE_EMULATORS ?? '').toLowerCase() === 'true';
+const isLocalhost =
+  typeof window !== 'undefined' &&
+  ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+
+// Never connect to local Firebase emulators in production builds or on deployed hosts
+// (even if VITE_USE_EMULATORS=true is accidentally configured in Vercel env vars).
+const useEmulators =
+  import.meta.env.DEV &&
+  isLocalhost &&
+  String(import.meta.env.VITE_USE_EMULATORS ?? '').toLowerCase() === 'true';
 const emulatorHost = import.meta.env.VITE_FIREBASE_EMULATOR_HOST || '127.0.0.1';
 
 export const isUsingFirebaseEmulators = useEmulators;
