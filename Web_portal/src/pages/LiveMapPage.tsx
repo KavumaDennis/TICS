@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  User,
   Users,
   MapPin,
   Navigation,
@@ -1050,12 +1051,11 @@ export default function LiveMapPage() {
     const pushLeafletDrivers = () => {
       if (!showDrivers || !liveDriverPins.length) return;
       liveDriverPins.forEach((drv) => {
-        const drvInitials = escapePinHtml(initials(drv.name) || 'D');
         const icon = L.divIcon({
           className: 'tics-driver-pin',
           html: `<div class="tics-teardrop tics-teardrop-driver" style="--pin-ring:#f59e0b">
             <div class="tics-teardrop-head">
-              <div class="tics-teardrop-inner tics-teardrop-driver-inner">${drvInitials}</div>
+              <div class="tics-teardrop-inner tics-teardrop-driver-inner">${DRIVER_FALLBACK_SVG}</div>
             </div>
             <div class="tics-teardrop-tail"></div>
           </div>`,
@@ -1662,6 +1662,9 @@ function pinnableCount(items: TravelerLive[]): number {
     .length;
 }
 
+const USER_FALLBACK_SVG = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M20 21a8 8 0 0 0-16 0"></path></svg>`;
+const DRIVER_FALLBACK_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"></path><circle cx="7" cy="17" r="2"></circle><path d="M9 17h6"></path><circle cx="17" cy="17" r="2"></circle></svg>`;
+
 function escapePinHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -1682,15 +1685,14 @@ function addMarker(
   const selected = traveler.key === selectedKey;
   const live = traveler.isLiveLocation;
   const ringColor = selected ? '#38bdf8' : live ? '#bef264' : '#94a3b8';
-  const safeInitials = escapePinHtml(initials(traveler.travelerName) || 'T');
   const safePhoto =
     traveler.photoURL && /^https:\/\/[^\s"'<>]+$/i.test(traveler.photoURL.trim())
       ? escapePinHtml(traveler.photoURL.trim())
       : '';
 
   const innerContent = safePhoto
-    ? `<img src="${safePhoto}" alt="" referrerpolicy="no-referrer" class="tics-teardrop-img" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';" /><span class="tics-teardrop-fallback" style="display:none">${safeInitials}</span>`
-    : `<span class="tics-teardrop-fallback">${safeInitials}</span>`;
+    ? `<img src="${safePhoto}" alt="" referrerpolicy="no-referrer" class="tics-teardrop-img" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';" /><span class="tics-teardrop-fallback" style="display:none">${USER_FALLBACK_SVG}</span>`
+    : `<span class="tics-teardrop-fallback">${USER_FALLBACK_SVG}</span>`;
 
   const size: [number, number] = selected ? [52, 64] : [46, 56];
   const anchor: [number, number] = selected ? [26, 62] : [23, 54];
@@ -1773,7 +1775,7 @@ function TravelerAvatar({ traveler, size = 'md' }: { traveler: TravelerLive; siz
           onError={() => setImgFailed(true)}
         />
       ) : (
-        initials(traveler.travelerName) || <Users className="h-4 w-4" />
+        <User className={size === 'lg' ? 'h-5 w-5 text-ink-muted' : 'h-4 w-4 text-ink-muted'} />
       )}
       {traveler.presence.state === 'online' && (
         <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-navy-700 bg-success-500" />
