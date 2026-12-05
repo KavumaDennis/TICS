@@ -433,17 +433,29 @@ export default function LiveMapPage() {
               setPresenceMap((prev) => ({ ...prev, [travelerId]: snap.val() || {} }));
               setPresenceError(null);
             },
-            (err) => {
+            (err: any) => {
               if (cancelled) return;
-              console.warn('[LiveMap] presence unavailable:', err?.message || err);
-              setPresenceError('Realtime presence is unavailable.');
+              const rawMsg = String(err?.message || err || '');
+              console.warn('[LiveMap] presence unavailable:', rawMsg);
+              if (/permission[_ ]denied/i.test(rawMsg)) {
+                setPresenceError(
+                  'Realtime presence permission denied. Ensure Firebase Realtime Database rules are deployed and your operator auth claim is synced (sign out and sign back in after deploying syncOperatorClaims).',
+                );
+              } else {
+                setPresenceError(
+                  `Realtime presence is unavailable (${rawMsg || 'connection error'}). Verify Realtime Database is enabled and VITE_FIREBASE_DATABASE_URL is set in Vercel.`,
+                );
+              }
             },
           ),
         );
       });
     } catch (err: any) {
-      console.warn('[LiveMap] presence init failed:', err?.message || err);
-      setPresenceError('Realtime presence is unavailable.');
+      const rawMsg = String(err?.message || err || '');
+      console.warn('[LiveMap] presence init failed:', rawMsg);
+      setPresenceError(
+        `Realtime presence is unavailable (${rawMsg || 'init error'}). Verify Realtime Database is enabled and VITE_FIREBASE_DATABASE_URL is set in Vercel.`,
+      );
     }
 
     return () => {
@@ -1038,11 +1050,17 @@ export default function LiveMapPage() {
     const pushLeafletDrivers = () => {
       if (!showDrivers || !liveDriverPins.length) return;
       liveDriverPins.forEach((drv) => {
+        const drvInitials = escapePinHtml(initials(drv.name) || 'D');
         const icon = L.divIcon({
           className: 'tics-driver-pin',
-          html: `<div style="width:26px;height:26px;background:#f59e0b;border:2.5px solid #0a0b1e;border-radius:6px;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 12px rgba(0,0,0,0.5);font-weight:700;font-size:11px;color:#0a0b1e;">D</div>`,
-          iconSize: [26, 26],
-          iconAnchor: [13, 13],
+          html: `<div class="tics-teardrop tics-teardrop-driver" style="--pin-ring:#f59e0b">
+            <div class="tics-teardrop-head">
+              <div class="tics-teardrop-inner tics-teardrop-driver-inner">${drvInitials}</div>
+            </div>
+            <div class="tics-teardrop-tail"></div>
+          </div>`,
+          iconSize: [40, 50],
+          iconAnchor: [20, 48],
         });
         const marker = L.marker([drv.lat, drv.lng], {
           icon,
@@ -1109,9 +1127,14 @@ export default function LiveMapPage() {
         const cluster = L.marker([lat, lng], {
           icon: L.divIcon({
             className: 'tics-cluster-icon',
-            html: `<div class="tics-cluster${liveCount ? ' is-live' : ''}"><span>${bucket.length}</span></div>`,
-            iconSize: [40, 40],
-            iconAnchor: [20, 20],
+            html: `<div class="tics-teardrop tics-teardrop-cluster${liveCount ? ' is-live' : ''}" style="--pin-ring:${liveCount ? '#bef264' : '#60a5fa'}">
+              <div class="tics-teardrop-head">
+                <div class="tics-teardrop-inner tics-teardrop-cluster-inner">${bucket.length}</div>
+              </div>
+              <div class="tics-teardrop-tail"></div>
+            </div>`,
+            iconSize: [44, 54],
+            iconAnchor: [22, 52],
           }),
           keyboard: true,
           title: `${bucket.length} travelers`,
@@ -1188,8 +1211,7 @@ export default function LiveMapPage() {
         <div className="flex items-start gap-2.5  border border-warning-500/25 bg-warning-500/10 px-3.5 py-3 text-xs text-warning-300">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            {presenceError} Enable Realtime Database and set the database URL so online / background
-            states can sync. Travelers are shown as offline until presence is available.
+            {presenceError} Travelers are shown as offline until presence is available.
           </span>
         </div>
       )}
@@ -1640,6 +1662,15 @@ function pinnableCount(items: TravelerLive[]): number {
     .length;
 }
 
+function escapePinHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 function addMarker(
   traveler: TravelerLive,
   layer: L.LayerGroup,
@@ -1650,17 +1681,32 @@ function addMarker(
 
   const selected = traveler.key === selectedKey;
   const live = traveler.isLiveLocation;
-  const color = live ? '#22C55E' : '#94A3B8';
+  const ringColor = selected ? '#38bdf8' : live ? '#bef264' : '#94a3b8';
+  const safeInitials = escapePinHtml(initials(traveler.travelerName) || 'T');
+  const safePhoto =
+    traveler.photoURL && /^https:\/\/[^\s"'<>]+$/i.test(traveler.photoURL.trim())
+      ? escapePinHtml(traveler.photoURL.trim())
+      : '';
+
+  const innerContent = safePhoto
+    ? `<img src="${safePhoto}" alt="" referrerpolicy="no-referrer" class="tics-teardrop-img" onerror="this.style.display='none';this.nextElementSibling.style.display='grid';" /><span class="tics-teardrop-fallback" style="display:none">${safeInitials}</span>`
+    : `<span class="tics-teardrop-fallback">${safeInitials}</span>`;
+
+  const size: [number, number] = selected ? [52, 64] : [46, 56];
+  const anchor: [number, number] = selected ? [26, 62] : [23, 54];
 
   const marker = L.marker([traveler.lat, traveler.lng], {
     icon: L.divIcon({
       className: 'tics-pin-icon',
-      html: `<div class="tics-pin${live ? ' is-live' : ''}${selected ? ' is-selected' : ''}" style="--pin-color:${color}">
-        <span class="tics-pin-halo"></span>
-        <span class="tics-pin-dot"></span>
+      html: `<div class="tics-teardrop${live ? ' is-live' : ''}${selected ? ' is-selected' : ''}" style="--pin-ring:${ringColor}">
+        <span class="tics-teardrop-pulse"></span>
+        <div class="tics-teardrop-head">
+          <div class="tics-teardrop-inner">${innerContent}</div>
+        </div>
+        <div class="tics-teardrop-tail"></div>
       </div>`,
-      iconSize: selected ? [34, 34] : [26, 26],
-      iconAnchor: selected ? [17, 17] : [13, 13],
+      iconSize: size,
+      iconAnchor: anchor,
     }),
     keyboard: true,
     title: `${traveler.travelerName}${live ? ' — live' : ' — last known'}`,
@@ -1768,34 +1814,120 @@ const LIVE_MAP_CSS = `
         color: #94a3b8 !important;
       }
       .leaflet-control-attribution a { color: #93c5fd !important; }
-      .tics-pin-icon, .tics-cluster-icon { background: transparent; border: 0; }
-      .tics-pin { position: relative; width: 100%; height: 100%; display: grid; place-items: center; }
-      .tics-pin-dot {
-        position: relative; width: 14px; height: 14px; border-radius: 999px;
-        background: var(--pin-color); border: 2.5px solid #f8fafc;
-        box-shadow: 0 2px 6px rgba(0,0,0,0.45);
+      .tics-pin-icon, .tics-cluster-icon, .tics-driver-pin { background: transparent; border: 0; }
+      .tics-teardrop {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        filter: drop-shadow(0 6px 12px rgba(0,0,0,0.65));
+        transition: transform 180ms ease;
       }
-      .tics-pin.is-selected .tics-pin-dot {
-        width: 18px; height: 18px;
-        outline: 2.5px solid #60a5fa; outline-offset: 2px;
+      .tics-teardrop:hover { transform: translateY(-2px) scale(1.05); }
+      .tics-teardrop.is-selected { transform: scale(1.06); }
+      .tics-teardrop-head {
+        position: relative;
+        z-index: 2;
+        width: 44px;
+        height: 44px;
+        border-radius: 999px;
+        padding: 3.5px;
+        background: var(--pin-ring, #bef264);
+        border: 1.5px solid #0a0b1e;
+        box-sizing: border-box;
       }
-      .tics-pin-halo { position: absolute; inset: 0; border-radius: 999px; display: none; }
-      .tics-pin.is-live .tics-pin-halo {
-        display: block; background: rgba(34,197,94,0.24);
+      .tics-teardrop.is-selected .tics-teardrop-head {
+        width: 50px;
+        height: 50px;
+        padding: 4px;
+        box-shadow: 0 0 0 3px rgba(56,189,248,0.28);
+      }
+      .tics-teardrop-driver .tics-teardrop-head {
+        width: 38px;
+        height: 38px;
+        padding: 3px;
+      }
+      .tics-teardrop-inner {
+        width: 100%;
+        height: 100%;
+        border-radius: 999px;
+        overflow: hidden;
+        background: #121332;
+        border: 1.5px solid #0a0b1e;
+        display: grid;
+        place-items: center;
+        box-sizing: border-box;
+      }
+      .tics-teardrop-img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .tics-teardrop-fallback {
+        width: 100%;
+        height: 100%;
+        display: grid;
+        place-items: center;
+        color: #f8fafc;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        background: linear-gradient(135deg, #1e293b, #0f172a);
+      }
+      .tics-teardrop-driver-inner {
+        color: #fbbf24;
+        font-size: 12px;
+        font-weight: 800;
+        background: #0a0b1e;
+      }
+      .tics-teardrop-cluster-inner {
+        color: #f8fafc;
+        font-size: 13px;
+        font-weight: 800;
+        background: #1e56cd;
+      }
+      .tics-teardrop-cluster.is-live .tics-teardrop-cluster-inner {
+        background: #15803d;
+      }
+      .tics-teardrop-tail {
+        position: relative;
+        z-index: 1;
+        margin-top: -5px;
+        width: 0;
+        height: 0;
+        border-left: 8px solid transparent;
+        border-right: 8px solid transparent;
+        border-top: 13px solid var(--pin-ring, #bef264);
+      }
+      .tics-teardrop.is-selected .tics-teardrop-tail {
+        border-left-width: 9px;
+        border-right-width: 9px;
+        border-top-width: 15px;
+      }
+      .tics-teardrop-pulse {
+        position: absolute;
+        bottom: -2px;
+        left: 50%;
+        width: 16px;
+        height: 16px;
+        margin-left: -8px;
+        border-radius: 999px;
+        display: none;
+      }
+      .tics-teardrop.is-live .tics-teardrop-pulse {
+        display: block;
+        background: rgba(190,242,100,0.45);
         animation: tics-map-pulse 1.8s ease-out infinite;
       }
-      .tics-pin.is-selected .tics-pin-halo { display: none; }
+      .tics-teardrop.is-selected .tics-teardrop-pulse { display: none; }
       @keyframes tics-map-pulse {
-        0% { transform: scale(0.5); opacity: 0.85; }
-        70% { transform: scale(1.55); opacity: 0; }
-        100% { transform: scale(1.55); opacity: 0; }
+        0% { transform: scale(0.5); opacity: 0.9; }
+        70% { transform: scale(2.1); opacity: 0; }
+        100% { transform: scale(2.1); opacity: 0; }
       }
-      .tics-cluster {
-        width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center;
-        background: #1e56cd; color: #f8fafc; font-size: 12px; font-weight: 700;
-        border: 2.5px solid #f8fafc; box-shadow: 0 4px 10px rgba(0,0,0,0.45);
-      }
-      .tics-cluster.is-live { background: #16a34a; }
 `;
 
 const LiveMapStyles = memo(function LiveMapStyles() {
