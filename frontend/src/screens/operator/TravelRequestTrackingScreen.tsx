@@ -42,7 +42,13 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 import { useTripStore } from '@/src/store/tripStore';
 import EcosystemChatModal from '@/src/components/EcosystemChatModal';
 import VerifiedReviewModal from '@/src/components/VerifiedReviewModal';
-import { createEscrowPayment } from '@/src/services/EcosystemService';
+import { useUserDocStore } from '@/src/store/userDocStore';
+import {
+  createEscrowPayment,
+  openFlutterwaveCheckout,
+  verifyFlutterwavePayment,
+  type PaymentRailId,
+} from '@/src/services/EcosystemService';
 import { formatDateOnly } from '@/src/utils/tripDescriptionValidation';
 
 type RequestItem = TravelRequestDoc & { id: string };
@@ -100,21 +106,46 @@ export default function TravelRequestTrackingScreen() {
   const [reviewTarget, setReviewTarget] = useState<RequestItem | null>(null);
   const [payingId, setPayingId] = useState<string | null>(null);
 
+  const userDoc = useUserDocStore((s) => s.doc);
+  const preferredRail = ((userDoc as any)?.preferredPaymentRail as PaymentRailId | undefined) || 'flutterwave';
+
   const handleEscrowPay = async (item: RequestItem) => {
-    const amount = Number(item.operatorResponse?.proposedPrice || (item as any).budget || 50);
-    const currency = item.operatorResponse?.currency || item.currency || 'USD';
+    const quotedPrice = Number(item.operatorResponse?.proposedPrice);
+    if (!Number.isFinite(quotedPrice) || quotedPrice <= 0) {
+      showAppAlert(
+        'Quote Required',
+        'Wait for the operator to provide an official quoted price before initiating escrow payment.',
+      );
+      return;
+    }
     setPayingId(item.id);
     try {
-      const res = await createEscrowPayment({
+      const checkout = await createEscrowPayment({
         travelRequestId: item.id,
-        amount,
-        currency,
-        method: 'stripe_card',
+        method: preferredRail,
       });
-      showAppAlert(
-        'Escrow Protected',
-        `Receipt ${res.receiptNumber}\nTotal: ${currency} ${res.totalCharged.toFixed(2)}${res.feeWaived ? ' (0% Service Fee Waived!)' : ''}`,
-      );
+      if (!checkout.checkoutUrl) {
+        throw new Error('Flutterwave checkout link was not returned.');
+      }
+      const browserRes = await openFlutterwaveCheckout(checkout.checkoutUrl);
+      const verified = await verifyFlutterwavePayment({
+        paymentId: checkout.paymentId,
+        txRef: browserRes.txRef || checkout.txRef,
+        transactionId: browserRes.transactionId,
+      });
+      if (verified.status === 'escrow_held') {
+        showAppAlert(
+          'Escrow Funded & Verified',
+          `Receipt ${verified.receiptNumber || checkout.receiptNumber}\nTotal: ${checkout.currency} ${(checkout.totalCharged ?? checkout.amount).toFixed(2)}${checkout.feeWaived ? ' (0% Service Fee Waived!)' : ''}`,
+        );
+      } else if (browserRes.cancelled || verified.status === 'failed') {
+        showAppAlert('Payment Cancelled', 'Escrow checkout was not completed. You can retry anytime.');
+      } else {
+        showAppAlert(
+          'Pending Verification',
+          'Your Flutterwave payment is processing. Check Payments & Escrow Wallet to verify status.',
+        );
+      }
     } catch (e: any) {
       showAppAlert('Escrow Payment', e?.message || 'Could not process escrow payment.');
     } finally {
@@ -366,9 +397,19 @@ export default function TravelRequestTrackingScreen() {
                 onPress={() => setChatTarget(item)}
               />
             )}
-            {item.status === 'confirmed' && !(item as any).paymentStatus && (
+            {item.status === 'confirmed' &&
+              Number(item.operatorResponse?.proposedPrice) > 0 &&
+              (!(item as any).paymentStatus ||
+                (item as any).paymentStatus === 'failed' ||
+                (item as any).paymentStatus === 'pending_payment') && (
               <ActionButton
-                label={payingId === item.id ? 'Processing…' : 'Pay in Escrow'}
+                label={
+                  payingId === item.id
+                    ? 'Opening Checkout…'
+                    : (item as any).paymentStatus === 'pending_payment'
+                      ? 'Resume Escrow Payment'
+                      : 'Pay in Escrow'
+                }
                 icon="shield-checkmark-outline"
                 tone="success"
                 loading={payingId === item.id}

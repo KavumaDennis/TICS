@@ -6,15 +6,21 @@ import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import PremiumShell from '@/src/screens/premium/PremiumShell';
 import { SafeText } from '@/src/components/responsive/SafeText';
 import { showAppAlert } from '@/src/components/AlertModal';
-import { activateTicsPro } from '@/src/services/EcosystemService';
+import {
+  createTicsProCheckout,
+  openFlutterwaveCheckout,
+  verifyFlutterwavePayment,
+  type PaymentRailId,
+} from '@/src/services/EcosystemService';
+import { useUserDocStore } from '@/src/store/userDocStore';
 import { PRO_PLANS, type ProPlanId } from '@/src/utils/proStatus';
 
-const PAYMENT_METHODS = [
-  { id: 'stripe_card', label: 'Visa / Mastercard', subtitle: 'Instant activation', icon: 'credit-card-outline' },
-  { id: 'mobile_money_mtn', label: 'MTN Mobile Money', subtitle: 'East Africa MoMo rail', icon: 'cellphone-wireless' },
-  { id: 'mobile_money_airtel', label: 'Airtel Money', subtitle: 'Fast regional mobile wallet', icon: 'cellphone-check' },
-  { id: 'flutterwave', label: 'Flutterwave Checkout', subtitle: 'Cards & local bank rails', icon: 'bank-outline' },
-] as const;
+const PAYMENT_METHODS: readonly { id: PaymentRailId; label: string; subtitle: string; icon: string }[] = [
+  { id: 'flutterwave', label: 'Flutterwave Checkout', subtitle: 'Cards, Mobile Money & bank rails', icon: 'bank-outline' },
+  { id: 'card', label: 'Visa / Mastercard', subtitle: 'Secure card checkout via Flutterwave', icon: 'credit-card-outline' },
+  { id: 'mobile_money_mtn', label: 'MTN Mobile Money', subtitle: 'East Africa MoMo via Flutterwave', icon: 'cellphone-wireless' },
+  { id: 'mobile_money_airtel', label: 'Airtel Money', subtitle: 'Regional mobile wallet via Flutterwave', icon: 'cellphone-check' },
+];
 
 export default function PremiumPaymentScreen() {
   const router = useRouter();
@@ -23,7 +29,9 @@ export default function PremiumPaymentScreen() {
     rawPlan === 'annual' || rawPlan === 'trial' ? rawPlan : 'monthly';
   const planCfg = PRO_PLANS[plan];
 
-  const [selectedMethod, setSelectedMethod] = useState<string>('stripe_card');
+  const userDoc = useUserDocStore((s) => s.doc);
+  const defaultRail = ((userDoc as any)?.preferredPaymentRail as PaymentRailId | undefined) || 'flutterwave';
+  const [selectedMethod, setSelectedMethod] = useState<PaymentRailId>(defaultRail);
   const [submitting, setSubmitting] = useState(false);
   const [activated, setActivated] = useState(false);
 
@@ -31,17 +39,52 @@ export default function PremiumPaymentScreen() {
     setSubmitting(true);
     setActivated(false);
     try {
-      const res = await activateTicsPro({ plan, method: selectedMethod });
-      setSubmitting(false);
-      setActivated(true);
-      await new Promise((r) => setTimeout(r, 750));
-      router.replace({
-        pathname: '/premium/success' as any,
-        params: { plan, expiresAt: res.expiresAt },
+      const checkout = await createTicsProCheckout({ plan, method: selectedMethod });
+
+      // One-time 14-day free trial activates immediately on server
+      if (plan === 'trial' && checkout.active) {
+        setSubmitting(false);
+        setActivated(true);
+        router.replace({
+          pathname: '/premium/success' as any,
+          params: { plan, expiresAt: checkout.expiresAt || '' },
+        });
+        return;
+      }
+
+      if (!checkout.checkoutUrl || !checkout.paymentId) {
+        throw new Error('Could not initialize Flutterwave checkout link.');
+      }
+
+      const browserRes = await openFlutterwaveCheckout(checkout.checkoutUrl);
+      const verified = await verifyFlutterwavePayment({
+        paymentId: checkout.paymentId,
+        txRef: browserRes.txRef || checkout.txRef,
+        transactionId: browserRes.transactionId,
       });
+
+      if (verified.status === 'completed') {
+        setSubmitting(false);
+        setActivated(true);
+        router.replace({
+          pathname: '/premium/success' as any,
+          params: { plan, expiresAt: verified.expiresAt || '' },
+        });
+        return;
+      }
+
+      setSubmitting(false);
+      if (browserRes.cancelled || verified.status === 'failed') {
+        showAppAlert('Payment Not Completed', 'Your Flutterwave checkout was cancelled or declined. No charge was activated.');
+      } else {
+        showAppAlert(
+          'Awaiting Confirmation',
+          'Your payment is still processing with Flutterwave. Once confirmed, TICS Pro will activate automatically.',
+        );
+      }
     } catch (err: any) {
       setSubmitting(false);
-      showAppAlert('Activation Failed', err?.message || 'Could not activate TICS Pro right now.');
+      showAppAlert('Checkout Failed', err?.message || 'Could not process TICS Pro payment right now.');
     }
   };
 

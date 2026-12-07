@@ -7,6 +7,7 @@
 
 import { logger } from 'firebase-functions';
 import * as admin from 'firebase-admin';
+import type { FlightLeg } from './domain/connectionEngine';
 
 const db = admin.firestore();
 
@@ -26,6 +27,8 @@ export interface ParsedBookingData {
   arrivalTime: string;   // ISO
   airline?: string;
   flightNumber?: string;
+  /** Parsed multi-leg / connecting flight segments (present when 2+ legs detected) */
+  legs?: FlightLeg[];
   bookingReference?: string;
   confirmationNumber?: string;
   provider: string;
@@ -257,6 +260,118 @@ function extractFlightNumber(
   return undefined;
 }
 
+function extractAllFlightNumbers(
+  text: string,
+  confirmationNumber?: string,
+): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+
+  const labeledRe = /\bflight\s*(?:number|no\.?|#)?\s*:?\s*([A-Z]{2,3})\s*(\d{1,4})\b/gi;
+  let m: RegExpExecArray | null;
+  while ((m = labeledRe.exec(text)) !== null) {
+    const code = m[1]!.toUpperCase();
+    if (NON_FLIGHT_CODES.has(code)) continue;
+    const candidate = `${code}${m[2]}`;
+    if (confirmationNumber && candidate === confirmationNumber) continue;
+    if (!seen.has(candidate)) {
+      seen.add(candidate);
+      found.push(candidate);
+    }
+  }
+
+  const generic = /\b([A-Z]{2,3})\s*(\d{1,4})\b/g;
+  while ((m = generic.exec(text)) !== null) {
+    const code = m[1]!.toUpperCase();
+    if (NON_FLIGHT_CODES.has(code)) continue;
+    const candidate = `${code}${m[2]}`;
+    if (confirmationNumber && candidate === confirmationNumber) continue;
+    if (!seen.has(candidate)) {
+      seen.add(candidate);
+      found.push(candidate);
+    }
+  }
+
+  return found;
+}
+
+/**
+ * Detect multi-leg / connecting itineraries in booking confirmation text.
+ * Supports:
+ *  1. Chained IATA routes: "EBB → NBO → LHR" or "EBB -> DXB -> JFK"
+ *  2. Multiple segment route pairs: "EBB -> NBO" followed by "NBO -> LHR"
+ */
+function extractConnectingLegs(
+  text: string,
+  allFlightNumbers: string[],
+  baseDepartureIso: string,
+  baseArrivalIso: string,
+  defaultAirline?: string,
+): FlightLeg[] | undefined {
+  const rawPairs: Array<{ from: string; to: string }> = [];
+
+  // 1. Check for chained IATA codes (3+ codes separated by arrows)
+  const chainMatch = /\b([A-Z]{3})(?:\s*(?:→|➡️|->|>)\s*([A-Z]{3})){2,}\b/.exec(text);
+  if (chainMatch) {
+    const codes = chainMatch[0].match(/[A-Z]{3}/g) ?? [];
+    for (let i = 0; i < codes.length - 1; i++) {
+      if (codes[i] !== codes[i + 1]) {
+        rawPairs.push({ from: codes[i]!, to: codes[i + 1]! });
+      }
+    }
+  }
+
+  // 2. Otherwise collect distinct IATA route pairs in order (e.g. "EBB -> NBO" ... "NBO -> LHR")
+  if (rawPairs.length < 2) {
+    rawPairs.length = 0;
+    const pairRe = /\b([A-Z]{3})\s*(?:→|➡️|->|>|to)\s*([A-Z]{3})\b/g;
+    let m: RegExpExecArray | null;
+    while ((m = pairRe.exec(text)) !== null) {
+      const a = m[1]!;
+      const b = m[2]!;
+      if (a === b || NON_FLIGHT_CODES.has(a) || NON_FLIGHT_CODES.has(b)) continue;
+      // Avoid duplicate consecutive identical pairs
+      const prev = rawPairs[rawPairs.length - 1];
+      if (prev && prev.from === a && prev.to === b) continue;
+      rawPairs.push({ from: a, to: b });
+    }
+  }
+
+  if (rawPairs.length < 2) return undefined;
+
+  // Distribute total duration across legs with a default 90-minute layover between segments
+  const startMs = Date.parse(baseDepartureIso);
+  const endMs = Date.parse(baseArrivalIso);
+  const totalMs = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+    ? endMs - startMs
+    : rawPairs.length * 4 * 3_600_000;
+  const layoverMs = Math.min(90 * 60_000, Math.floor(totalMs / (rawPairs.length * 3)));
+  const totalFlightMs = Math.max(rawPairs.length * 60 * 60_000, totalMs - layoverMs * (rawPairs.length - 1));
+  const perLegMs = Math.floor(totalFlightMs / rawPairs.length);
+
+  let cursorMs = Number.isFinite(startMs) ? startMs : Date.now();
+  return rawPairs.map((pair, idx) => {
+    const depIso = new Date(cursorMs).toISOString();
+    const arrMs = idx === rawPairs.length - 1 && Number.isFinite(endMs) && endMs > cursorMs
+      ? endMs
+      : cursorMs + perLegMs;
+    const arrIso = new Date(arrMs).toISOString();
+    cursorMs = arrMs + layoverMs;
+
+    return {
+      legIndex: idx,
+      from: pair.from,
+      to: pair.to,
+      departureAirport: { airportCode: pair.from },
+      arrivalAirport: { airportCode: pair.to },
+      departureTime: depIso,
+      arrivalTime: arrIso,
+      flightNumber: allFlightNumbers[idx] ?? null,
+      airline: defaultAirline ?? null,
+    };
+  });
+}
+
 /* ─── Main Parse Function ─────────────────────────────────────────────────── */
 
 export function parseBookingConfirmation(
@@ -405,9 +520,17 @@ export function parseBookingConfirmation(
     }
   }
 
-  // Extract flight number — never treat a currency/fee code or the booking
+  // Extract flight number(s) — never treat a currency/fee code or the booking
   // confirmation number as a flight number.
-  const flightNumber = extractFlightNumber(text, confirmationNumber);
+  const allFlightNumbers = extractAllFlightNumbers(text, confirmationNumber);
+  const flightNumber = allFlightNumbers[0] ?? extractFlightNumber(text, confirmationNumber);
+
+  // Detect connecting / multi-leg flights
+  const legs = extractConnectingLegs(text, allFlightNumbers, departureTime, arrivalTime, airline);
+  if (legs && legs.length > 1) {
+    from = legs[0]!.from;
+    to = legs[legs.length - 1]!.to;
+  }
 
   if (to === 'Unknown' && hotelName) {
     to = hotelName;
@@ -433,6 +556,7 @@ export function parseBookingConfirmation(
     arrivalTime,
     airline,
     flightNumber,
+    legs,
     bookingReference: confirmationNumber,
     confirmationNumber,
     provider: provider.name,
@@ -462,6 +586,7 @@ export async function saveBookingImport(
     arrivalTime: booking.arrivalTime,
     airline: booking.airline ?? null,
     flightNumber: booking.flightNumber ?? null,
+    ...(booking.legs && booking.legs.length > 1 ? { legs: booking.legs } : {}),
     bookingReference: booking.bookingReference ?? null,
     confirmationNumber: booking.confirmationNumber ?? null,
     bookingProvider: booking.provider,

@@ -16,3 +16,5 @@ export const AERODATABOX_API_KEY = defineSecret('AERODATABOX_API_KEY');
 export const FLIGHT_WEBHOOK_SECRET = defineSecret('FLIGHT_WEBHOOK_SECRET');
 export const PEXELS_API_KEY = defineSecret('PEXELS_API_KEY');
 export const TICKETMASTER_API_KEY = defineSecret('TICKETMASTER_API_KEY');
+export const FLW_SECRET_KEY = defineSecret('FLW_SECRET_KEY');
+export const FLW_WEBHOOK_SECRET_HASH = defineSecret('FLW_WEBHOOK_SECRET_HASH');

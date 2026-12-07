@@ -46,3 +46,4 @@ Web_portal/tsconfig.tsbuildinfo
 # Recovery test harness artifacts
 firebase/tests/node_modules/
 firebase/tests/.build/
+.firebase/

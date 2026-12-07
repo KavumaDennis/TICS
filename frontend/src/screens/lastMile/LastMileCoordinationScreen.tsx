@@ -575,54 +575,57 @@ export default function LastMileCoordinationScreen() {
   }, [isRideCompleted, assignment]);
 
   return (
-    <View className="flex-1 p-1">
+    <View className="flex-1">
       {/* Header */}
-      <View className="p-2 mb-4 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full">
-        <View style={{ flexDirection: 'row', gap: 8 }}>
-          <Pressable
-            onPress={() => router.back()}
-            className="bg-tics-amber/35 border border-tics-amber/20 rounded-full"
-            style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
-          >
-            <Ionicons name="chevron-back" size={20} color="rgba(248,250,252,0.9)" />
-          </Pressable>
-          <View className="border border-tics-purple rounded-full" style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}>
-            <Ionicons name="car" size={18} color="#8B5CF6" />
+      <View className='p-1'>
+        <View className="p-2 mb-3 flex-row items-center gap-3 bg-tics-amber/25 border border-tics-amber/10 rounded-full">
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Pressable
+              onPress={() => router.back()}
+              className="bg-tics-amber/35 border border-tics-amber/20 rounded-full"
+              style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Ionicons name="chevron-back" size={20} color="rgba(248,250,252,0.9)" />
+            </Pressable>
+            <View className="border border-tics-purple rounded-full" style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}>
+              <Ionicons name="car" size={18} color="#8B5CF6" />
+            </View>
           </View>
-        </View>
-        <View style={{ flex: 1 }}>
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 17 }}>Last-Mile</SafeText>
-          <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11 }} numberOfLines={1}>
-            {trip?.title ?? 'Ground transport'}
-          </SafeText>
-        </View>
-        <Pressable
-          onPress={handleShare}
-          disabled={sharing}
-          className="bg-tics-amber/35 border border-tics-amber/20 rounded-full"
-          style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
-        >
-          {sharing ? <ActivityIndicator size={14} color="#fff" /> : <Ionicons name="share-social-outline" size={17} color="#fff" />}
-        </Pressable>
-        <Pressable
-          onPress={handleRefresh}
-          disabled={refreshing}
-          style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
-          className="rounded-full bg-tics-amber/35 border border-tics-amber/20"
-        >
-          {refreshing ? <ActivityIndicator size={14} color="#fff" /> : <Ionicons name="refresh" size={17} color="#fff" />}
-        </Pressable>
-        {/* View Map button → opens the trip route map */}
-        {trip?.id && (
+          <View style={{ flex: 1 }}>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 17 }}>Last-Mile</SafeText>
+            <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 11 }} numberOfLines={1}>
+              {trip?.title ?? 'Ground transport'}
+            </SafeText>
+          </View>
           <Pressable
-            onPress={() => router.push({ pathname: '/trips/[id]/map', params: { id: trip.id } })}
+            onPress={handleShare}
+            disabled={sharing}
             className="bg-tics-amber/35 border border-tics-amber/20 rounded-full"
             style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
           >
-            <Ionicons name="map" size={17} color="#fff" />
+            {sharing ? <ActivityIndicator size={14} color="#fff" /> : <Ionicons name="share-social-outline" size={17} color="#fff" />}
           </Pressable>
-        )}
+          <Pressable
+            onPress={handleRefresh}
+            disabled={refreshing}
+            style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
+            className="rounded-full bg-tics-amber/35 border border-tics-amber/20"
+          >
+            {refreshing ? <ActivityIndicator size={14} color="#fff" /> : <Ionicons name="refresh" size={17} color="#fff" />}
+          </Pressable>
+          {/* View Map button → opens the trip route map */}
+          {trip?.id && (
+            <Pressable
+              onPress={() => router.push({ pathname: '/trips/[id]/map', params: { id: trip.id } })}
+              className="bg-tics-amber/35 border border-tics-amber/20 rounded-full"
+              style={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
+            >
+              <Ionicons name="map" size={17} color="#fff" />
+            </Pressable>
+          )}
+        </View>
       </View>
+
 
       <ScrollView
         className='px-1'

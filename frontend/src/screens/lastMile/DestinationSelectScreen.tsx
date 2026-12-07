@@ -253,12 +253,9 @@ export default function DestinationSelectScreen() {
             <View
               style={{
                 marginTop: 8,
-                borderRadius: 16,
-                borderWidth: 1,
-                borderColor: 'rgba(255,255,255,0.08)',
-                backgroundColor: 'rgba(255,255,255,0.04)',
                 overflow: 'hidden',
               }}
+              className='bg-tics-amber/25 border border-tics-amber/10 rounded-3xl'
             >
               {suggestions.map((s) => (
                 <Pressable

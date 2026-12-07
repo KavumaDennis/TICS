@@ -458,22 +458,6 @@ export default function NotificationsSettingsScreen() {
                 trackColor={{ false: '#334155', true: '#2563eb' }}
               />
             </View>
-
-            <View className="mt-4 flex-row items-center justify-between border-t border-white/10 pt-4">
-              <View className="flex-1 pr-4">
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[14px] text-white">
-                  Weekly digest email
-                </SafeText>
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="mt-1 text-[12px] text-slate-400">
-                  Summary of trips & recommendations
-                </SafeText>
-              </View>
-              <Switch
-                value={prefs.emailDigest}
-                onValueChange={(v) => updatePref('emailDigest', v)}
-                trackColor={{ false: '#334155', true: '#2563eb' }}
-              />
-            </View>
           </Card>
 
           {/* Driver Program */}

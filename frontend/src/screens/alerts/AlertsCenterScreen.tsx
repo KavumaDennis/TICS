@@ -372,7 +372,7 @@ export default function AlertsCenterScreen() {
       )}
 
       {/* 50/50 Dual Dropdown Filter Bar */}
-      <View className="mx-2 mt-1 mb-2 flex-row gap-2">
+      <View className="mx-2 mt-2.5 mb-2 flex-row gap-2">
         {/* Left 50%: Status dropdown (All, Active, Unread, Resolved) */}
         <Pressable
           onPress={() => {
@@ -748,7 +748,7 @@ export default function AlertsCenterScreen() {
           <View className="mb-1">
             <View className="flex-row items-center justify-between px-1 mb-2">
               <View className="flex-row items-center gap-1.5">
-                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-lg font-sharetech">
+                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-xl font-sharetech">
                   Coordination Updates
                 </SafeText>
               </View>
@@ -774,7 +774,7 @@ export default function AlertsCenterScreen() {
                     router.push(`/operator/recovery-trip/${String(n.data.tripId)}` as any);
                   }
                 }}
-                className="mb-2 rounded-3xl bg-tics-amber/25 border border-tics-amber/15 p-3.5 flex-row items-center gap-3 active:opacity-80"
+                className="mb-2 rounded-4xl bg-tics-amber/25 border border-tics-amber/15 p-3.5 flex-row items-center gap-3 active:opacity-80"
               >
                 <View
                   style={{

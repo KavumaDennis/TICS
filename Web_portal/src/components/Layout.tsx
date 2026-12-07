@@ -186,7 +186,7 @@ function MobileTabBar({ onMore }: { onMore: () => void }) {
   return (
     <nav
       aria-label="Primary mobile"
-      className="fixed inset-x-2 bottom-2 z-40 rounded-full border border-brand-500/30 bg-navy-800/95 p-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] shadow-float lg:hidden"
+      className="fixed inset-x-2 bottom-2 z-40 border border-brand-500/30 bg-navy-800/95 p-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] shadow-float lg:hidden"
     >
       <div className="grid grid-cols-5 gap-1">
         {MOBILE_TABS.map((tab) => {
@@ -197,7 +197,7 @@ function MobileTabBar({ onMore }: { onMore: () => void }) {
               key={tab.path}
               to={tab.path}
               aria-current={active ? 'page' : undefined}
-              className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 rounded-full border font-sharetech text-[10px] transition-colors ${
+              className={`flex min-h-[48px] flex-col items-center justify-center gap-0.5 border font-sharetech text-[10px] transition-colors ${
                 active
                   ? 'border-brand-500/35 bg-brand-600/35 text-white'
                   : 'border-transparent text-ink-subtle hover:text-ink-muted'
@@ -306,7 +306,7 @@ function MobileDrawer({ open, onClose }: { open: boolean; onClose: () => void })
           <Link
             to="/profile"
             onClick={onClose}
-            className="flex items-center gap-3 rounded-full border border-brand-500/20 bg-brand-600/15 p-2 transition-colors hover:border-brand-400/40 hover:bg-brand-600/25"
+            className="flex items-center gap-3 border border-brand-500/20 bg-brand-600/15 p-2 transition-colors hover:border-brand-400/40 hover:bg-brand-600/25"
           >
             <span className="flex h-9 w-9 items-center justify-center rounded-full border border-brand-400/35 bg-brand-600/35 font-sharetech text-xs text-white">
               {initialsOf(displayName)}

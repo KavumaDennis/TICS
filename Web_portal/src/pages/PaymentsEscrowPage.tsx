@@ -123,38 +123,48 @@ export default function PaymentsEscrowPage() {
     [payments, operator?.priceCurrency],
   );
 
+  const formatByCurrency = (byCurrency: Record<string, number>, fallbackCurrency: string) => {
+    const entries = Object.entries(byCurrency).filter(([, v]) => v > 0);
+    if (entries.length === 0) return formatMoney(0, fallbackCurrency);
+    return entries.map(([curr, amt]) => formatMoney(amt, curr)).join(' · ');
+  };
+
   const summary = useMemo(() => {
-    let held = 0;
-    let released = 0;
-    let refunded = 0;
+    const heldByCurrency: Record<string, number> = {};
+    const releasedByCurrency: Record<string, number> = {};
+    const refundedByCurrency: Record<string, number> = {};
+    const totalByCurrency: Record<string, number> = {};
     let heldCount = 0;
     let releasedCount = 0;
     let refundedCount = 0;
 
     payments.forEach((p) => {
       const amt = Number(p.amount) || 0;
+      const curr = (p.currency || primaryCurrency || 'USD').toUpperCase();
       if (p.status === 'escrow_held') {
-        held += amt;
+        heldByCurrency[curr] = (heldByCurrency[curr] || 0) + amt;
+        totalByCurrency[curr] = (totalByCurrency[curr] || 0) + amt;
         heldCount++;
       } else if (p.status === 'released') {
-        released += amt;
+        releasedByCurrency[curr] = (releasedByCurrency[curr] || 0) + amt;
+        totalByCurrency[curr] = (totalByCurrency[curr] || 0) + amt;
         releasedCount++;
       } else if (p.status === 'refunded') {
-        refunded += amt;
+        refundedByCurrency[curr] = (refundedByCurrency[curr] || 0) + amt;
         refundedCount++;
       }
     });
 
     return {
-      held,
-      released,
-      refunded,
-      total: held + released,
+      heldLabel: formatByCurrency(heldByCurrency, primaryCurrency),
+      releasedLabel: formatByCurrency(releasedByCurrency, primaryCurrency),
+      totalLabel: formatByCurrency(totalByCurrency, primaryCurrency),
+      refundedLabel: formatByCurrency(refundedByCurrency, primaryCurrency),
       heldCount,
       releasedCount,
       refundedCount,
     };
-  }, [payments]);
+  }, [payments, primaryCurrency]);
 
   const visiblePayments = useMemo(() => {
     if (filter === 'all') return payments;
@@ -193,7 +203,7 @@ export default function PaymentsEscrowPage() {
         <StatCard
           index={0}
           label="Held in Escrow"
-          value={formatMoney(summary.held, primaryCurrency)}
+          value={summary.heldLabel}
           icon={ShieldCheck}
           tone="warning"
           hint={`${summary.heldCount} active deposit${summary.heldCount === 1 ? '' : 's'}`}
@@ -201,7 +211,7 @@ export default function PaymentsEscrowPage() {
         <StatCard
           index={1}
           label="Released Payouts"
-          value={formatMoney(summary.released, primaryCurrency)}
+          value={summary.releasedLabel}
           icon={CheckCircle2}
           tone="success"
           hint={`${summary.releasedCount} settled booking${summary.releasedCount === 1 ? '' : 's'}`}
@@ -209,7 +219,7 @@ export default function PaymentsEscrowPage() {
         <StatCard
           index={2}
           label="Gross Volume"
-          value={formatMoney(summary.total, primaryCurrency)}
+          value={summary.totalLabel}
           icon={Wallet}
           tone="brand"
           hint="Escrow held + released"
@@ -217,7 +227,7 @@ export default function PaymentsEscrowPage() {
         <StatCard
           index={3}
           label="Refunded"
-          value={formatMoney(summary.refunded, primaryCurrency)}
+          value={summary.refundedLabel}
           icon={RotateCcw}
           tone="neutral"
           hint={`${summary.refundedCount} refunded record${summary.refundedCount === 1 ? '' : 's'}`}
@@ -237,7 +247,7 @@ export default function PaymentsEscrowPage() {
         <EmptyState
           icon={Wallet}
           title={filter === 'all' ? 'No escrow payments yet' : `No ${filter.replace('_', ' ')} payments`}
-          description="When travelers confirm a quote using TICS Escrow (Stripe, MTN MoMo, Airtel Money, or Flutterwave), deposits and release receipts appear here automatically."
+          description="When travelers fund a quote via TICS Escrow (Flutterwave Cards, MTN MoMo, Airtel Money, or Bank Transfer), verified deposits and payouts appear here automatically."
           action={
             <Link to="/travel-requests" className="btn-primary">
               Review Travel Requests

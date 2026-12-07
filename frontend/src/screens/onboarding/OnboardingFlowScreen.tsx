@@ -22,7 +22,6 @@ import Animated, {
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
-  withDelay,
   withRepeat,
   withSequence,
   withSpring,
@@ -101,59 +100,6 @@ const SLIDES: SlideItem[] = [
 ];
 
 const AnimatedFlatList = Animated.createAnimatedComponent(FlatList<SlideItem>);
-
-/* ============================================================================
-   AMBIENT FLOATING LIGHT MOTE
-============================================================================ */
-
-function AmbientMote({
-  leftPct,
-  topPct,
-  size,
-  delayMs,
-  durationMs,
-}: {
-  leftPct: `${number}%`;
-  topPct: `${number}%`;
-  size: number;
-  delayMs: number;
-  durationMs: number;
-}) {
-  const drift = useSharedValue(0);
-
-  useEffect(() => {
-    drift.value = withDelay(
-      delayMs,
-      withRepeat(
-        withSequence(
-          withTiming(1, { duration: durationMs, easing: Easing.inOut(Easing.sin) }),
-          withTiming(0, { duration: durationMs, easing: Easing.inOut(Easing.sin) }),
-        ),
-        -1,
-        false,
-      ),
-    );
-  }, [delayMs, drift, durationMs]);
-
-  const style = useAnimatedStyle(() => ({
-    opacity: interpolate(drift.value, [0, 0.5, 1], [0.12, 0.6, 0.12]),
-    transform: [
-      { translateY: interpolate(drift.value, [0, 1], [10, -18]) },
-      { scale: interpolate(drift.value, [0, 0.5, 1], [0.7, 1.25, 0.7]) },
-    ],
-  }));
-
-  return (
-    <Animated.View
-      pointerEvents="none"
-      className="absolute rounded-full bg-blue-300"
-      style={[
-        { left: leftPct, top: topPct, width: size, height: size },
-        style,
-      ]}
-    />
-  );
-}
 
 /* ============================================================================
    CROSSFADING PARALLAX + KEN BURNS BACKGROUND LAYER
@@ -275,21 +221,21 @@ function SlidePage({
   };
 
   return (
-    <View className="flex-1 justify-end px-5 pb-3.5" style={{ width }}>
-      <View className="flex-1 justify-center py-2">
+    <View className="flex-1 items-center justify-end px-5 pb-3.5" style={{ width }}>
+      <View className="w-full flex-1 items-center justify-center py-2">
         <ParallaxVisualContainer index={index} scrollX={scrollX} width={width}>
           {renderVisual()}
         </ParallaxVisualContainer>
       </View>
 
-      <Animated.View className="gap-2.5 pb-1" style={textParallax}>
+      <Animated.View className="w-full items-center gap-2.5 pb-1" style={textParallax}>
         <View
-          className="self-start flex-row items-center gap-2 rounded-full border px-3 py-1.5"
-          style={{ borderColor: `${item.accent}20`, backgroundColor: `${item.accent}35` }}
+          className="self-center flex-row items-center justify-center gap-2 rounded-full border px-3 py-1.5"
+          style={{ borderColor: `${item.accent}10`, backgroundColor: `${item.accent}25` }}
         >
           <View className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: item.accent }} />
           <Text
-            className="font-sharetech text-[11px] tracking-widest"
+            className="text-center font-sharetech text-[11px] tracking-widest"
             style={{ color: item.accent }}
           >
             {item.eyebrow}
@@ -297,12 +243,12 @@ function SlidePage({
         </View>
 
         <Text
-          className="text-[31px] leading-[36px] tracking-tight text-tics-text"
-          style={{ fontFamily: 'Syne_800ExtraBold' }}
+          className="text-center text-[31px] leading-[36px] tracking-tight text-tics-text"
+          style={{ fontFamily: 'Syne_700Bold' }}
         >
           {item.title}
         </Text>
-        <Text className="text-[14.5px] leading-[22px] font-sharetech text-slate-200/80">
+        <Text className="text-center text-[14.5px] leading-[22px] font-sharetech text-slate-200/80">
           {item.subtitle}
         </Text>
       </Animated.View>
@@ -323,7 +269,6 @@ export default function OnboardingFlowScreen() {
   const listRef = useRef<FlatList<SlideItem>>(null);
   const scrollX = useSharedValue(0);
   const breathe = useSharedValue(0);
-  const auraDrift = useSharedValue(0);
   const primaryBtnScale = useSharedValue(1);
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -338,27 +283,7 @@ export default function OnboardingFlowScreen() {
       -1,
       false,
     );
-    auraDrift.value = withRepeat(
-      withSequence(
-        withTiming(1, { duration: 4800, easing: Easing.inOut(Easing.sin) }),
-        withTiming(0, { duration: 4800, easing: Easing.inOut(Easing.sin) }),
-      ),
-      -1,
-      false,
-    );
-  }, [breathe, auraDrift]);
-
-  const auraStyle = useAnimatedStyle(() => ({
-    transform: [
-      { scale: interpolate(auraDrift.value, [0, 1], [0.88, 1.08]) },
-    ],
-  }));
-
-  const auraBottomStyle = useAnimatedStyle(() => ({
-    transform: [
-      { scale: interpolate(auraDrift.value, [0, 1], [1.06, 0.9]) },
-    ],
-  }));
+  }, [breathe]);
 
   const onScroll = useAnimatedScrollHandler({
     onScroll: (event) => {
@@ -458,35 +383,6 @@ export default function OnboardingFlowScreen() {
         locations={[0, 0.38, 0.72, 1]}
         className="absolute inset-0"
       />
-
-      {/* Soft feathered Year-Wrapped-style ambient glow balls (layered concentric glow, no hard edge) */}
-      <Animated.View
-        pointerEvents="none"
-        className="absolute top-[14%] h-[300px] w-[300px] self-center items-center justify-center"
-        style={auraStyle}
-      >
-        <View className="absolute h-[300px] w-[300px] rounded-full bg-tics-amber/5" />
-        <View className="absolute h-[230px] w-[230px] rounded-full bg-tics-amber/10" />
-        <View className="absolute h-[165px] w-[165px] rounded-full bg-blue-500/15" />
-        <View className="absolute h-[105px] w-[105px] rounded-full bg-sky-400/20" />
-      </Animated.View>
-
-      <Animated.View
-        pointerEvents="none"
-        className="absolute -right-14 top-[36%] h-[240px] w-[240px] items-center justify-center"
-        style={auraBottomStyle}
-      >
-        <View className="absolute h-[240px] w-[240px] rounded-full bg-sky-400/5" />
-        <View className="absolute h-[180px] w-[180px] rounded-full bg-blue-500/10" />
-        <View className="absolute h-[125px] w-[125px] rounded-full bg-blue-400/15" />
-        <View className="absolute h-[75px] w-[75px] rounded-full bg-sky-300/20" />
-      </Animated.View>
-
-      {/* Subtle Floating Horizon Light Motes */}
-      <AmbientMote leftPct="14%" topPct="22%" size={4} delayMs={0} durationMs={3200} />
-      <AmbientMote leftPct="82%" topPct="18%" size={5} delayMs={500} durationMs={3800} />
-      <AmbientMote leftPct="70%" topPct="44%" size={3.5} delayMs={1100} durationMs={3500} />
-      <AmbientMote leftPct="24%" topPct="48%" size={4.5} delayMs={800} durationMs={4100} />
 
       {/* Persistent Top Chrome */}
       <View

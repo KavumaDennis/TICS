@@ -6,9 +6,11 @@ import type { Trip } from '@/src/store/tripStore';
 import Card from '@/src/components/Card';
 import { useTripStatus } from '@/src/hooks/useTripStatus';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import { getStopSummaryBadge } from '@/src/utils/flightConnections';
 
 export default function TripCard({ trip, onPress }: { trip: Trip; onPress: () => void }) {
   const { statusInfo, label, isCompleted, isCancelled } = useTripStatus(trip);
+  const stopBadge = getStopSummaryBadge(trip);
 
   const isCompletedOrCancelled = isCompleted || isCancelled;
 
@@ -44,13 +46,27 @@ export default function TripCard({ trip, onPress }: { trip: Trip; onPress: () =>
                 {new Date(trip.arrivalTime).toLocaleString([], { dateStyle: 'medium' })}
               </SafeText>
             </View>
-            <SafeText
-              style={{
-                fontFamily: 'ShareTech_400Regular',
-              }} className={`mt-2 text-[12px] ${isCompletedOrCancelled ? 'text-tics-muted/60' : 'text-tics-muted'}`}
-            >
-              {trip.flightNumber}
-            </SafeText>
+            <View className="flex-row items-center flex-wrap gap-2 mt-2">
+              {trip.flightNumber ? (
+                <SafeText
+                  style={{
+                    fontFamily: 'ShareTech_400Regular',
+                  }} className={`text-[12px] ${isCompletedOrCancelled ? 'text-tics-muted/60' : 'text-tics-muted'}`}
+                >
+                  {trip.flightNumber}
+                </SafeText>
+              ) : null}
+              {stopBadge ? (
+                <View className="rounded-full bg-tics-purple/20 border border-tics-purple/40 px-2 py-0.5">
+                  <SafeText
+                    style={{ fontFamily: 'ShareTech_400Regular' }}
+                    className="text-tics-purple text-[10px]"
+                  >
+                    {stopBadge}
+                  </SafeText>
+                </View>
+              ) : null}
+            </View>
           </View>
         </View>
         <View style={{ backgroundColor: statusInfo.bgColor }} className="p-1 px-2 rounded-full border border-tics-amber/10">

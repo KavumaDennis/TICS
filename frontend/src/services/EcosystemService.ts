@@ -6,8 +6,8 @@
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
+import * as WebBrowser from 'expo-web-browser';
 import { httpsCallable } from 'firebase/functions';
-import { isProActive } from '@/src/utils/proStatus';
 import {
   addDoc,
   arrayUnion,
@@ -77,11 +77,15 @@ export interface EcosystemMessage {
   createdAt?: any;
 }
 
+export type PaymentRailId = 'card' | 'mobile_money_mtn' | 'mobile_money_airtel' | 'flutterwave';
+
 export interface EscrowPaymentRecord {
   id: string;
   paymentId: string;
+  type?: 'escrow' | 'tics_pro';
+  txRef?: string;
   receiptNumber: string;
-  travelRequestId: string;
+  travelRequestId?: string;
   travelerId: string;
   operatorId?: string | null;
   amount: number;
@@ -90,7 +94,18 @@ export interface EscrowPaymentRecord {
   totalCharged: number;
   currency: string;
   method: string;
-  status: 'escrow_held' | 'released' | 'refunded';
+  checkoutUrl?: string;
+  payoutStatus?: string;
+  status:
+    | 'initiating'
+    | 'pending_payment'
+    | 'escrow_held'
+    | 'releasing'
+    | 'released'
+    | 'refunding'
+    | 'refunded'
+    | 'failed'
+    | 'completed';
   createdAt?: any;
 }
 
@@ -159,36 +174,18 @@ export async function awardEcosystemXP(params: {
   actionKey?: string;
 }) {
   try {
-    const fn = httpsCallable<typeof params, { ok: boolean; totalXP: number; stampedCountry: string | null }>(
-      getFirebaseFunctions(),
-      'awardEcosystemXP',
-    );
-    const res = await fn(params);
+    const actionKey =
+      params.actionKey?.trim() ||
+      `${params.reason.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 48)}_${params.countryCode || 'gen'}`;
+    const fn = httpsCallable<
+      typeof params & { actionKey: string },
+      { ok: boolean; totalXP: number; stampedCountry: string | null }
+    >(getFirebaseFunctions(), 'awardEcosystemXP');
+    const res = await fn({ ...params, actionKey });
     return res.data;
   } catch (err) {
-    if (!isCallableUnavailable(err)) {
-      console.warn('[EcosystemService] awardEcosystemXP skipped:', err);
-      return null;
-    }
-    try {
-      const uid = requireUid();
-      const db = getFirebaseFirestore();
-      const safeAmount = Math.min(500, Math.max(5, Math.round(params.amount || 0)));
-      const payload: Record<string, any> = {
-        totalXP: increment(safeAmount),
-        lastXpReason: params.reason,
-        lastXpAwarded: safeAmount,
-        updatedAt: serverTimestamp(),
-      };
-      if (params.countryCode) {
-        payload.visitedCountries = arrayUnion(params.countryCode.trim().toUpperCase().slice(0, 3));
-      }
-      await updateDoc(doc(db, 'users', uid), payload);
-      return { ok: true, totalXP: safeAmount, stampedCountry: params.countryCode ?? null };
-    } catch (inner) {
-      console.warn('[EcosystemService] awardEcosystemXP fallback skipped:', inner);
-      return null;
-    }
+    console.warn('[EcosystemService] awardEcosystemXP skipped:', err);
+    return null;
   }
 }
 
@@ -449,81 +446,117 @@ export async function submitVerifiedReview(params: {
   }
 }
 
+export interface FlutterwaveCheckoutSession {
+  ok: boolean;
+  paymentId: string;
+  txRef: string;
+  receiptNumber: string;
+  checkoutUrl: string;
+  amount: number;
+  serviceFee?: number;
+  feeWaived?: boolean;
+  totalCharged?: number;
+  currency: string;
+  status: string;
+  plan?: string;
+  expiresAt?: string;
+}
+
+export interface FlutterwaveBrowserResult {
+  completed: boolean;
+  cancelled: boolean;
+  status?: string;
+  txRef?: string;
+  transactionId?: string;
+}
+
+/**
+ * Opens Flutterwave Hosted Checkout inside an in-app browser session
+ * and parses the deep-link return parameters (`tics://payment-callback?...`).
+ */
+export async function openFlutterwaveCheckout(checkoutUrl: string): Promise<FlutterwaveBrowserResult> {
+  const result = await WebBrowser.openAuthSessionAsync(checkoutUrl, 'tics://payment-callback');
+  if (result.type === 'success' && result.url) {
+    try {
+      const parsed = new URL(result.url);
+      const status = parsed.searchParams.get('status') || undefined;
+      const txRef = parsed.searchParams.get('tx_ref') || undefined;
+      const transactionId = parsed.searchParams.get('transaction_id') || undefined;
+      return {
+        completed: true,
+        cancelled: status === 'cancelled',
+        status,
+        txRef,
+        transactionId,
+      };
+    } catch {
+      return { completed: true, cancelled: false };
+    }
+  }
+  return {
+    completed: false,
+    cancelled: result.type === 'cancel' || result.type === 'dismiss',
+  };
+}
+
+export async function savePreferredPaymentRail(uid: string, rail: PaymentRailId): Promise<void> {
+  const db = getFirebaseFirestore();
+  await updateDoc(doc(db, 'users', uid), {
+    preferredPaymentRail: rail,
+    updatedAt: serverTimestamp(),
+  });
+}
+
 export async function createEscrowPayment(params: {
   travelRequestId: string;
-  amount: number;
-  currency?: string;
-  method?: 'stripe_card' | 'mobile_money_mtn' | 'mobile_money_airtel' | 'flutterwave';
+  method?: PaymentRailId | 'stripe_card';
+  phoneNumber?: string;
+}): Promise<FlutterwaveCheckoutSession> {
+  const fn = httpsCallable<typeof params, FlutterwaveCheckoutSession>(
+    getFirebaseFunctions(),
+    'createEscrowPayment',
+  );
+  const res = await fn(params);
+  return res.data;
+}
+
+export async function verifyFlutterwavePayment(params: {
+  paymentId?: string;
+  txRef?: string;
+  transactionId?: string;
 }) {
-  try {
-    const fn = httpsCallable<
-      typeof params,
-      { ok: boolean; paymentId: string; receiptNumber: string; totalCharged: number; serviceFee: number; feeWaived: boolean; status: string }
-    >(getFirebaseFunctions(), 'createEscrowPayment');
-    const res = await fn(params);
-    return res.data;
-  } catch (err) {
-    if (!isCallableUnavailable(err)) throw err;
-    const uid = requireUid();
-    const db = getFirebaseFirestore();
-    const [reqSnap, userSnap] = await Promise.all([
-      getDoc(doc(db, 'travelRequests', params.travelRequestId)),
-      getDoc(doc(db, 'users', uid)),
-    ]);
-    const reqData = reqSnap.exists() ? reqSnap.data() : {};
-    const userData = userSnap.exists() ? userSnap.data() : {};
-    const feeWaived = isProActive(userData) || Number(userData.totalXP || 0) >= 3000;
-    const serviceFee = feeWaived ? 0 : Math.round(params.amount * 0.05 * 100) / 100;
-    const totalCharged = Math.round((params.amount + serviceFee) * 100) / 100;
-    const currency = String(params.currency || 'USD').toUpperCase();
-    const receiptNumber = `TICS-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 899)}`;
-
-    const payRef = await addDoc(collection(db, 'payments'), {
-      receiptNumber,
-      travelRequestId: params.travelRequestId,
-      travelerId: uid,
-      operatorId: reqData.operatorId || null,
-      amount: params.amount,
-      serviceFee,
-      feeWaived,
-      totalCharged,
-      currency,
-      method: params.method || 'stripe_card',
-      status: 'escrow_held',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-
-    return {
-      ok: true,
-      paymentId: payRef.id,
-      receiptNumber,
-      totalCharged,
-      serviceFee,
-      feeWaived,
-      status: 'escrow_held',
-    };
-  }
+  const fn = httpsCallable<
+    typeof params,
+    {
+      ok: boolean;
+      paymentId: string;
+      status: string;
+      type?: string;
+      receiptNumber?: string;
+      expiresAt?: string;
+      message?: string;
+    }
+  >(getFirebaseFunctions(), 'verifyFlutterwavePayment');
+  const res = await fn(params);
+  return res.data;
 }
 
 export async function releaseEscrowPayment(paymentId: string) {
-  try {
-    const fn = httpsCallable<{ paymentId: string }, { ok: boolean; paymentId: string; status: string }>(
-      getFirebaseFunctions(),
-      'releaseEscrowPayment',
-    );
-    const res = await fn({ paymentId });
-    return res.data;
-  } catch (err) {
-    if (!isCallableUnavailable(err)) throw err;
-    const db = getFirebaseFirestore();
-    await updateDoc(doc(db, 'payments', paymentId), {
-      status: 'released',
-      releasedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-    return { ok: true, paymentId, status: 'released' };
-  }
+  const fn = httpsCallable<
+    { paymentId: string },
+    { ok: boolean; paymentId: string; status: string; payoutStatus?: string; payoutTransferId?: string | null }
+  >(getFirebaseFunctions(), 'releaseEscrowPayment');
+  const res = await fn({ paymentId });
+  return res.data;
+}
+
+export async function refundEscrowPayment(params: { paymentId: string; reason?: string }) {
+  const fn = httpsCallable<
+    typeof params,
+    { ok: boolean; paymentId: string; status: string; refundId?: string | null }
+  >(getFirebaseFunctions(), 'refundEscrowPayment');
+  const res = await fn(params);
+  return res.data;
 }
 
 export function listenToMyPayments(
@@ -535,47 +568,55 @@ export function listenToMyPayments(
   return onSnapshot(
     q,
     (snap) => {
-      const rows = snap.docs.map((d) => ({
-        id: d.id,
-        paymentId: d.id,
-        ...(d.data() as Omit<EscrowPaymentRecord, 'id' | 'paymentId'>),
-      }));
+      const rows = snap.docs
+        .map((d) => ({
+          id: d.id,
+          paymentId: d.id,
+          ...(d.data() as Omit<EscrowPaymentRecord, 'id' | 'paymentId'>),
+        }))
+        .sort((a, b) => {
+          const aMs = a.createdAt?.toMillis?.() ?? 0;
+          const bMs = b.createdAt?.toMillis?.() ?? 0;
+          return bMs - aMs;
+        });
       onPayments(rows);
     },
     () => onPayments([]),
   );
 }
 
+export async function createTicsProCheckout(params: {
+  plan: 'trial' | 'monthly' | 'annual';
+  method?: PaymentRailId;
+  phoneNumber?: string;
+}) {
+  const fn = httpsCallable<
+    typeof params,
+    {
+      ok: boolean;
+      active?: boolean;
+      paymentId?: string;
+      txRef?: string;
+      receiptNumber?: string;
+      checkoutUrl?: string;
+      plan: string;
+      amount?: number;
+      currency?: string;
+      status: string;
+      expiresAt?: string;
+    }
+  >(getFirebaseFunctions(), 'createTicsProCheckout');
+  const res = await fn(params);
+  return res.data;
+}
+
 export async function activateTicsPro(params: { plan: 'trial' | 'monthly' | 'annual'; method?: string }) {
-  try {
-    const fn = httpsCallable<typeof params, { ok: boolean; active: boolean; plan: string; expiresAt: string }>(
-      getFirebaseFunctions(),
-      'activateTicsPro',
-    );
-    const res = await fn(params);
-    return res.data;
-  } catch (err) {
-    if (!isCallableUnavailable(err)) throw err;
-    const uid = requireUid();
-    const db = getFirebaseFirestore();
-    const days = params.plan === 'annual' ? 365 : params.plan === 'trial' ? 14 : 30;
-    const expiresAt = new Date(Date.now() + days * 24 * 3600_000).toISOString();
-    await setDoc(
-      doc(db, 'users', uid),
-      {
-        premium: {
-          active: true,
-          plan: params.plan,
-          method: params.method || 'in_app',
-          activatedAt: new Date().toISOString(),
-          expiresAt,
-        },
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true },
-    );
-    return { ok: true, active: true, plan: params.plan, expiresAt };
-  }
+  const fn = httpsCallable<
+    typeof params,
+    { ok: boolean; active: boolean; plan: string; expiresAt: string }
+  >(getFirebaseFunctions(), 'activateTicsPro');
+  const res = await fn(params);
+  return res.data;
 }
 
 /* ── Phase 4: Shared Group Trips ───────────────────────────────────────────── */

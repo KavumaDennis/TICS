@@ -277,7 +277,7 @@ export default function EditProfileScreen() {
           onChange={setPhone}
           placeholder="+1 234 567 8900"
           keyboardType="phone-pad"
-          hint="Used for SMS alerts if enabled."
+          hint="Used for operator & driver pickup coordination."
         />
 
         {/* Read-only fields */}

@@ -200,6 +200,7 @@ export const executeRecoveryAction = onCall({ region: 'us-central1' }, async (re
       (Array.isArray(trip.hotels) && trip.hotels[0]?.name) ||
       trip.hotelName ||
       'Accommodation';
+    const noticeText = note || `Delayed arrival notice logged for ${resolvedHotel}.`;
 
     await db.runTransaction(async (tx) => {
       tx.set(
@@ -207,7 +208,7 @@ export const executeRecoveryAction = onCall({ region: 'us-central1' }, async (re
         {
           lateArrivalNotifiedAt: nowIso,
           lateArrivalHotel: resolvedHotel,
-          lateArrivalNote: note || `Delayed arrival notice recorded for ${resolvedHotel}.`,
+          lateArrivalNote: noticeText,
           updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true },
@@ -218,14 +219,32 @@ export const executeRecoveryAction = onCall({ region: 'us-central1' }, async (re
           tripId,
           travelerId: trip.userId,
           hotelNotified: true,
+          hotelNoticeRecordedAt: nowIso,
           hotelNotifiedAt: nowIso,
           updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true },
       );
+      if (operatorId) {
+        tx.set(db.collection('notifications').doc(), {
+          userId: operatorId,
+          type: 'late_arrival_notice',
+          title: `Late Arrival Notice: ${resolvedHotel}`,
+          message: noticeText,
+          tripId,
+          read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
     });
 
-    return { ok: true, actionType, hotelName: resolvedHotel, recordedAt: nowIso };
+    return {
+      ok: true,
+      actionType,
+      hotelName: resolvedHotel,
+      operatorNotified: Boolean(operatorId),
+      recordedAt: nowIso,
+    };
   }
 
   // request_operator_assist
@@ -296,7 +315,13 @@ export const awardEcosystemXP = onCall({ region: 'us-central1' }, async (request
     actionKey?: string;
   };
 
-  const safeAmount = Math.min(500, Math.max(5, Math.round(Number(amount || 0))));
+  // Require an explicit idempotency key and cap client-triggered XP to prevent
+  // farming 3,000 XP to bypass the 5% escrow service fee.
+  const normalizedKey = typeof actionKey === 'string' ? actionKey.trim().slice(0, 80) : '';
+  if (!normalizedKey) {
+    throw new HttpsError('invalid-argument', 'actionKey is required to award XP.');
+  }
+  const safeAmount = Math.min(100, Math.max(5, Math.round(Number(amount || 0))));
   const safeReason = String(reason || 'Ecosystem activity').slice(0, 120);
   const db = admin.firestore();
   const userRef = db.collection('users').doc(uid);
@@ -308,7 +333,7 @@ export const awardEcosystemXP = onCall({ region: 'us-central1' }, async (request
     const snap = await tx.get(userRef);
     const data = snap.exists ? snap.data()! : {};
     const awardedKeys: string[] = Array.isArray(data.awardedXpKeys) ? data.awardedXpKeys : [];
-    if (actionKey && awardedKeys.includes(actionKey)) {
+    if (awardedKeys.includes(normalizedKey)) {
       newTotal = Number(data.totalXP || 0);
       return;
     }
@@ -327,7 +352,7 @@ export const awardEcosystemXP = onCall({ region: 'us-central1' }, async (request
     }
 
     newTotal = currentXP + safeAmount + bonus;
-    const nextKeys = actionKey ? [...awardedKeys.slice(-99), actionKey] : awardedKeys;
+    const nextKeys = [...awardedKeys.slice(-199), normalizedKey];
 
     tx.set(
       userRef,
@@ -918,156 +943,9 @@ export const submitVerifiedReview = onCall({ region: 'us-central1' }, async (req
   return { ok: true, reviewId, operatorRating: avg, reviewCount: ratings.length, xpAwarded: 50 };
 });
 
-export const createEscrowPayment = onCall({ region: 'us-central1' }, async (request) => {
-  const uid = requireAuth(request);
-  const { travelRequestId, amount, currency = 'USD', method = 'stripe_card' } = (request.data || {}) as {
-    travelRequestId?: string;
-    amount?: number;
-    currency?: string;
-    method?: 'stripe_card' | 'mobile_money_mtn' | 'mobile_money_airtel' | 'flutterwave';
-  };
-
-  if (!travelRequestId || typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) {
-    throw new HttpsError('invalid-argument', 'travelRequestId and a valid positive amount are required.');
-  }
-
-  const db = admin.firestore();
-  const reqRef = db.collection('travelRequests').doc(travelRequestId);
-  const [reqSnap, userSnap] = await Promise.all([reqRef.get(), db.collection('users').doc(uid).get()]);
-  if (!reqSnap.exists) {
-    throw new HttpsError('not-found', 'Travel request not found.');
-  }
-  const reqData = reqSnap.data()!;
-  if (reqData.travelerId !== uid) {
-    throw new HttpsError('permission-denied', 'Not authorized to pay for this booking.');
-  }
-  if (reqData.paymentStatus === 'escrow_held' || reqData.paymentStatus === 'released') {
-    throw new HttpsError('already-exists', 'This booking already has an active or completed escrow payment.');
-  }
-  const quotedPrice = Number(reqData.operatorResponse?.proposedPrice);
-  if (Number.isFinite(quotedPrice) && quotedPrice > 0 && Math.abs(amount - quotedPrice) > 0.01) {
-    throw new HttpsError('invalid-argument', 'Payment amount must match the operator quoted price.');
-  }
-
-  const userData = userSnap.data() || {};
-  const premiumExpiresMs = userData.premium?.expiresAt ? Date.parse(String(userData.premium.expiresAt)) : NaN;
-  const isPro =
-    Boolean(userData.premium?.active) &&
-    (!Number.isFinite(premiumExpiresMs) || premiumExpiresMs > Date.now());
-  const totalXP = Number(userData.totalXP || 0);
-  // Explorer Level 4 starts at 3,000 XP -> Zero Service Fee perk!
-  const feeWaived = isPro || totalXP >= 3000;
-  const serviceFee = feeWaived ? 0 : Math.round(amount * 0.05 * 100) / 100;
-  const totalCharged = Math.round((amount + serviceFee) * 100) / 100;
-  const receiptNumber = `TICS-${Date.now().toString(36).toUpperCase()}-${crypto.randomInt(100, 999)}`;
-
-  const paymentRef = db.collection('payments').doc();
-  const batch = db.batch();
-  batch.set(paymentRef, {
-    paymentId: paymentRef.id,
-    receiptNumber,
-    travelRequestId,
-    travelerId: uid,
-    operatorId: reqData.operatorId || null,
-    amount,
-    serviceFee,
-    feeWaived,
-    totalCharged,
-    currency: String(currency).toUpperCase().slice(0, 5),
-    method,
-    status: 'escrow_held',
-    createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-  batch.update(reqRef, {
-    paymentId: paymentRef.id,
-    paymentStatus: 'escrow_held',
-    receiptNumber,
-    paidAmount: totalCharged,
-    paidCurrency: String(currency).toUpperCase().slice(0, 5),
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-  await batch.commit();
-
-  return {
-    ok: true,
-    paymentId: paymentRef.id,
-    receiptNumber,
-    totalCharged,
-    serviceFee,
-    feeWaived,
-    status: 'escrow_held',
-  };
-});
-
-export const releaseEscrowPayment = onCall({ region: 'us-central1' }, async (request) => {
-  const uid = requireAuth(request);
-  const { paymentId } = (request.data || {}) as { paymentId?: string };
-  if (!paymentId) {
-    throw new HttpsError('invalid-argument', 'paymentId is required.');
-  }
-
-  const db = admin.firestore();
-  const payRef = db.collection('payments').doc(paymentId);
-  const paySnap = await payRef.get();
-  if (!paySnap.exists) {
-    throw new HttpsError('not-found', 'Payment record not found.');
-  }
-  const pay = paySnap.data()!;
-  const isOpOrAdmin = request.auth?.token?.role === 'admin';
-  if (pay.travelerId !== uid && !isOpOrAdmin) {
-    throw new HttpsError('permission-denied', 'Only the traveler or platform admin can release escrow.');
-  }
-  if (pay.status !== 'escrow_held') {
-    return { ok: true, paymentId, status: pay.status };
-  }
-
-  const batch = db.batch();
-  batch.update(payRef, {
-    status: 'released',
-    releasedAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
-  });
-  if (pay.travelRequestId) {
-    batch.update(db.collection('travelRequests').doc(pay.travelRequestId), {
-      paymentStatus: 'released',
-      updatedAt: FieldValue.serverTimestamp(),
-    });
-  }
-  await batch.commit();
-
-  return { ok: true, paymentId, status: 'released' };
-});
-
-export const activateTicsPro = onCall({ region: 'us-central1' }, async (request) => {
-  const uid = requireAuth(request);
-  const { plan = 'monthly', method = 'card' } = (request.data || {}) as {
-    plan?: 'trial' | 'monthly' | 'annual';
-    method?: string;
-  };
-
-  const days = plan === 'annual' ? 365 : plan === 'trial' ? 14 : 30;
-  const expiresAt = new Date(Date.now() + days * 24 * 3600_000).toISOString();
-
-  await admin.firestore().collection('users').doc(uid).set(
-    {
-      premium: {
-        active: true,
-        plan,
-        method,
-        activatedAt: new Date().toISOString(),
-        expiresAt,
-      },
-      updatedAt: FieldValue.serverTimestamp(),
-    },
-    { merge: true },
-  );
-
-  return { ok: true, active: true, plan, expiresAt };
-});
-
 /* ============================================================================
  * PHASE 4: Shared Group Trips & B2B / Corporate Organization Portal
+ * (Note: Payment, Escrow, Refund, Payout, and TICS Pro functions live in ./payments.ts)
  * ========================================================================== */
 
 export const inviteTripCompanion = onCall({ region: 'us-central1' }, async (request) => {

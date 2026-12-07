@@ -19,9 +19,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   version: "1.0.0",
 
   android: {
+    ...(config.android ?? {}),
     package: "com.kavumadennis.tics",
     googleServicesFile: "./google-services.json",
-    config: googleMapsApiKey ? { googleMaps: { apiKey: googleMapsApiKey } } : {},
+    config: {
+      ...(config.android?.config ?? {}),
+      ...(googleMapsApiKey ? { googleMaps: { apiKey: googleMapsApiKey } } : {}),
+    },
   },
 
   ios: {
@@ -58,10 +62,18 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ],
     "expo-font",
     [
+      "expo-image-picker",
+      {
+        photosPermission: "Allow TICS to access your photo library to update your profile picture.",
+      },
+    ],
+    [
       "expo-build-properties",
       {
         android: {
           usesCleartextTraffic: false,
+          enableProguardInReleaseBuilds: true,
+          enableShrinkResourcesInReleaseBuilds: true,
           compilerArgs: [
             "-D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES",
           ],

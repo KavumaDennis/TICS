@@ -17,44 +17,107 @@ import { useAuthStore } from '@/src/store/useAuthStore';
 import { useUserDocStore } from '@/src/store/userDocStore';
 import {
   listenToMyPayments,
+  openFlutterwaveCheckout,
+  refundEscrowPayment,
   releaseEscrowPayment,
+  savePreferredPaymentRail,
+  verifyFlutterwavePayment,
   type EscrowPaymentRecord,
+  type PaymentRailId,
 } from '@/src/services/EcosystemService';
 import { isProActive } from '@/src/utils/proStatus';
 
-const PAYMENT_RAILS = [
-  { id: 'stripe_card', label: 'Visa / Mastercard (Stripe)', subtitle: 'International cards · Instant escrow', icon: 'credit-card-outline' },
+const PAYMENT_RAILS: readonly { id: PaymentRailId; label: string; subtitle: string; icon: string }[] = [
+  { id: 'flutterwave', label: 'Flutterwave Checkout (All Rails)', subtitle: 'Cards, Mobile Money & bank transfer', icon: 'bank-outline' },
+  { id: 'card', label: 'Visa / Mastercard', subtitle: 'International cards via Flutterwave', icon: 'credit-card-outline' },
   { id: 'mobile_money_mtn', label: 'MTN Mobile Money', subtitle: 'East Africa MoMo · Escrow protected', icon: 'cellphone-wireless' },
   { id: 'mobile_money_airtel', label: 'Airtel Money', subtitle: 'Fast regional mobile wallet', icon: 'cellphone-check' },
-  { id: 'flutterwave', label: 'Flutterwave Checkout', subtitle: 'Cards, bank transfer & local rails', icon: 'bank-outline' },
-] as const;
+];
 
 export default function PaymentMethodsScreen() {
   const router = useRouter();
   const uid = useAuthStore((s) => s.token);
   const userDoc = useUserDocStore((s) => s.doc);
-  const [selectedRail, setSelectedRail] = useState<string>('stripe_card');
+  const savedRail = ((userDoc as any)?.preferredPaymentRail as PaymentRailId | undefined) || 'flutterwave';
+  const [selectedRail, setSelectedRail] = useState<PaymentRailId>(savedRail);
   const [payments, setPayments] = useState<EscrowPaymentRecord[]>([]);
-  const [releasingId, setReleasingId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const isPro = isProActive(userDoc);
   const totalXP = Number((userDoc as any)?.totalXP || 0);
   const feeWaived = isPro || totalXP >= 3000;
 
   useEffect(() => {
+    if (savedRail) setSelectedRail(savedRail);
+  }, [savedRail]);
+
+  useEffect(() => {
     if (!uid) return;
     return listenToMyPayments(uid, setPayments);
   }, [uid]);
 
-  const handleRelease = async (paymentId: string) => {
-    setReleasingId(paymentId);
+  const handleSelectRail = async (railId: PaymentRailId) => {
+    setSelectedRail(railId);
+    if (!uid) return;
     try {
-      await releaseEscrowPayment(paymentId);
-      showAppAlert('Escrow Released', 'Funds have been released to your verified operator.');
+      await savePreferredPaymentRail(uid, railId);
+    } catch {
+      // Keep local selection even if offline
+    }
+  };
+
+  const handleRelease = async (paymentId: string) => {
+    setBusyId(paymentId);
+    try {
+      const res = await releaseEscrowPayment(paymentId);
+      const payoutMsg =
+        res.payoutStatus === 'initiated'
+          ? 'Funds have been released and operator payout has been initiated via Flutterwave.'
+          : 'Escrow released. The operator has been notified to complete payout transfer.';
+      showAppAlert('Escrow Released', payoutMsg);
     } catch (e: any) {
       showAppAlert('Escrow', e?.message || 'Could not release escrow payment.');
     } finally {
-      setReleasingId(null);
+      setBusyId(null);
+    }
+  };
+
+  const handleRefund = async (paymentId: string) => {
+    setBusyId(paymentId);
+    try {
+      await refundEscrowPayment({ paymentId, reason: 'Requested by traveler' });
+      showAppAlert('Refund Initiated', 'Your escrow refund has been submitted to Flutterwave.');
+    } catch (e: any) {
+      showAppAlert('Refund Failed', e?.message || 'Could not refund escrow payment.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleResumeOrVerify = async (p: EscrowPaymentRecord) => {
+    setBusyId(p.id);
+    try {
+      let txId: string | undefined;
+      if (p.checkoutUrl) {
+        const browserRes = await openFlutterwaveCheckout(p.checkoutUrl);
+        txId = browserRes.transactionId;
+      }
+      const verified = await verifyFlutterwavePayment({
+        paymentId: p.id,
+        txRef: p.txRef,
+        transactionId: txId,
+      });
+      if (verified.status === 'escrow_held' || verified.status === 'completed') {
+        showAppAlert('Payment Verified', `Receipt ${verified.receiptNumber || p.receiptNumber} confirmed.`);
+      } else if (verified.status === 'failed') {
+        showAppAlert('Payment Failed', 'This transaction was declined or cancelled by Flutterwave.');
+      } else {
+        showAppAlert('Pending Confirmation', 'Payment is still awaiting confirmation from Flutterwave.');
+      }
+    } catch (e: any) {
+      showAppAlert('Verification', e?.message || 'Could not verify payment status.');
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -109,7 +172,7 @@ export default function PaymentMethodsScreen() {
               return (
                 <Pressable
                   key={rail.id}
-                  onPress={() => setSelectedRail(rail.id)}
+                  onPress={() => void handleSelectRail(rail.id)}
                   className={`flex-row items-center gap-3 rounded-full border px-4 py-3.5 active:opacity-80 ${
                     active
                       ? 'border-tics-amber/35 bg-tics-amber/65'
@@ -168,16 +231,38 @@ export default function PaymentMethodsScreen() {
                   Receipt: {p.receiptNumber} · Rail: {p.method}
                   {p.feeWaived ? ' · Fee Waived' : ` · Fee: ${p.currency} ${p.serviceFee.toFixed(2)}`}
                 </SafeText>
-                {p.status === 'escrow_held' && (
+                {p.status === 'pending_payment' && (
                   <Pressable
-                    disabled={releasingId === p.id}
-                    onPress={() => handleRelease(p.id)}
-                    className="mt-3 items-center justify-center rounded-full border border-tics-amber/20 bg-tics-amber/35 py-6 active:opacity-80"
+                    disabled={busyId === p.id}
+                    onPress={() => void handleResumeOrVerify(p)}
+                    className="mt-3 items-center justify-center rounded-full border border-tics-amber/30 bg-tics-amber/40 py-4 active:opacity-80"
                   >
                     <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[12px] text-tics-text">
-                      {releasingId === p.id ? 'Releasing…' : 'Confirm Delivery & Release Escrow'}
+                      {busyId === p.id ? 'Checking Flutterwave…' : 'Complete / Verify Payment'}
                     </SafeText>
                   </Pressable>
+                )}
+                {p.status === 'escrow_held' && (
+                  <View className="mt-3 gap-2">
+                    <Pressable
+                      disabled={busyId === p.id}
+                      onPress={() => void handleRelease(p.id)}
+                      className="items-center justify-center rounded-full border border-tics-amber/20 bg-tics-amber/35 py-4 active:opacity-80"
+                    >
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[12px] text-tics-text">
+                        {busyId === p.id ? 'Processing…' : 'Confirm Delivery & Release Escrow'}
+                      </SafeText>
+                    </Pressable>
+                    <Pressable
+                      disabled={busyId === p.id}
+                      onPress={() => void handleRefund(p.id)}
+                      className="items-center justify-center rounded-full border border-red-400/30 bg-red-500/15 py-3 active:opacity-80"
+                    >
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[11px] text-red-200">
+                        Cancel Booking & Request Refund
+                      </SafeText>
+                    </Pressable>
+                  </View>
                 )}
               </View>
             ))

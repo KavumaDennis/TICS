@@ -100,7 +100,7 @@ export function JourneyHeroVisual({ isActive }: { isActive: boolean }) {
   return (
     <View className="w-full items-center">
       {/* Top Floating Live Pill */}
-      <View className="mb-6 flex-row items-center gap-1.5 rounded-full bg-tics-amber/35 border border-tics-amber/10 px-3.5 py-1.5">
+      <View className="mb-6 flex-row items-center gap-1.5 rounded-full bg-tics-amber/25 border border-tics-amber/10 px-3.5 py-1.5">
         <LivePulseDot color="#34D399" size={6} />
         <Text className="font-sharetech text-[11px] tracking-widest text-sky-100">
           LIVE JOURNEY · GATE B4 · ON TIME
@@ -112,7 +112,7 @@ export function JourneyHeroVisual({ isActive }: { isActive: boolean }) {
         <View className="items-start">
           <Text
             className="text-[34px] tracking-wide text-tics-text"
-            style={{ fontFamily: 'Syne_800ExtraBold' }}
+            style={{ fontFamily: 'Syne_700Bold' }}
           >
             EBB
           </Text>
@@ -138,7 +138,7 @@ export function JourneyHeroVisual({ isActive }: { isActive: boolean }) {
         <View className="items-end">
           <Text
             className="text-[34px] tracking-wide text-tics-text"
-            style={{ fontFamily: 'Syne_800ExtraBold' }}
+            style={{ fontFamily: 'Syne_700Bold' }}
           >
             JRO
           </Text>
@@ -236,9 +236,9 @@ function TactileSignalStrip({
 }) {
   return (
     <Pressable onPress={() => haptics.light()} className="active:opacity-85">
-      <View className="flex-row items-center gap-3 rounded-full border border-tics-amber/20 bg-tics-amber/35 px-3.5 py-3">
+      <View className="flex-row items-center gap-3 rounded-full border border-tics-amber/10 bg-tics-amber/25 px-3.5 py-3">
         <View
-          className="h-9 w-9 items-center justify-center rounded-full"
+          className="h-11 w-11 items-center justify-center rounded-full"
           style={{ backgroundColor: `${item.iconColor}24` }}
         >
           <Ionicons name={item.icon} size={18} color={item.iconColor} />
@@ -370,7 +370,7 @@ export function RecoveryVisual({ isActive }: { isActive: boolean }) {
   return (
     <View className="w-full items-center">
       {/* Disrupted Pill */}
-      <View className="flex-row items-center gap-2 rounded-full border border-tics-red/25 bg-tics-red/30 px-3.5 py-2">
+      <View className="flex-row items-center gap-2 rounded-full border border-tics-red/10 bg-tics-red/25 px-3.5 py-2">
         <Ionicons name="alert-circle" size={15} color="#FCA5A5" />
         <Text className="font-sharetech text-[12px] text-red-200">UA 256 · Delayed 1h 20m</Text>
       </View>
@@ -390,13 +390,13 @@ export function RecoveryVisual({ isActive }: { isActive: boolean }) {
       {/* Single Sleek Recovery Card */}
       <View
         className={[
-          'w-full overflow-hidden rounded-4xl bg-tics-amber/35 border border-tics-amber/20 p-4',
+          'w-full overflow-hidden rounded-4xl bg-tics-amber/25 border border-tics-amber/10 p-4',
           switched ? 'border-emerald-400/55' : 'border-tics-amber/20',
         ].join(' ')}
       >
        
 
-        <View className="mb-3 flex-row items-center justify-between">
+        <View className="mb-4 flex-row items-center justify-between">
           <View className="gap-0.5">
             <Text className="text-[22px] text-tics-text" style={{ fontFamily: 'Syne_700Bold' }}>
               KQ 484
@@ -405,14 +405,14 @@ export function RecoveryVisual({ isActive }: { isActive: boolean }) {
               NBO → JRO · DIRECT
             </Text>
           </View>
-          <View className="rounded-full border border-tics-green/25 bg-tics-green/40 px-2.5 py-1">
+          <View className="rounded-full border border-tics-green/10 bg-tics-green/25 px-2.5 py-1">
             <Text className="font-sharetech text-[10px] tracking-wider text-emerald-400">
               SAVES 1H 05M
             </Text>
           </View>
         </View>
 
-        <View className="flex-row items-center gap-2.5">
+        <View className="flex-row items-center gap-2.5 mb-2">
           <Text className="font-sharetech text-[14.5px] text-tics-text">3:10 PM</Text>
           <View className="flex-1 flex-row items-center gap-1">
             <View className="h-1.5 w-1.5 rounded-full bg-blue-400" />
@@ -424,7 +424,7 @@ export function RecoveryVisual({ isActive }: { isActive: boolean }) {
           <Text className="font-sharetech text-[14.5px] text-tics-text">5:45 PM</Text>
         </View>
 
-        <Pressable onPress={handleToggleSwitch} className="mt-3.5 active:opacity-85">
+        <Pressable onPress={handleToggleSwitch} className="mt-4 active:opacity-85">
           <View
             className={[
               'flex-row items-center justify-center gap-2 rounded-full px-4 py-6',
@@ -486,19 +486,13 @@ export function CoordinationVisual({ isActive }: { isActive: boolean }) {
     <View className="w-full items-center">
       {/* Open Constellation Hub */}
       <View className="w-full flex-row items-center justify-between px-2.5 py-3">
-        {/* Horizontal Connecting Beam */}
-        <LinearGradient
-          colors={['rgba(52, 211, 153, 0.45)', 'rgba(59, 130, 246, 0.85)', 'rgba(56, 189, 248, 0.45)']}
-          start={{ x: 0, y: 0.5 }}
-          end={{ x: 1, y: 0.5 }}
-          className="absolute left-12 right-12 top-[46px] h-[2px] rounded-full"
-        />
+       
 
         {/* Left Node: Operator */}
         <View className="w-[90px] items-center">
           <View className="h-20 w-20 items-center justify-center">
-            <View className="absolute h-20 w-20 rounded-full bg-tics-green/35" />
-            <View className="absolute h-[68px] w-[68px] rounded-full bg-emerald-400/15" />
+            <View className="absolute h-20 w-20 rounded-full bg-tics-green/25" />
+            {/* <View className="absolute h-[68px] w-[68px] rounded-full bg-emerald-400/15" /> */}
             <View className="h-[56px] w-[56px] items-center justify-center rounded-full">
               <Ionicons name="shield-checkmark" size={22} color="#34D399" />
               <View className="absolute -right-1 -top-1">
@@ -534,8 +528,8 @@ export function CoordinationVisual({ isActive }: { isActive: boolean }) {
         {/* Right Node: Driver */}
         <View className="w-[90px] items-center">
           <View className="h-20 w-20 items-center justify-center">
-            <View className="absolute h-20 w-20 rounded-full bg-tics-amber/20" />
-            <View className="absolute h-[68px] w-[68px] rounded-full bg-tics-amber/15" />
+            <View className="absolute h-20 w-20 rounded-full bg-tics-amber/25" />
+            {/* <View className="absolute h-[68px] w-[68px] rounded-full bg-tics-amber/15" /> */}
             <View className="h-[56px] w-[56px] items-center justify-center">
               <Ionicons name="car-sport" size={22} color={TICS_SKY} />
             </View>
@@ -553,8 +547,8 @@ export function CoordinationVisual({ isActive }: { isActive: boolean }) {
           className={[
             'flex-row items-center justify-center gap-2 rounded-full border px-5 py-3',
             pinged
-              ? 'border-tics-green/25 bg-tics-green/35'
-              : 'border-tics-amber/15 bg-tics-amber/35',
+              ? 'border-tics-green/10 bg-tics-green/25'
+              : 'border-tics-amber/10 bg-tics-amber/25',
           ].join(' ')}
         >
           <Ionicons
@@ -602,5 +596,5 @@ export function ParallaxVisualContainer({
     };
   });
 
-  return <Animated.View style={animatedStyle}>{children}</Animated.View>;
+  return <Animated.View className="w-full items-center" style={animatedStyle}>{children}</Animated.View>;
 }

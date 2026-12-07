@@ -52,6 +52,14 @@ import {
   type UserNotificationPrefs,
 } from './domain/notificationDispatcher';
 import { buildPickupDisruptionAdvisory } from './domain/pickupDisruptionCoordinator';
+import {
+  assessTripConnections,
+  normalizeTripLegs,
+  type ConnectionAssessment,
+  type FlightLeg,
+  type LegMonitoringRecord,
+  type OverallConnectionRisk,
+} from './domain/connectionEngine';
 
 if (!admin.apps.length) {
   admin.initializeApp();
@@ -93,6 +101,8 @@ interface TripDoc {
   weatherLocationTo?: string;   // "City,CC" for OpenWeather
   departureAirport?: { airportCode: string; city: string; countryCode: string; airportName: string };
   destinationAirport?: { airportCode: string; city: string; countryCode: string; airportName: string };
+  /** Multi-leg / connecting flight segments (ordered). Absent or length 1 = nonstop/direct. */
+  legs?: FlightLeg[] | null;
   monitoringStatus?: 'on_track' | 'at_risk' | 'unknown';
   lastMileStatus?: 'scheduled' | 'none' | 'in_progress' | 'completed';
   _synced?: boolean;
@@ -160,6 +170,12 @@ interface FlightDoc {
   departureActual?: string | null;
   arrivalActual?: string | null;
   aircraftType?: string | null;
+  /** Connecting-flight multi-leg monitoring payload */
+  isMultiLeg?: boolean;
+  activeLegIndex?: number;
+  overallConnectionRisk?: OverallConnectionRisk;
+  legs?: LegMonitoringRecord[];
+  connections?: ConnectionAssessment[];
   updatedAt?: FirebaseFirestore.FieldValue | FirebaseFirestore.Timestamp;
 }
 
@@ -581,11 +597,364 @@ async function generateWeatherAlerts(tripId: string, trip: TripDoc, w: WeatherDo
 
 /* ─── Flight Engine (AeroDataBox primary -> AviationStack fallback + Webhook) ─ */
 
+async function writeMultiLegFlightMonitoringForTrip(
+  tripId: string,
+  trip: TripDoc,
+  legs: FlightLeg[],
+  options: { force?: boolean; webhookPayload?: ProviderFlightPayload; webhookProvider?: string; webhookFlightIata?: string } = {},
+): Promise<FlightDoc | null> {
+  const aeroDataBoxKey = AERODATABOX_API_KEY.value() || process.env.AERODATABOX_API_KEY || '';
+  const aviationStackKey = AVIATIONSTACK_API_KEY.value() || process.env.AVIATIONSTACK_API_KEY || '';
+  const hasAnyFlightNumber = legs.some((l) => isNonEmptyString(l.flightNumber));
+
+  const prevSnap = await db.collection('flight_monitoring').doc(tripId).get();
+  const prevDoc = prevSnap.data() as (FlightDoc & {
+    legs?: LegMonitoringRecord[];
+    connections?: ConnectionAssessment[];
+  }) | undefined;
+  const prevLegs: Array<LegMonitoringRecord | undefined> = Array.isArray(prevDoc?.legs) ? prevDoc!.legs : [];
+  const prevConnections: ConnectionAssessment[] = Array.isArray(prevDoc?.connections) ? prevDoc!.connections : [];
+
+  const legRecords: LegMonitoringRecord[] = [];
+  let anyUpdated = false;
+  let finalLegDisrupted = false;
+  let finalLegAdvisory: ReturnType<typeof buildPickupDisruptionAdvisory> = null;
+
+  for (let idx = 0; idx < legs.length; idx++) {
+    const leg = legs[idx];
+    const prevLeg = prevLegs[idx];
+    const flightIata = isNonEmptyString(leg.flightNumber)
+      ? leg.flightNumber.replace(/\s+/g, '').toUpperCase()
+      : null;
+
+    const baseFallback: LegMonitoringRecord = prevLeg ?? {
+      legIndex: idx,
+      flightNumber: flightIata,
+      airline: leg.airline ?? null,
+      departureAirport: leg.departureAirport?.airportCode ?? leg.from ?? null,
+      arrivalAirport: leg.arrivalAirport?.airportCode ?? leg.to ?? null,
+      scheduledDeparture: leg.departureTime ?? null,
+      estimatedDeparture: null,
+      actualDeparture: null,
+      scheduledArrival: leg.arrivalTime ?? null,
+      estimatedArrival: null,
+      actualArrival: null,
+      gate: leg.gate ?? null,
+      terminal: leg.terminal ?? null,
+      arrivalGate: leg.arrivalGate ?? null,
+      arrivalTerminal: leg.arrivalTerminal ?? null,
+      delayMinutes: null,
+      normalizedStatus: 'scheduled',
+      status: 'scheduled',
+      lastSyncedAt: null,
+    };
+
+    if (!flightIata) {
+      legRecords.push(baseFallback);
+      continue;
+    }
+
+    const matchesWebhook = Boolean(
+      options.webhookPayload &&
+      (!options.webhookFlightIata || options.webhookFlightIata === flightIata),
+    );
+
+    if (!matchesWebhook && !aeroDataBoxKey && !aviationStackKey) {
+      legRecords.push(baseFallback);
+      continue;
+    }
+
+    if (!options.force && !matchesWebhook) {
+      const lastSyncedMs = prevLeg?.lastSyncedAt ? Date.parse(prevLeg.lastSyncedAt) : null;
+      const shouldPoll = shouldPollFlightNow(
+        leg.departureTime,
+        leg.arrivalTime,
+        Number.isFinite(lastSyncedMs) ? lastSyncedMs : null,
+        prevLeg?.normalizedStatus ?? prevLeg?.status,
+      );
+      if (!shouldPoll) {
+        legRecords.push(baseFallback);
+        continue;
+      }
+    }
+
+    try {
+      let data: ProviderFlightPayload | null = matchesWebhook ? options.webhookPayload! : null;
+      let providerName: string = matchesWebhook ? (options.webhookProvider ?? 'aviationstack') : 'aviationstack';
+
+      if (!data) {
+        const fetched = await fetchRealWorldFlight({
+          flightIata,
+          aeroDataBoxKey,
+          aviationStackKey,
+          matchContext: {
+            departureTime: leg.departureTime,
+            depIata: leg.departureAirport?.airportCode ?? null,
+            arrIata: leg.arrivalAirport?.airportCode ?? null,
+          },
+        });
+        if (!fetched) {
+          logger.info(`writeMultiLegFlightMonitoringForTrip: no date-matched data for leg ${idx + 1} (${flightIata})`);
+          legRecords.push(baseFallback);
+          continue;
+        }
+        data = fetched.payload;
+        providerName = fetched.provider;
+      }
+
+      const normalized = buildNormalizedFlightRecord(
+        flightIata,
+        data,
+        leg.airline ?? trip.airline ?? null,
+        leg.departureTime,
+        leg.arrivalTime,
+      );
+      const changes = detectMaterialFlightChange(
+        prevLeg ? ({ ...prevLeg, flightNumber: prevLeg.flightNumber ?? undefined } as Partial<NormalizedFlightRecord>) : null,
+        normalized,
+      );
+
+      const record: LegMonitoringRecord = {
+        legIndex: idx,
+        provider: providerName,
+        flightNumber: normalized.flightNumber,
+        airline: normalized.airline,
+        departureAirport: normalized.departureAirport ?? leg.departureAirport?.airportCode ?? leg.from,
+        arrivalAirport: normalized.arrivalAirport ?? leg.arrivalAirport?.airportCode ?? leg.to,
+        departureTimezone: normalized.departureTimezone,
+        arrivalTimezone: normalized.arrivalTimezone,
+        scheduledDeparture: normalized.scheduledDeparture,
+        estimatedDeparture: normalized.estimatedDeparture,
+        actualDeparture: normalized.actualDeparture,
+        scheduledArrival: normalized.scheduledArrival,
+        estimatedArrival: normalized.estimatedArrival,
+        actualArrival: normalized.actualArrival,
+        calculatedArrivalPrediction: normalized.calculatedArrivalPrediction,
+        arrivalEstimateSource: normalized.arrivalEstimateSource,
+        arrivalConfidence: normalized.arrivalConfidence,
+        gate: normalized.gate,
+        terminal: normalized.terminal,
+        arrivalGate: normalized.arrivalGate,
+        arrivalTerminal: normalized.arrivalTerminal,
+        baggage: normalized.baggage,
+        delayMinutes: normalized.delayMinutes,
+        normalizedStatus: normalized.normalizedStatus,
+        status: normalized.status,
+        rawProviderStatus: normalized.rawProviderStatus,
+        providerUpdatedAt: normalized.providerUpdatedAt,
+        lastSyncedAt: normalized.lastSyncedAt,
+      };
+      legRecords.push(record);
+      anyUpdated = true;
+
+      const legLabel = `Leg ${idx + 1} (${flightIata})`;
+      if (changes.gateChanged) {
+        await writeAlert(tripId, `${tripId}_leg${idx}_gate_${normalized.gate}`, {
+          userId: trip.userId, tripId,
+          severity: 'critical', category: 'gate',
+          title: `${legLabel} gate changed: ${prevLeg!.gate} → ${normalized.gate}`,
+          message: `Flight ${flightIata} (Leg ${idx + 1}) gate changed from ${prevLeg!.gate} to ${normalized.gate}.`,
+          recommendation: `Proceed to gate ${normalized.gate} and confirm with airport staff.`,
+          source: 'aviationstack', active: true, read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (changes.terminalChanged) {
+        await writeAlert(tripId, `${tripId}_leg${idx}_terminal_${normalized.terminal}`, {
+          userId: trip.userId, tripId,
+          severity: 'critical', category: 'gate',
+          title: `${legLabel} terminal changed: ${prevLeg!.terminal} → ${normalized.terminal}`,
+          message: `Flight ${flightIata} (Leg ${idx + 1}) moved from Terminal ${prevLeg!.terminal} to Terminal ${normalized.terminal}.`,
+          recommendation: 'Allow extra transfer time between terminals and re-check security queues.',
+          source: 'aviationstack', active: true, read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (normalized.delayMinutes != null && normalized.delayMinutes >= 30 && changes.delayIncreased) {
+        const delaySeverity: AlertDoc['severity'] =
+          normalized.delayMinutes >= 120 ? 'critical' : normalized.delayMinutes >= 60 ? 'warning' : 'info';
+        const bucket = Math.floor(normalized.delayMinutes / 15) * 15;
+        await writeAlert(tripId, `${tripId}_leg${idx}_delay_${bucket}`, {
+          userId: trip.userId, tripId,
+          severity: delaySeverity, category: 'flight',
+          title: `${legLabel} delayed ${normalized.delayMinutes} minutes`,
+          message: `Flight ${flightIata} (Leg ${idx + 1}) is delayed by ${normalized.delayMinutes} minutes.${normalized.estimatedArrival ? ` Revised arrival: ${normalized.estimatedArrival}.` : ''}`,
+          recommendation: idx < legs.length - 1
+            ? 'Check your connecting flight transfer window in the Connections tab.'
+            : 'Monitor gate updates and review your airport pickup timing.',
+          source: 'aviationstack', active: true, read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (normalized.normalizedStatus === 'cancelled' && prevLeg?.normalizedStatus !== 'cancelled' && prevLeg?.status !== 'canceled') {
+        await writeAlert(tripId, `${tripId}_leg${idx}_canceled`, {
+          userId: trip.userId, tripId,
+          severity: 'critical', category: 'flight',
+          title: `${legLabel} cancelled`,
+          message: `Connecting segment ${flightIata} has been cancelled. Contact your airline to rebook your full itinerary.`,
+          recommendation: 'Contact your airline immediately to protect your onward connections.',
+          source: 'aviationstack', active: true, read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (normalized.normalizedStatus === 'diverted' && prevLeg?.normalizedStatus !== 'diverted') {
+        await writeAlert(tripId, `${tripId}_leg${idx}_diverted`, {
+          userId: trip.userId, tripId,
+          severity: 'critical', category: 'flight',
+          title: `${legLabel} diverted`,
+          message: `Flight ${flightIata} has been diverted. Confirm your revised arrival airport and onward connection.`,
+          recommendation: 'Contact your airline and alert your transfer operator.',
+          source: 'aviationstack', active: true, read: false,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      if (idx === legs.length - 1) {
+        finalLegAdvisory = buildPickupDisruptionAdvisory({
+          flightNumber: flightIata,
+          normalizedStatus: normalized.normalizedStatus,
+          delayMinutes: normalized.delayMinutes,
+          estimatedArrival: normalized.estimatedArrival,
+          scheduledArrival: normalized.scheduledArrival ?? leg.arrivalTime,
+        });
+        finalLegDisrupted =
+          (normalized.delayMinutes != null && normalized.delayMinutes >= 30 && changes.delayIncreased) ||
+          (normalized.normalizedStatus === 'cancelled' && prevLeg?.normalizedStatus !== 'cancelled' && prevLeg?.status !== 'canceled') ||
+          (normalized.normalizedStatus === 'diverted' && prevLeg?.normalizedStatus !== 'diverted');
+      }
+    } catch (e) {
+      logger.warn(`writeMultiLegFlightMonitoringForTrip: leg ${idx + 1} error`, e);
+      legRecords.push(baseFallback);
+    }
+  }
+
+  // Even if no provider keys or no legs polled yet, persist the scheduled connection summary on force
+  if (!anyUpdated && !options.force && prevDoc?.legs?.length === legs.length && hasAnyFlightNumber) {
+    return null;
+  }
+
+  const summary = assessTripConnections(legs, legRecords);
+  const activeLeg = legRecords[summary.activeLegIndex] ?? legRecords[0];
+
+  const flightDoc: FlightDoc & Record<string, unknown> = {
+    tripId,
+    provider: activeLeg?.provider ?? 'scheduled',
+    flightNumber: activeLeg?.flightNumber ?? trip.flightNumber ?? '',
+    airline: activeLeg?.airline ?? trip.airline ?? null,
+    departureAirport: activeLeg?.departureAirport ?? trip.departureAirport?.airportCode ?? trip.from,
+    arrivalAirport: activeLeg?.arrivalAirport ?? trip.destinationAirport?.airportCode ?? trip.to,
+    departureTimezone: activeLeg?.departureTimezone ?? null,
+    arrivalTimezone: activeLeg?.arrivalTimezone ?? null,
+    status: activeLeg?.status ?? 'scheduled',
+    normalizedStatus: activeLeg?.normalizedStatus ?? 'scheduled',
+    rawProviderStatus: activeLeg?.rawProviderStatus ?? null,
+    gate: activeLeg?.gate ?? null,
+    terminal: activeLeg?.terminal ?? null,
+    arrivalGate: activeLeg?.arrivalGate ?? null,
+    arrivalTerminal: activeLeg?.arrivalTerminal ?? null,
+    baggage: activeLeg?.baggage ?? null,
+    delayMinutes: activeLeg?.delayMinutes ?? null,
+    departureActual: activeLeg?.actualDeparture ?? null,
+    arrivalActual: activeLeg?.actualArrival ?? null,
+    scheduledDeparture: activeLeg?.scheduledDeparture ?? trip.departureTime,
+    estimatedDeparture: activeLeg?.estimatedDeparture ?? null,
+    scheduledArrival: activeLeg?.scheduledArrival ?? trip.arrivalTime,
+    estimatedArrival: activeLeg?.estimatedArrival ?? null,
+    calculatedArrivalPrediction: activeLeg?.calculatedArrivalPrediction ?? null,
+    arrivalEstimateSource: activeLeg?.arrivalEstimateSource ?? null,
+    arrivalConfidence: activeLeg?.arrivalConfidence ?? null,
+    providerUpdatedAt: activeLeg?.providerUpdatedAt ?? null,
+    lastSyncedAt: activeLeg?.lastSyncedAt ?? new Date().toISOString(),
+    isMultiLeg: true,
+    activeLegIndex: summary.activeLegIndex,
+    overallConnectionRisk: summary.overallRisk,
+    legs: legRecords,
+    connections: summary.connections,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+
+  const batch = db.batch();
+  batch.set(db.collection('flight_monitoring').doc(tripId), flightDoc, { merge: true });
+  batch.set(
+    db.collection('trips').doc(tripId).collection('flight_monitoring').doc('current'),
+    flightDoc,
+    { merge: true },
+  );
+  await batch.commit();
+
+  // Emit connection-specific alerts when risk escalates to critical or missed
+  for (const conn of summary.connections) {
+    const prevConn = prevConnections.find((c) => c.connectionIndex === conn.connectionIndex);
+    const prevStatus = prevConn?.status ?? 'unknown';
+
+    if (conn.status === 'missed' && prevStatus !== 'missed') {
+      await writeAlert(tripId, `${tripId}_conn${conn.connectionIndex}_missed`, {
+        userId: trip.userId, tripId,
+        severity: 'critical', category: 'flight',
+        title: `Missed connection in ${conn.hubAirportCode ?? 'transfer hub'}`,
+        message: conn.reason,
+        recommendation: `Contact your airline immediately to rebook ${conn.toFlightNumber ?? `Leg ${conn.toLegIndex + 1}`} and notify your arrival transfer operator.`,
+        source: 'system', active: true, read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    } else if (conn.status === 'critical' && prevStatus !== 'critical' && prevStatus !== 'missed') {
+      await writeAlert(tripId, `${tripId}_conn${conn.connectionIndex}_critical`, {
+        userId: trip.userId, tripId,
+        severity: 'warning', category: 'flight',
+        title: `Critical connection risk in ${conn.hubAirportCode ?? 'transfer hub'}`,
+        message: conn.reason,
+        recommendation: conn.isTerminalChange
+          ? `Head straight to Terminal ${conn.departureTerminal} upon landing and ask cabin crew for priority deplaning.`
+          : 'Proceed directly to your connecting gate upon landing and monitor gate displays.',
+        source: 'system', active: true, read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+  }
+
+  // Propagate disruption to tour operator if final leg is disrupted OR a connection is missed
+  const newlyMissedConn = summary.connections.find((c) => {
+    const prevConn = prevConnections.find((p) => p.connectionIndex === c.connectionIndex);
+    return c.status === 'missed' && prevConn?.status !== 'missed';
+  });
+
+  if (finalLegAdvisory && finalLegDisrupted) {
+    await propagateFlightDisruptionToOperator(tripId, trip, finalLegAdvisory).catch((err) =>
+      logger.warn(`propagateFlightDisruptionToOperator failed for ${tripId}:`, err),
+    );
+  } else if (newlyMissedConn) {
+    const lastLeg = legs[legs.length - 1];
+    const missedAdvisory = buildPickupDisruptionAdvisory({
+      flightNumber: lastLeg?.flightNumber ?? trip.flightNumber ?? 'Connecting itinerary',
+      normalizedStatus: 'delayed',
+      delayMinutes: Math.max(90, newlyMissedConn.bufferLostMinutes || 90),
+      estimatedArrival: null,
+      scheduledArrival: lastLeg?.arrivalTime ?? trip.arrivalTime,
+    });
+    if (missedAdvisory) {
+      await propagateFlightDisruptionToOperator(tripId, trip, missedAdvisory).catch((err) =>
+        logger.warn(`propagateFlightDisruptionToOperator (missed conn) failed for ${tripId}:`, err),
+      );
+    }
+  }
+
+  return flightDoc;
+}
+
 async function writeFlightMonitoringForTrip(
   tripId: string,
   trip: TripDoc,
-  options: { force?: boolean; webhookPayload?: ProviderFlightPayload; webhookProvider?: string } = {},
+  options: { force?: boolean; webhookPayload?: ProviderFlightPayload; webhookProvider?: string; webhookFlightIata?: string } = {},
 ): Promise<FlightDoc | null> {
+  const legs = normalizeTripLegs(trip);
+  if (legs.length > 1) {
+    return writeMultiLegFlightMonitoringForTrip(tripId, trip, legs, options);
+  }
+
   if (!isNonEmptyString(trip.flightNumber)) return null;
   const aeroDataBoxKey = AERODATABOX_API_KEY.value() || process.env.AERODATABOX_API_KEY || '';
   const aviationStackKey = AVIATIONSTACK_API_KEY.value() || process.env.AVIATIONSTACK_API_KEY || '';
@@ -1090,7 +1459,8 @@ export const syncTripOnUpdate = onDocumentUpdated(
       before?.to !== after.to ||
       before?.departureTime !== after.departureTime ||
       before?.arrivalTime !== after.arrivalTime ||
-      before?.flightNumber !== after.flightNumber;
+      before?.flightNumber !== after.flightNumber ||
+      JSON.stringify(before?.legs ?? null) !== JSON.stringify(after.legs ?? null);
 
     if (changed) await runMonitoringCycle(tripId, after, { forceFlight: true });
   },
@@ -1471,8 +1841,13 @@ export const onFlightMonitoringUpdate = onDocumentUpdated('flight_monitoring/{tr
   if (!tripSnap.exists) return;
   const trip = tripSnap.data() as TripDoc;
 
-  // If flight has landed and trip is past arrival + grace period, auto-complete
-  if (after.status === 'landed') {
+  // If flight has landed (for multi-leg, the final leg must have landed) and trip is past arrival + grace period, auto-complete
+  const finalLegLanded =
+    after.isMultiLeg && Array.isArray(after.legs) && after.legs.length > 0
+      ? after.legs[after.legs.length - 1]?.status === 'landed'
+      : after.status === 'landed';
+
+  if (finalLegLanded) {
     const now = Date.now();
     const arrMs = Date.parse(trip.arrivalTime);
 
@@ -1489,13 +1864,18 @@ export const onFlightMonitoringUpdate = onDocumentUpdated('flight_monitoring/{tr
     }
   }
 
-  // Sync monitoring status changes
-  if (after.status !== (before?.status ?? 'unknown')) {
-    const monitoringStatus = after.status === 'active' || after.status === 'scheduled'
-      ? 'on_track'
-      : after.status === 'canceled'
+  // Sync monitoring status changes (also flag at_risk when a connecting flight is critical/missed)
+  const connRiskChanged =
+    (after.overallConnectionRisk ?? 'none') !== (before?.overallConnectionRisk ?? 'none');
+  if (after.status !== (before?.status ?? 'unknown') || connRiskChanged) {
+    const connectionAtRisk =
+      after.overallConnectionRisk === 'missed' || after.overallConnectionRisk === 'critical';
+    const monitoringStatus =
+      connectionAtRisk || after.status === 'canceled'
         ? 'at_risk'
-        : 'unknown';
+        : after.status === 'active' || after.status === 'scheduled'
+          ? 'on_track'
+          : 'unknown';
 
     await tripSnap.ref.update({
       monitoringStatus,
@@ -1600,13 +1980,20 @@ export {
   driverUpdateAssignment,
   registerDriverAccount,
   submitVerifiedReview,
-  createEscrowPayment,
-  releaseEscrowPayment,
-  activateTicsPro,
   inviteTripCompanion,
   joinTripByInvite,
   upsertOrganization,
 } from './ecosystem';
+export {
+  createEscrowPayment,
+  releaseEscrowPayment,
+  refundEscrowPayment,
+  createTicsProCheckout,
+  activateTicsPro,
+  verifyFlutterwavePayment,
+  flutterwaveWebhook,
+  flutterwaveCallback,
+} from './payments';
 
 const assistantRateWindows = new Map<string, number[]>();
 function allowAssistantCall(uid: string): boolean {

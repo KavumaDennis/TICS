@@ -102,7 +102,7 @@ export default function PremiumBenefitsScreen() {
         if (pro.isActive) {
           router.push('/(tabs)/profile' as any);
         } else if (pro.isExpired) {
-          router.push('/premium/choose-plan' as any);
+          router.push('/premium/plans' as any);
         } else {
           void handleStartTrial();
         }
@@ -152,7 +152,7 @@ export default function PremiumBenefitsScreen() {
       {!pro.isActive && (
         <Pressable
           disabled={activating}
-          onPress={() => router.push('/premium/choose-plan' as any)}
+          onPress={() => router.push('/premium/plans' as any)}
           className="mt-2 items-center justify-center rounded-full border border-tics-amber/50 bg-white/[0.06] px-5 py-4 active:opacity-80"
         >
           <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-[13px] text-tics-text">

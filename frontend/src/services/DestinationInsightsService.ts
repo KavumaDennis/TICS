@@ -212,16 +212,10 @@ function getTopAttractions(country: string, capital: string, region: string): st
 }
 
 function getFunFact(country: string, population: number, region: string): string {
-  const facts = [
-    `${country} has a population of ${formatPopulation(population)} people.`,
-    population > 100_000_000
-      ? `${country} is one of the most populous countries in ${region}.`
-      : population < 1_000_000
-        ? `${country} is one of the smaller nations, offering an intimate travel experience.`
-        : `${country} offers a wonderful blend of culture and nature in ${region}.`,
-    `${country} is located in ${region}, with diverse landscapes waiting to be explored.`,
-  ];
-  return facts[Math.floor(Math.random() * facts.length)];
+  if (population > 0) {
+    return `${country} has a population of ${formatPopulation(population)} people in ${region}.`;
+  }
+  return `${country} is located in ${region}.`;
 }
 
 function formatPopulation(num: number): string {

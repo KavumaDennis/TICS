@@ -31,6 +31,22 @@ export type AirportData = {
   longitude?: number;
 };
 
+export type FlightLeg = {
+  legIndex: number;
+  from: string;
+  to: string;
+  departureAirport?: AirportData;
+  arrivalAirport?: AirportData;
+  departureTime: string;
+  arrivalTime: string;
+  flightNumber?: string | null;
+  airline?: string | null;
+  terminal?: string | null;
+  arrivalTerminal?: string | null;
+  gate?: string | null;
+  arrivalGate?: string | null;
+};
+
 export type Trip = {
   id: string;
   userId: string;
@@ -53,6 +69,8 @@ export type Trip = {
   /** Structured airport data written by the new trip form */
   departureAirport?: AirportData;
   destinationAirport?: AirportData;
+  /** Ordered flight legs for connecting / multi-leg trips (2+ legs = connecting flight) */
+  legs?: FlightLeg[];
   /** OpenWeather-compatible "City,CC" strings */
   weatherLocationFrom?: string;
   weatherLocationTo?: string;
@@ -118,6 +136,23 @@ function mapTripDoc(id: string, data: any): Trip {
     flightNumber: data.flightNumber ?? null,
     departureAirport: data.departureAirport ?? undefined,
     destinationAirport: data.destinationAirport ?? undefined,
+    legs: Array.isArray(data.legs)
+      ? data.legs.map((leg: any, idx: number) => ({
+          legIndex: typeof leg?.legIndex === 'number' ? leg.legIndex : idx,
+          from: String(leg?.from ?? ''),
+          to: String(leg?.to ?? ''),
+          departureAirport: leg?.departureAirport ?? undefined,
+          arrivalAirport: leg?.arrivalAirport ?? undefined,
+          departureTime: String(leg?.departureTime ?? ''),
+          arrivalTime: String(leg?.arrivalTime ?? ''),
+          flightNumber: leg?.flightNumber ?? null,
+          airline: airlineName(leg?.airline) || null,
+          terminal: leg?.terminal ?? null,
+          arrivalTerminal: leg?.arrivalTerminal ?? null,
+          gate: leg?.gate ?? null,
+          arrivalGate: leg?.arrivalGate ?? null,
+        }))
+      : undefined,
     weatherLocationFrom: data.weatherLocationFrom ?? undefined,
     weatherLocationTo: data.weatherLocationTo ?? undefined,
     monitoringStatus: data.monitoringStatus ?? 'unknown',

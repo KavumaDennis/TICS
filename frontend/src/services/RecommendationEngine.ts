@@ -365,12 +365,12 @@ function getFallbackDestinations(userContext: UserTravelContext): GeminiDestinat
   const allDests = [...regionalDests];
   const seen = new Set(allDests.map((d) => d.name.toLowerCase()));
 
-  const seasonalDests: GeminiDestination[] = seasonal.map((name) => ({
+  const seasonalDests: GeminiDestination[] = seasonal.map((name, idx) => ({
     name,
     country: name,
     countryCode: '',
-    reason: `Perfect destination for ${new Date(0, month - 1).toLocaleString('en', { month: 'long' })} travel`,
-    popularityScore: 70 + Math.floor(Math.random() * 20),
+    reason: `Seasonal destination for ${new Date(0, month - 1).toLocaleString('en', { month: 'long' })} travel`,
+    popularityScore: Math.max(65, 84 - idx * 2),
     travelCategories: ['general'],
   }));
 

@@ -33,6 +33,14 @@ import { useTripStatus } from '@/src/hooks/useTripStatus';
 import { refreshTripMonitoring, generateShareUpdate } from '@/src/firebase/callables';
 import { useAlertModal } from '@/src/components/AlertModal';
 import { SafeText } from '@/src/components/responsive/SafeText';
+import {
+  assessTripConnections,
+  connectionStatusColor,
+  connectionStatusLabel,
+  formatLayoverDuration,
+  normalizeTripLegs,
+  overallRiskDisplay,
+} from '@/src/utils/flightConnections';
 
 type TabKey = 'overview' | 'flight' | 'connections';
 
@@ -151,15 +159,17 @@ export default function TravelMonitoringScreen() {
   // Use centralized statusInfo for consistent status across all screens
   const onTime = !isCancelled && !isDelayed && statusInfo.status !== 'delayed';
 
-  // Connection & leg analysis — distinguish true layovers/connections from general timeline milestones
+  // Real connecting-flight & layover analysis (from structured trip.legs + live flight.legs)
   const connectionAnalysis = useMemo(() => {
+    const legs = normalizeTripLegs(trip);
+    const summary = assessTripConnections(trip, flight);
     const timelineSteps = Array.isArray(trip?.timeline) ? trip.timeline : [];
     const connectionSteps = timelineSteps.filter((step) =>
       /layover|connect|transfer|stopover|transit|leg/i.test(`${step?.kind ?? ''} ${step?.label ?? ''}`),
     );
     const hasMultipleDestinations =
       Array.isArray(trip?.destinations) && trip.destinations.length > 1;
-    const isMultiLeg = connectionSteps.length > 0 || hasMultipleDestinations;
+    const isMultiLeg = summary.isMultiLeg || connectionSteps.length > 0 || hasMultipleDestinations;
 
     const delayMins = flight?.delayMinutes ?? 0;
     const isFlightCanceled = isCancelled || flight?.status === 'canceled';
@@ -172,11 +182,17 @@ export default function TravelMonitoringScreen() {
     } else if (isCompleted) {
       flightRiskLabel = 'None (Completed)';
       flightRiskColor = '#14B8A6';
+    } else if (summary.overallRisk === 'missed') {
+      flightRiskLabel = 'Missed Connection';
+      flightRiskColor = '#EF4444';
+    } else if (summary.overallRisk === 'critical') {
+      flightRiskLabel = 'Critical';
+      flightRiskColor = '#F97316';
     } else if (delayMins >= 120) {
       flightRiskLabel = 'High';
       flightRiskColor = '#EF4444';
-    } else if (isDelayed || delayMins >= 30 || statusInfo.status === 'delayed') {
-      flightRiskLabel = 'Elevated';
+    } else if (summary.overallRisk === 'tight' || isDelayed || delayMins >= 30 || statusInfo.status === 'delayed') {
+      flightRiskLabel = summary.overallRisk === 'tight' ? 'Tight Connection' : 'Elevated';
       flightRiskColor = '#F59E0B';
     } else {
       flightRiskLabel = 'Low';
@@ -184,8 +200,11 @@ export default function TravelMonitoringScreen() {
     }
 
     const showDelayWarning = !isCompletedOrCancelled && !isFlightCanceled && delayMins >= 30;
+    const riskSummary = overallRiskDisplay(summary.overallRisk);
 
     return {
+      legs,
+      summary,
       timelineSteps,
       connectionSteps,
       isMultiLeg,
@@ -193,6 +212,7 @@ export default function TravelMonitoringScreen() {
       isFlightCanceled,
       flightRiskLabel,
       flightRiskColor,
+      riskSummary,
       showDelayWarning,
     };
   }, [trip, flight, isCompleted, isCancelled, isCompletedOrCancelled, isDelayed, statusInfo.status]);
@@ -610,91 +630,253 @@ export default function TravelMonitoringScreen() {
           {tab === 'connections' && (
             <View className="gap-4">
               <Card accent="purple" className="py-3">
-                <View className="flex-row items-center gap-2 mb-4">
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text uppercase mx-1 text-[12px]">Route & Connections</SafeText>
-                </View>
-
-                {/* Main leg */}
-                <View className="rounded-4xl bg-tics-amber/25 border border-tics-amber/10 p-5 mb-3">
-                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] uppercase tracking-wide mb-3">
-                    Main leg
+                <View className="flex-row items-center justify-between mb-4">
+                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text uppercase mx-1 text-[12px]">
+                    Route & Connections
                   </SafeText>
-                  <View className="flex-row items-center gap-3">
-                    <View className="items-center">
-                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[20px]">{toCode(trip?.from)}</SafeText>
-                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-0.5">
-                        {trip?.departureTime ? new Date(trip.departureTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
-                      </SafeText>
-                    </View>
-                    <View className="flex-1 items-center">
-                      <View className="flex-row items-center gap-1 w-full">
-                        <View className="flex-1 h-px bg-tics-purple/30" />
-                        <Ionicons name="airplane" size={16} color="#8B5CF6" />
-                        <View className="flex-1 h-px bg-tics-purple/30" />
-                      </View>
-                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-1">
-                        {trip?.flightNumber ?? 'Direct'}
-                      </SafeText>
-                    </View>
-                    <View className="items-end">
-                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[20px]">{toCode(trip?.to)}</SafeText>
-                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-0.5">
-                        {trip?.arrivalTime ? new Date(trip.arrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
-                      </SafeText>
-                    </View>
-                  </View>
-
-                  {Number.isFinite(departureMs) && Number.isFinite(arrivalMs) && (
-                    <View className="mt-3 pt-3 border-t border-white/10">
-                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[11px]">
-                        Flight duration:{' '}
-                        <SafeText className="text-tics-text">{formatMins(Math.round((arrivalMs - departureMs) / 60_000))}</SafeText>
+                  {connectionAnalysis.summary.isMultiLeg && (
+                    <View className="rounded-full bg-tics-purple/20 border border-tics-purple/40 px-2.5 py-0.5">
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-purple text-[10px]">
+                        {connectionAnalysis.summary.stopCount === 1
+                          ? '1 STOP'
+                          : `${connectionAnalysis.summary.stopCount} STOPS`}
                       </SafeText>
                     </View>
                   )}
                 </View>
 
-                {/* Connection / itinerary steps */}
-                {connectionAnalysis.connectionSteps.length > 0 ? (
-                  <View className="gap-2">
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[11px] mb-1">
-                      Connections &amp; layovers
-                    </SafeText>
-                    {connectionAnalysis.connectionSteps.map((t: any, i: number) => (
-                      <View key={i} className="flex-row items-center gap-3 rounded-xl border border-[#96C7B3]/50 bg-white/[0.06] px-4 py-3">
-                        <Ionicons name="ellipse" size={8} color="#8B5CF6" />
-                        <View className="flex-1">
-                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px]">{t.label}</SafeText>
-                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[11px]">
-                            {new Date(t.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                          </SafeText>
+                {/* Structured Multi-Leg Itinerary */}
+                {connectionAnalysis.summary.isMultiLeg ? (
+                  <View className="gap-3">
+                    {connectionAnalysis.legs.map((leg, idx) => {
+                      const legMon = flight?.legs?.[idx] ?? null;
+                      const isActiveLeg = idx === connectionAnalysis.summary.activeLegIndex;
+                      const legDepMs = Date.parse(legMon?.estimatedDeparture ?? legMon?.scheduledDeparture ?? leg.departureTime);
+                      const legArrMs = Date.parse(legMon?.estimatedArrival ?? legMon?.scheduledArrival ?? leg.arrivalTime);
+                      const legDurationMins =
+                        Number.isFinite(legDepMs) && Number.isFinite(legArrMs) && legArrMs > legDepMs
+                          ? Math.round((legArrMs - legDepMs) / 60_000)
+                          : null;
+                      const conn = connectionAnalysis.summary.connections[idx] ?? null;
+                      const connColor = conn ? connectionStatusColor(conn.status) : '#94A3B8';
+
+                      return (
+                        <View key={`leg-${idx}`} className="gap-3">
+                          {/* Flight leg card */}
+                          <View
+                            className={`rounded-4xl p-5 border ${
+                              isActiveLeg
+                                ? 'bg-tics-amber/25 border-tics-purple/50'
+                                : 'bg-white/[0.05] border-white/10'
+                            }`}
+                          >
+                            <View className="flex-row items-center justify-between mb-3">
+                              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] uppercase tracking-wide">
+                                Leg {idx + 1} {isActiveLeg ? '· Active' : ''} {leg.airline ? `· ${airlineName(leg.airline)}` : ''}
+                              </SafeText>
+                              {legMon?.normalizedStatus && (
+                                <View
+                                  className="rounded-full px-2 py-0.5"
+                                  style={{ backgroundColor: `${flightStatusColor[legMon.status] ?? '#94A3B8'}22` }}
+                                >
+                                  <SafeText
+                                    style={{ fontFamily: 'ShareTech_400Regular', color: flightStatusColor[legMon.status] ?? '#94A3B8' }}
+                                    className="text-[10px] uppercase"
+                                  >
+                                    {legMon.normalizedStatus.replace('_', ' ')}
+                                  </SafeText>
+                                </View>
+                              )}
+                            </View>
+
+                            <View className="flex-row items-center gap-3">
+                              <View className="items-center">
+                                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[20px]">
+                                  {leg.departureAirport?.airportCode || toCode(leg.from)}
+                                </SafeText>
+                                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-0.5">
+                                  {Number.isFinite(legDepMs)
+                                    ? new Date(legDepMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                                    : '—'}
+                                </SafeText>
+                                {(legMon?.terminal || legMon?.gate) && (
+                                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[9px] mt-0.5">
+                                    {[legMon.terminal ? `T${legMon.terminal}` : null, legMon.gate ? `G${legMon.gate}` : null].filter(Boolean).join(' · ')}
+                                  </SafeText>
+                                )}
+                              </View>
+
+                              <View className="flex-1 items-center">
+                                <View className="flex-row items-center gap-1 w-full">
+                                  <View className="flex-1 h-px bg-tics-purple/30" />
+                                  <Ionicons name="airplane" size={16} color="#8B5CF6" />
+                                  <View className="flex-1 h-px bg-tics-purple/30" />
+                                </View>
+                                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[11px] mt-1">
+                                  {legMon?.flightNumber ?? leg.flightNumber ?? `Leg ${idx + 1}`}
+                                </SafeText>
+                                {legDurationMins != null && (
+                                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px]">
+                                    {formatMins(legDurationMins)}
+                                  </SafeText>
+                                )}
+                              </View>
+
+                              <View className="items-end">
+                                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[20px]">
+                                  {leg.arrivalAirport?.airportCode || toCode(leg.to)}
+                                </SafeText>
+                                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-0.5">
+                                  {Number.isFinite(legArrMs)
+                                    ? new Date(legArrMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                                    : '—'}
+                                </SafeText>
+                                {(legMon?.arrivalTerminal || legMon?.arrivalGate) && (
+                                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[9px] mt-0.5">
+                                    {[legMon.arrivalTerminal ? `T${legMon.arrivalTerminal}` : null, legMon.arrivalGate ? `G${legMon.arrivalGate}` : null].filter(Boolean).join(' · ')}
+                                  </SafeText>
+                                )}
+                              </View>
+                            </View>
+
+                            {legMon?.delayMinutes != null && legMon.delayMinutes >= 15 && (
+                              <View className="mt-3 pt-2 border-t border-white/10 flex-row items-center gap-1.5">
+                                <Ionicons name="warning-outline" size={13} color="#F59E0B" />
+                                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[11px]">
+                                  Delayed +{legMon.delayMinutes} min
+                                </SafeText>
+                              </View>
+                            )}
+                          </View>
+
+                          {/* Layover / Transfer connector between Leg idx and Leg idx+1 */}
+                          {conn && (
+                            <View
+                              className="rounded-2xl border px-4 py-3 gap-1.5"
+                              style={{ borderColor: `${connColor}55`, backgroundColor: `${connColor}14` }}
+                            >
+                              <View className="flex-row items-center justify-between">
+                                <View className="flex-row items-center gap-2">
+                                  <Ionicons
+                                    name={conn.isAirportChange ? 'swap-horizontal' : 'time-outline'}
+                                    size={15}
+                                    color={connColor}
+                                  />
+                                  <SafeText
+                                    style={{ fontFamily: 'ShareTech_400Regular', color: connColor }}
+                                    className="text-[12px] uppercase"
+                                  >
+                                    {conn.isStopover ? 'Stopover' : 'Layover'} in {conn.hubAirportCode ?? 'Hub'} · {formatLayoverDuration(conn.effectiveLayoverMinutes)}
+                                  </SafeText>
+                                </View>
+                                <View
+                                  className="rounded-full px-2 py-0.5"
+                                  style={{ backgroundColor: `${connColor}25` }}
+                                >
+                                  <SafeText
+                                    style={{ fontFamily: 'ShareTech_400Regular', color: connColor }}
+                                    className="text-[10px]"
+                                  >
+                                    {connectionStatusLabel(conn.status)}
+                                  </SafeText>
+                                </View>
+                              </View>
+
+                              <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[11px] leading-4">
+                                {conn.reason}
+                              </SafeText>
+
+                              <View className="flex-row flex-wrap gap-3 pt-1">
+                                <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px]">
+                                  Min transfer: {conn.minimumConnectionMinutes}m
+                                </SafeText>
+                                {conn.bufferLostMinutes > 0 && (
+                                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[10px]">
+                                    -{conn.bufferLostMinutes}m lost to delay
+                                  </SafeText>
+                                )}
+                                {conn.isTerminalChange && (
+                                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[10px]">
+                                    Terminal change: T{conn.arrivalTerminal} → T{conn.departureTerminal}
+                                  </SafeText>
+                                )}
+                                {conn.isAirportChange && (
+                                  <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-red text-[10px]">
+                                    Airport transfer: {conn.hubAirportCode} → {conn.nextDepartureAirportCode}
+                                  </SafeText>
+                                )}
+                              </View>
+                            </View>
+                          )}
                         </View>
-                      </View>
-                    ))}
-                  </View>
-                ) : connectionAnalysis.timelineSteps.length > 0 ? (
-                  <View className="gap-2">
-                    <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[11px] mb-1">
-                      Saved itinerary steps (no layovers detected)
-                    </SafeText>
-                    {connectionAnalysis.timelineSteps.map((t: any, i: number) => (
-                      <View key={i} className="flex-row items-center gap-3 rounded-xl border border-[#96C7B3]/50 bg-white/[0.06] px-4 py-3">
-                        <Ionicons name="ellipse" size={8} color="#8B5CF6" />
-                        <View className="flex-1">
-                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[12px]">{t.label}</SafeText>
-                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[11px]">
-                            {new Date(t.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                          </SafeText>
-                        </View>
-                      </View>
-                    ))}
+                      );
+                    })}
                   </View>
                 ) : (
-                  <View className="rounded-full border border-tics-amber/50 bg-white/[0.06] px-4 py-4">
-                    <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[12px] leading-5">
-                      Direct flight. Multi-leg intelligence activates when you add layovers to your itinerary.
-                    </Text>
-                  </View>
+                  <>
+                    {/* Single direct leg */}
+                    <View className="rounded-4xl bg-tics-amber/25 border border-tics-amber/10 p-5 mb-3">
+                      <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] uppercase tracking-wide mb-3">
+                        Main leg
+                      </SafeText>
+                      <View className="flex-row items-center gap-3">
+                        <View className="items-center">
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[20px]">{toCode(trip?.from)}</SafeText>
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-0.5">
+                            {trip?.departureTime ? new Date(trip.departureTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                          </SafeText>
+                        </View>
+                        <View className="flex-1 items-center">
+                          <View className="flex-row items-center gap-1 w-full">
+                            <View className="flex-1 h-px bg-tics-purple/30" />
+                            <Ionicons name="airplane" size={16} color="#8B5CF6" />
+                            <View className="flex-1 h-px bg-tics-purple/30" />
+                          </View>
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-1">
+                            {trip?.flightNumber ?? 'Direct'}
+                          </SafeText>
+                        </View>
+                        <View className="items-end">
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[20px]">{toCode(trip?.to)}</SafeText>
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[10px] mt-0.5">
+                            {trip?.arrivalTime ? new Date(trip.arrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                          </SafeText>
+                        </View>
+                      </View>
+
+                      {Number.isFinite(departureMs) && Number.isFinite(arrivalMs) && (
+                        <View className="mt-3 pt-3 border-t border-white/10">
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[11px]">
+                            Flight duration:{' '}
+                            <SafeText className="text-tics-text">{formatMins(Math.round((arrivalMs - departureMs) / 60_000))}</SafeText>
+                          </SafeText>
+                        </View>
+                      )}
+                    </View>
+
+                    {/* Direct flight prompt + quick edit button to add layovers */}
+                    <View className="rounded-3xl border border-tics-amber/40 bg-white/[0.06] px-4 py-4 gap-3">
+                      <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-muted text-[12px] leading-5">
+                        Direct flight. Have a layover or plane change? Add connecting legs to track transfer windows and missed-connection risk.
+                      </Text>
+                      {trip?.id && !isCompletedOrCancelled && (
+                        <Pressable
+                          onPress={() =>
+                            router.push({
+                              pathname: '/trips/new',
+                              params: { existingTripId: trip.id, editMode: 'true' },
+                            } as any)
+                          }
+                          className="self-start flex-row items-center gap-1.5 rounded-full bg-tics-purple/25 border border-tics-purple/40 px-4 py-2"
+                        >
+                          <Ionicons name="git-branch-outline" size={14} color="#A78BFA" />
+                          <SafeText style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-text text-[11px]">
+                            Add Connecting Flight
+                          </SafeText>
+                        </Pressable>
+                      )}
+                    </View>
+                  </>
                 )}
               </Card>
 
@@ -706,9 +888,20 @@ export default function TravelMonitoringScreen() {
                 <View className="gap-2">
                   <InfoRow
                     label="Route type"
-                    value={connectionAnalysis.isMultiLeg ? 'Multi-leg' : 'Direct'}
-                    valueColor={connectionAnalysis.isMultiLeg ? '#A78BFA' : '#22C55E'}
+                    value={
+                      connectionAnalysis.summary.isMultiLeg
+                        ? `Connecting (${connectionAnalysis.summary.stopCount} ${connectionAnalysis.summary.stopCount === 1 ? 'stop' : 'stops'}${connectionAnalysis.summary.stopAirportCodes.length ? ` · ${connectionAnalysis.summary.stopAirportCodes.join(', ')}` : ''})`
+                        : 'Direct'
+                    }
+                    valueColor={connectionAnalysis.summary.isMultiLeg ? '#A78BFA' : '#22C55E'}
                   />
+                  {connectionAnalysis.summary.isMultiLeg && (
+                    <InfoRow
+                      label="Transfer risk"
+                      value={connectionAnalysis.riskSummary.label}
+                      valueColor={connectionAnalysis.riskSummary.color}
+                    />
+                  )}
                   <InfoRow
                     label="Flight risk"
                     value={connectionAnalysis.flightRiskLabel}
@@ -722,6 +915,20 @@ export default function TravelMonitoringScreen() {
                     />
                   )}
                 </View>
+                {connectionAnalysis.summary.overallRisk === 'missed' && (
+                  <View className="mt-3 mb-2 rounded-xl border border-tics-red/40 bg-tics-red/15 px-4 py-3">
+                    <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-red text-[12px] leading-5">
+                      Missed connection detected. Contact your airline immediately for onward rebooking and update your arrival transfer.
+                    </Text>
+                  </View>
+                )}
+                {connectionAnalysis.summary.overallRisk === 'critical' && (
+                  <View className="mt-3 mb-2 rounded-xl border border-tics-amber/40 bg-tics-amber/15 px-4 py-3">
+                    <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[12px] leading-5">
+                      Critical transfer window: remaining layover is below the recommended minimum connection time. Head directly to your connecting gate.
+                    </Text>
+                  </View>
+                )}
                 {connectionAnalysis.isFlightCanceled && (
                   <View className="mt-3 mb-2 rounded-xl border border-tics-red/30 bg-tics-red/10 px-4 py-3">
                     <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-red text-[12px] leading-5">
@@ -731,12 +938,12 @@ export default function TravelMonitoringScreen() {
                     </Text>
                   </View>
                 )}
-                {connectionAnalysis.showDelayWarning && (
+                {connectionAnalysis.showDelayWarning && connectionAnalysis.summary.overallRisk !== 'missed' && (
                   <View className="mt-3 mb-2 rounded-xl border border-tics-amber/30 bg-tics-amber/10 px-4 py-3">
                     <Text style={{ fontFamily: 'ShareTech_400Regular' }} className="text-tics-amber text-[12px] leading-5">
                       {connectionAnalysis.isMultiLeg
-                        ? `⚠ Current delay of ${connectionAnalysis.delayMins} min may impact onward connections. Check transfer timing or contact your airline.`
-                        : `⚠ Current delay of ${connectionAnalysis.delayMins} min on this direct flight. Arrival plans or ground transfers may be affected.`}
+                        ? `Current delay of ${connectionAnalysis.delayMins} min may impact onward connections. Check transfer timing or contact your airline.`
+                        : `Current delay of ${connectionAnalysis.delayMins} min on this direct flight. Arrival plans or ground transfers may be affected.`}
                     </Text>
                   </View>
                 )}

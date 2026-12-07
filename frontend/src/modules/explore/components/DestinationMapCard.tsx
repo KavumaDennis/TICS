@@ -79,7 +79,7 @@ export function DestinationMapCard({
     const { lat, lng } = coordinates;
     const url =
       Platform.OS === 'ios'
-        ? `http://maps.apple.com/?daddr=${lat},${lng}&q=${encodedLabel}`
+        ? `https://maps.apple.com/?daddr=${lat},${lng}&q=${encodedLabel}`
         : `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&destination_place_id=&query=${encodedLabel}`;
     Linking.openURL(url).catch(() => undefined);
   };

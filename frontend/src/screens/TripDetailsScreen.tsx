@@ -28,6 +28,13 @@ import { useTripStatus } from '@/src/hooks/useTripStatus';
 import { useTripType, TripType } from '@/src/hooks/useTripType';
 import { STATUS_META } from '@/src/utils/tripStatus';
 import DestinationCarousel from '@/src/components/DestinationCarousel';
+import {
+  assessTripConnections,
+  connectionStatusColor,
+  connectionStatusLabel,
+  formatLayoverDuration,
+  normalizeTripLegs,
+} from '@/src/utils/flightConnections';
 import { SafeText } from '@/src/components/responsive/SafeText';
 
 type Tab = 'overview' | 'flights' | 'connections';
@@ -647,6 +654,84 @@ export default function TripDetailsScreen() {
                     </View>
                   )}
                 </View>
+
+                {/* Connecting Flights / Multi-Leg Breakdown */}
+                {(() => {
+                  const legs = normalizeTripLegs(trip);
+                  if (legs.length <= 1) return null;
+                  const connSummary = assessTripConnections(trip, flight);
+                  return (
+                    <View style={{ padding: 18, gap: 10 }} className="rounded-4xl bg-tics-amber/20 border border-tics-purple/30">
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                        <SafeText
+                          className="px-3 py-1 bg-tics-purple/25 border border-tics-purple/40 rounded-full text-[10px]"
+                          style={{ fontFamily: 'ShareTech_400Regular', color: '#A78BFA', letterSpacing: 0.8 }}
+                        >
+                          CONNECTING FLIGHTS ({connSummary.stopCount} {connSummary.stopCount === 1 ? 'STOP' : 'STOPS'})
+                        </SafeText>
+                      </View>
+                      {legs.map((leg, idx) => {
+                        const conn = connSummary.connections[idx] ?? null;
+                        const cColor = conn ? connectionStatusColor(conn.status) : '#94A3B8';
+                        return (
+                          <View key={`td-leg-${idx}`} style={{ gap: 8 }}>
+                            <View className="rounded-3xl bg-white/[0.06] border border-white/10 p-4">
+                              <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
+                                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 10 }}>
+                                  LEG {idx + 1}{leg.flightNumber ? ` · ${leg.flightNumber}` : ''}
+                                </SafeText>
+                                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#cbd5e1', fontSize: 10 }}>
+                                  {leg.airline || ''}
+                                </SafeText>
+                              </View>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                                <View>
+                                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 18 }}>
+                                    {leg.departureAirport?.airportCode || toCode(leg.from)}
+                                  </SafeText>
+                                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 10 }}>
+                                    {leg.departureTime ? new Date(leg.departureTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                                  </SafeText>
+                                </View>
+                                <Ionicons name="airplane" size={16} color="#A78BFA" />
+                                <View style={{ alignItems: 'flex-end' }}>
+                                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#f8fafc', fontSize: 18 }}>
+                                    {leg.arrivalAirport?.airportCode || toCode(leg.to)}
+                                  </SafeText>
+                                  <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: '#94a3b8', fontSize: 10 }}>
+                                    {leg.arrivalTime ? new Date(leg.arrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'}
+                                  </SafeText>
+                                </View>
+                              </View>
+                            </View>
+                            {conn && (
+                              <View
+                                style={{
+                                  flexDirection: 'row',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  borderRadius: 16,
+                                  borderWidth: 1,
+                                  borderColor: `${cColor}55`,
+                                  backgroundColor: `${cColor}15`,
+                                  paddingHorizontal: 12,
+                                  paddingVertical: 8,
+                                }}
+                              >
+                                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: cColor, fontSize: 11 }}>
+                                  {conn.isStopover ? 'Stopover' : 'Layover'} in {conn.hubAirportCode ?? 'Hub'} · {formatLayoverDuration(conn.effectiveLayoverMinutes)}
+                                </SafeText>
+                                <SafeText style={{ fontFamily: 'ShareTech_400Regular', color: cColor, fontSize: 10 }}>
+                                  {connectionStatusLabel(conn.status)}
+                                </SafeText>
+                              </View>
+                            )}
+                          </View>
+                        );
+                      })}
+                    </View>
+                  );
+                })()}
 
                 {canMonitor && (
                   <Pressable onPress={() => router.push(({ pathname: `/monitoring/${trip.id}` } as any))}>

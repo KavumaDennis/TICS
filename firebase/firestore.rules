@@ -107,11 +107,13 @@ service cloud.firestore {
           'availableDrivers','fleetSize','priceFrom','priceCurrency','servicePricing',
           'website','languages','gallery',
           'recentlyViewed','notificationPreferences','homeCountry',
-          'preferences','totalXP','visitedCountries','lastXpReason','lastXpAwarded',
+          'preferences','preferredPaymentRail','payoutDetails',
           'isDriver','activeMode','driverProfile','updatedAt'
         ])
         && !('role' in request.resource.data.diff(resource.data).affectedKeys())
-        && !('premium' in request.resource.data.diff(resource.data).affectedKeys());
+        && !('premium' in request.resource.data.diff(resource.data).affectedKeys())
+        && !('totalXP' in request.resource.data.diff(resource.data).affectedKeys())
+        && !('trialUsedAt' in request.resource.data.diff(resource.data).affectedKeys());
 
       allow delete: if isOwner(userId);
 
@@ -837,7 +839,8 @@ service cloud.firestore {
                   (request.resource.data.status == 'confirmed'
                     && resource.data.status == 'accepted')
                   || (request.resource.data.status == 'cancelled'
-                    && resource.data.status in ['pending', 'accepted', 'confirmed'])
+                    && resource.data.status in ['pending', 'accepted', 'confirmed']
+                    && resource.data.get('paymentStatus', '') != 'escrow_held')
                 ))
               || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'confirmedAt', 'updatedAt'])
                 && request.resource.data.status == 'confirmed'
@@ -1022,7 +1025,20 @@ service cloud.firestore {
           || (resource.data.operatorId == request.auth.uid && isOperator())
           || isAdmin()
         );
-      allow create, update, delete: if false; // Managed exclusively via createEscrowPayment / releaseEscrowPayment
+      allow create, update, delete: if false; // Managed exclusively via Flutterwave payment Cloud Functions
+    }
+
+    match /operatorPayouts/{payoutId} {
+      allow read: if isSignedIn()
+        && (
+          (resource.data.operatorId == request.auth.uid && isOperator())
+          || isAdmin()
+        );
+      allow create, update, delete: if false;
+    }
+
+    match /paymentWebhookEvents/{eventId} {
+      allow read, write: if false; // Server-only webhook idempotency log
     }
 
     /* ── Shared Group Trip Invites ─────────────────────────────────────── */

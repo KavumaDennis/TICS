@@ -272,7 +272,7 @@ export default function PublicWrappedSharePage() {
       <div className="mx-auto max-w-2xl space-y-6">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/35 bg-amber-400/15 px-3.5 py-1.5 text-xs font-semibold tracking-wider text-amber-300">
+          <div className="inline-flex items-center gap-2  border border-amber-400/35 bg-amber-400/15 px-3.5 py-1.5 text-xs font-semibold tracking-wider text-amber-300">
             <Sparkles className="h-3.5 w-3.5" />
             TICS {wrapped?.year ?? new Date().getFullYear()} WRAPPED
           </div>
@@ -280,14 +280,14 @@ export default function PublicWrappedSharePage() {
             <div className="flex items-center gap-2">
               <button
                 onClick={handleCopy}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs text-white hover:bg-white/15"
+                className="inline-flex items-center gap-1.5 border border-white/15 bg-white/10 px-3.5 py-1.5 text-xs text-white hover:bg-white/15"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-emerald-300" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? 'Link Copied' : 'Copy Link'}
               </button>
               <button
                 onClick={() => downloadStoryCardPng(wrapped)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                className="inline-flex items-center gap-1.5 bg-amber-400 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-amber-300"
               >
                 <Download className="h-3.5 w-3.5" />
                 Download Story Card
@@ -297,17 +297,17 @@ export default function PublicWrappedSharePage() {
         </div>
 
         {loading ? (
-          <div className="rounded-3xl border border-white/15 bg-white/5 p-12 text-center text-sm text-slate-300">
+          <div className=" border border-white/15 bg-white/5 p-12 text-center text-sm text-slate-300">
             Unwrapping travel passport…
           </div>
         ) : error || !wrapped ? (
-          <div className="rounded-3xl border border-red-400/30 bg-red-500/10 p-10 text-center">
+          <div className=" border border-red-400/30 bg-red-500/10 p-10 text-center">
             <AlertTriangle className="mx-auto h-10 w-10 text-amber-300" />
             <h1 className="mt-3 text-xl font-bold text-white">Wrapped Link Unavailable</h1>
             <p className="mt-1 text-sm text-slate-300">{error || 'This link may have expired.'}</p>
             <Link
               to="/login"
-              className="mt-5 inline-flex items-center rounded-full bg-amber-400 px-6 py-2.5 text-xs font-bold text-slate-950"
+              className="mt-5 inline-flex items-center bg-amber-400 px-6 py-2.5 text-xs font-bold text-slate-950"
             >
               Open TICS Portal
             </Link>
@@ -315,7 +315,7 @@ export default function PublicWrappedSharePage() {
         ) : wrapped.kind === 'operator' ? (
           /* ── OPERATOR WRAPPED PUBLIC CARD ── */
           <div className="space-y-5">
-            <div className="rounded-3xl border border-amber-400/35 bg-white/10 p-7 backdrop-blur-md">
+            <div className=" border border-amber-400/35 bg-white/10 p-7 backdrop-blur-md">
               <div className="flex items-center gap-2 text-xs uppercase tracking-widest text-amber-300">
                 <Award className="h-4 w-4" />
                 {wrapped.year} Operator Honor
@@ -326,25 +326,25 @@ export default function PublicWrappedSharePage() {
             </div>
 
             <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
-              <div className="rounded-2xl border border-white/15 bg-white/5 p-4">
+              <div className=" border border-white/15 bg-white/5 p-4">
                 <p className="text-[11px] uppercase text-slate-400">Travelers Moved</p>
                 <p className="mt-1 text-2xl font-extrabold text-amber-300">
                   {Number(wrapped.stats?.totalTravelersMoved ?? 0).toLocaleString()}
                 </p>
               </div>
-              <div className="rounded-2xl border border-white/15 bg-white/5 p-4">
+              <div className=" border border-white/15 bg-white/5 p-4">
                 <p className="text-[11px] uppercase text-slate-400">Pickups Done</p>
                 <p className="mt-1 text-2xl font-extrabold text-white">
                   {Number(wrapped.stats?.completedPickups ?? 0).toLocaleString()}
                 </p>
               </div>
-              <div className="rounded-2xl border border-white/15 bg-white/5 p-4">
+              <div className=" border border-white/15 bg-white/5 p-4">
                 <p className="text-[11px] uppercase text-slate-400">Ground Distance</p>
                 <p className="mt-1 text-2xl font-extrabold text-emerald-300">
                   {Number(wrapped.stats?.totalGroundKm ?? 0).toLocaleString()} km
                 </p>
               </div>
-              <div className="rounded-2xl border border-white/15 bg-white/5 p-4">
+              <div className=" border border-white/15 bg-white/5 p-4">
                 <p className="text-[11px] uppercase text-slate-400">Rating</p>
                 <p className="mt-1 flex items-center gap-1 text-2xl font-extrabold text-amber-300">
                   {Number(wrapped.stats?.averageRating ?? 5).toFixed(1)}
@@ -356,12 +356,12 @@ export default function PublicWrappedSharePage() {
         ) : (
           /* ── TRAVELER WRAPPED PUBLIC PASSPORT CARD ── */
           <div className="space-y-5">
-            <div className="rounded-3xl border border-amber-400/40 bg-white/10 p-7 backdrop-blur-md">
+            <div className=" border border-amber-400/40 bg-white/10 p-7 backdrop-blur-md">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs uppercase tracking-widest text-amber-300">
                   {wrapped.displayName}&apos;s {wrapped.year} Archetype
                 </span>
-                <span className="rounded-full bg-amber-400/20 px-3 py-0.5 text-xs font-semibold text-amber-200">
+                <span className=" bg-amber-400/20 px-3 py-0.5 text-xs font-semibold text-amber-200">
                   Top {wrapped.rank?.percentileTop ?? 15}% of TICS Explorers
                 </span>
               </div>
@@ -377,28 +377,28 @@ export default function PublicWrappedSharePage() {
             </div>
 
             <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
-              <div className="rounded-2xl border border-white/15 bg-white/5 p-4">
+              <div className=" border border-white/15 bg-white/5 p-4">
                 <Plane className="h-4 w-4 text-amber-300" />
                 <p className="mt-2 text-2xl font-extrabold text-amber-300">
                   {Number(wrapped.stats?.totalDistanceKm ?? 0).toLocaleString()} km
                 </p>
                 <p className="text-[11px] text-slate-400">Distance Covered</p>
               </div>
-              <div className="rounded-2xl border border-white/15 bg-white/5 p-4">
+              <div className=" border border-white/15 bg-white/5 p-4">
                 <Globe className="h-4 w-4 text-sky-300" />
                 <p className="mt-2 text-2xl font-extrabold text-white">
                   {Math.max(1, Number(wrapped.stats?.countriesCount ?? 0))}
                 </p>
                 <p className="text-[11px] text-slate-400">Countries</p>
               </div>
-              <div className="rounded-2xl border border-white/15 bg-white/5 p-4">
+              <div className=" border border-white/15 bg-white/5 p-4">
                 <ShieldCheck className="h-4 w-4 text-emerald-300" />
                 <p className="mt-2 text-2xl font-extrabold text-white">
                   {Number(wrapped.resilience?.disruptionsSurvived ?? 0)}
                 </p>
                 <p className="text-[11px] text-slate-400">Disruptions Survived</p>
               </div>
-              <div className="rounded-2xl border border-white/15 bg-white/5 p-4">
+              <div className=" border border-white/15 bg-white/5 p-4">
                 <Car className="h-4 w-4 text-purple-300" />
                 <p className="mt-2 text-2xl font-extrabold text-white">
                   {Number(wrapped.lastMile?.ridesCompleted ?? 0)}
@@ -408,7 +408,7 @@ export default function PublicWrappedSharePage() {
             </div>
 
             {wrapped.nextYear?.destination && (
-              <div className="rounded-2xl border border-white/15 bg-white/5 p-5 flex flex-wrap items-center justify-between gap-3">
+              <div className=" border border-white/15 bg-white/5 p-5 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-[11px] uppercase tracking-wider text-amber-300">
                     {wrapped.nextYear.year} Forecast
@@ -417,7 +417,7 @@ export default function PublicWrappedSharePage() {
                     Next up: {wrapped.nextYear.destination}
                   </p>
                 </div>
-                <span className="rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs text-slate-200">
+                <span className=" border border-white/15 bg-white/10 px-3 py-1 text-xs text-slate-200">
                   Level {wrapped.rank?.level ?? 1} • {wrapped.rank?.levelTitle}
                 </span>
               </div>
@@ -426,7 +426,7 @@ export default function PublicWrappedSharePage() {
         )}
 
         {/* Viral App Acquisition Footer */}
-        <div className="rounded-3xl border border-white/15 bg-black/30 p-6 text-center">
+        <div className=" border border-white/15 bg-black/30 p-6 text-center">
           <p className="text-sm font-semibold text-white">Want your own Year in Travel?</p>
           <p className="mt-1 text-xs text-slate-300">
             Track flights, survive disruptions, coordinate verified airport pickups, and unwrap your travel story on TICS.

@@ -86,10 +86,10 @@ export default function OnboardingShell({
       >
         <View className="flex-1 justify-between" style={{ minHeight: Dimensions.get('window').height - insets.top - insets.bottom - 32 }}>
           {/* Top section with icon and text */}
-          <View className="px-2 gap-10">
+          <View className="items-center px-2 gap-10">
             {/* Hero icon */}
             {hero && (
-              <View className="w-20 h-20 rounded-full items-center">
+              <View className="w-20 h-20 rounded-full items-center justify-center">
                 {hero}
               </View>
             )}
@@ -98,14 +98,14 @@ export default function OnboardingShell({
             <View className="items-center gap-3">
               <Text
                 style={{ fontFamily: 'ShareTech_400Regular' }}
-                className="text-tics-text text-[40px]"
+                className="text-center text-tics-text text-[40px]"
               >
                 {title}
               </Text>
 
               <Text
                 style={{ fontFamily: 'ShareTech_400Regular' }}
-                className="text-tics-muted leading-7 text-[15px]"
+                className="text-center text-tics-muted leading-7 text-[15px]"
               >
                 {subtitle}
               </Text>
